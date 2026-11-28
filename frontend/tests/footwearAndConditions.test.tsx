@@ -10,7 +10,7 @@ describe('Footwear category & New Without Tags / Minor Defects conditions (front
       path.resolve(__dirname, '../src/admin/pages/ProductFormPage.tsx'),
       'utf8',
     );
-    expect(formSrc).toContain('<option value="footwear">Footwear</option>');
+    expect(formSrc).toContain("{ value: 'footwear', label: 'Footwear' }");
     expect(formSrc).toContain('<option value="New Without Tags">New Without Tags</option>');
     expect(formSrc).toContain('<option value="Minor Defects">Minor Defects (Minor Imperfections)</option>');
     expect(INVENTORY_CATEGORIES.FW?.defaultCategorySlug).toBe('footwear');

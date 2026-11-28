@@ -222,9 +222,13 @@ export function ProductDetailPage() {
         priceCurrency: 'INR',
         availability: isPurchasable ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock',
         url: `https://circleuponline.com/product/${product.slug}`,
-        itemCondition: product.condition === 'New With Tags' || product.condition === 'New Without Tags' || product.productType === 'Fresh Find'
-          ? 'https://schema.org/NewCondition'
-          : 'https://schema.org/UsedCondition',
+        itemCondition:
+          product.condition === 'Brand New' ||
+          product.condition === 'New With Tags' ||
+          product.condition === 'New Without Tags' ||
+          product.productType === 'Fresh Find'
+            ? 'https://schema.org/NewCondition'
+            : 'https://schema.org/UsedCondition',
       },
     };
   }, [product, isPurchasable]);

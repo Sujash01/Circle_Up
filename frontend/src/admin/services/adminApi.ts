@@ -102,6 +102,7 @@ export interface AdminProductFormValues {
   compareAtPrice?: number;
   stock: number;
   category: string;
+  categories?: string[];
   categoryLabel?: string;
   subcategory?: string;
   productType?: string;

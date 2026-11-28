@@ -15,6 +15,7 @@ import { buildPaginationMeta, parsePagination } from '../utils/pagination.js';
 import {
   extractCategoryCodeFromSerial,
   normalizePriceToPaise,
+  normalizeProductCategories,
   type IProductItem,
   type ProductListQuery,
   type Product as ProductType,
@@ -146,7 +147,7 @@ function buildProductRow(
     images: Array.isArray(data.images) ? data.images : [],
     sizes: Array.isArray(data.sizes) ? data.sizes : [],
     variants: Array.isArray(data.variants) ? data.variants : [],
-    category: data.category || 'thrifted-treasure',
+    ...normalizeProductCategories(data.category, data.categories),
     category_label: data.categoryLabel || 'Thrifted Treasure',
     subcategory: data.subcategory || '',
     product_type: data.productType || 'Pre-Loved',
@@ -203,7 +204,11 @@ export function mapSupabaseRowToProductItem(row: Record<string, unknown>): IProd
           size: sz,
           stock: stock === 0 ? 0 : Math.max(1, Math.floor(stock / (sizes.length || 1))),
         })),
-    category: String(row.category || ''),
+    ...normalizeProductCategories(
+      String(row.category || ''),
+      Array.isArray(row.categories) ? (row.categories as string[]) : undefined,
+      '',
+    ),
     categoryLabel: (row.category_label as string) || undefined,
     subcategory: (row.subcategory as string) || undefined,
     productType: (row.product_type as ProductType['productType']) || 'Pre-Loved',
@@ -292,9 +297,12 @@ export const supabaseCatalogService = {
       dbQuery = dbQuery.in('status', PUBLIC_STOREFRONT_STATUSES);
     }
 
-    // 2. Category
+    // 2. Category (matches primary category or multi-category membership)
     if (category && category !== 'all') {
-      dbQuery = dbQuery.eq('category', category);
+      const cleanCat = cleanFilterText(category);
+      if (cleanCat) {
+        dbQuery = dbQuery.or(`category.eq.${cleanCat},categories.cs.{${cleanCat}}`);
+      }
     }
 
     // 3. Subcategory
@@ -426,14 +434,23 @@ export const supabaseCatalogService = {
     const client = clientOverride || getSupabaseAdminClient();
     const target = await this.getProductByIdentifier(identifier, clientOverride);
 
-    const { data, error } = await client
+    const targetCategories = normalizeProductCategories(target.category, target.categories).categories
+      .map((c) => cleanFilterText(c))
+      .filter(Boolean);
+    const relatedOr = targetCategories.flatMap((c) => [`category.eq.${c}`, `categories.cs.{${c}}`]).join(',');
+
+    let relatedQuery = client
       .from('products')
       .select('*')
-      .eq('category', target.category)
       .neq('id', target.id)
       .in('status', ['AVAILABLE', 'ACTIVE', 'PUBLISHED'])
       .order('created_at', { ascending: false })
       .limit(limit);
+    if (relatedOr) {
+      relatedQuery = relatedQuery.or(relatedOr);
+    }
+
+    const { data, error } = await relatedQuery;
 
     if (error) {
       throw catalogDbError('Failed to retrieve related products.', error, 'DATABASE_UNAVAILABLE');
@@ -563,7 +580,10 @@ export const supabaseCatalogService = {
     }
 
     if (query.category && query.category !== 'all') {
-      dbQuery = dbQuery.eq('category', query.category);
+      const cleanCat = cleanFilterText(query.category);
+      if (cleanCat) {
+        dbQuery = dbQuery.or(`category.eq.${cleanCat},categories.cs.{${cleanCat}}`);
+      }
     }
 
     if (query.search && query.search.trim()) {
@@ -686,7 +706,11 @@ export const supabaseCatalogService = {
     if (updates.images !== undefined) rowUpdates.images = updates.images;
     if (updates.sizes !== undefined) rowUpdates.sizes = updates.sizes;
     if (updates.variants !== undefined) rowUpdates.variants = updates.variants;
-    if (updates.category !== undefined) rowUpdates.category = updates.category;
+    if (updates.category !== undefined || updates.categories !== undefined) {
+      const normalized = normalizeProductCategories(updates.category, updates.categories);
+      rowUpdates.category = normalized.category;
+      rowUpdates.categories = normalized.categories;
+    }
     if (updates.categoryLabel !== undefined) rowUpdates.category_label = updates.categoryLabel;
     if (updates.categoryCode !== undefined) rowUpdates.category_code = updates.categoryCode;
     if (updates.sizeCategory !== undefined) rowUpdates.size_category = updates.sizeCategory;
@@ -786,6 +810,7 @@ export const supabaseCatalogService = {
       stock: Array.isArray(source.variants) && source.variants.length > 0 ? source.variants.length : 1,
       status: 'DRAFT',
       category: source.category,
+      categories: source.categories,
       categoryLabel: source.categoryLabel,
       categoryCode: source.categoryCode,
       sizeCategory: source.sizeCategory,
@@ -956,12 +981,18 @@ export const supabaseCatalogService = {
     const countMap = new Map<string, number>();
     const pageSize = 500;
     for (let offset = 0; ; offset += pageSize) {
-      const { data, error } = await client.from('products').select('category')
+      const { data, error } = await client.from('products').select('category, categories')
         .in('status', ['ACTIVE', 'PUBLISHED']).range(offset, offset + pageSize - 1);
       if (error) throw catalogDbError('Failed to fetch category counts.', error, 'DATABASE_ERROR');
       for (const row of data || []) {
-        const cat = (row.category as string) || '';
-        countMap.set(cat, (countMap.get(cat) || 0) + 1);
+        const cats = normalizeProductCategories(
+          (row.category as string) || '',
+          Array.isArray(row.categories) ? (row.categories as string[]) : undefined,
+          '',
+        ).categories;
+        for (const cat of cats) {
+          if (cat) countMap.set(cat, (countMap.get(cat) || 0) + 1);
+        }
       }
       if (!data || data.length < pageSize) break;
     }

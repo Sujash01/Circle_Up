@@ -101,7 +101,11 @@ export function ProductsPage() {
           if (pStatus !== statusFilter) return false;
         }
       }
-      if (categoryFilter !== 'ALL' && p.category !== categoryFilter) {
+      if (
+        categoryFilter !== 'ALL' &&
+        p.category !== categoryFilter &&
+        !p.categories?.includes(categoryFilter)
+      ) {
         return false;
       }
       if (debouncedSearch.trim()) {
@@ -185,7 +189,15 @@ export function ProductsPage() {
   };
 
   const categories = useMemo(() => {
-    const set = new Set(products.map((p) => p.category).filter(Boolean));
+    const set = new Set<string>();
+    for (const p of products) {
+      if (p.category) set.add(p.category);
+      if (Array.isArray(p.categories)) {
+        for (const c of p.categories) {
+          if (c) set.add(c);
+        }
+      }
+    }
     return Array.from(set);
   }, [products]);
 
@@ -438,6 +450,20 @@ export function ProductsPage() {
 
                       <td className="py-3 px-3 text-[#1e2a1c]/80">
                         <span className="block font-medium">{p.categoryLabel || p.category}</span>
+                        {Array.isArray(p.categories) && p.categories.length > 1 && (
+                          <div className="flex flex-wrap gap-1 mt-1">
+                            {p.categories
+                              .filter((cat) => cat !== p.category)
+                              .map((extraCat) => (
+                                <span
+                                  key={extraCat}
+                                  className="px-1.5 py-0.5 rounded bg-[#1e2a1c]/10 text-[#1e2a1c] text-[0.62rem] font-semibold"
+                                >
+                                  +{extraCat}
+                                </span>
+                              ))}
+                          </div>
+                        )}
                         {p.subcategory && (
                           <span className="text-[0.68rem] text-[#8b5a3e]">{p.subcategory}</span>
                         )}

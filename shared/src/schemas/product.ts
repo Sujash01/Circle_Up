@@ -55,6 +55,7 @@ export const productTypeSchema = z.enum([
   'Rental',
 ]);
 export const productConditionSchema = z.enum([
+  'Brand New',
   'New With Tags',
   'New Without Tags',
   'Mint',
@@ -83,6 +84,7 @@ export const productSchema = z.object({
   sizes: z.array(z.string()).default([]),
   variants: z.array(productVariantSchema).default([]),
   category: z.string().min(1),
+  categories: z.array(z.string().trim().min(1)).default([]),
   categoryLabel: z.string().optional(),
   subcategory: z.string().optional(),
   productType: productTypeSchema.default('Pre-Loved'),
@@ -124,6 +126,45 @@ export const productListQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(48).optional(),
 });
 export type ProductListQuery = z.infer<typeof productListQuerySchema>;
+
+export function normalizeProductCategories(
+  category?: string | null,
+  categories?: readonly string[] | null,
+  fallback = 'thrifted-treasure',
+): { category: string; categories: string[] } {
+  const seen = new Set<string>();
+  const normalized: string[] = [];
+
+  const pushUnique = (value?: string | null) => {
+    const trimmed = typeof value === 'string' ? value.trim() : '';
+    if (!trimmed || seen.has(trimmed)) return;
+    seen.add(trimmed);
+    normalized.push(trimmed);
+  };
+
+  if (Array.isArray(categories)) {
+    for (const item of categories) pushUnique(item);
+  }
+  if (category) {
+    if (normalized.length === 0) {
+      pushUnique(category);
+    } else if (!seen.has(category.trim())) {
+      const primary = category.trim();
+      if (primary) {
+        seen.add(primary);
+        normalized.unshift(primary);
+      }
+    }
+  }
+  if (normalized.length === 0) {
+    pushUnique(fallback);
+  }
+
+  return {
+    category: normalized[0]!,
+    categories: normalized,
+  };
+}
 
 export const NEW_PRODUCT_MIN_STOCK = 15;
 export const NEW_PRODUCT_MIN_STOCK_MESSAGE = 'Minimum stock quantity for a new product is 15.';

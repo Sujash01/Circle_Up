@@ -22,8 +22,28 @@ import {
   convertRupeesToPaise,
   NEW_PRODUCT_MIN_STOCK,
   NEW_PRODUCT_MIN_STOCK_MESSAGE,
+  normalizeProductCategories,
   requiresNewProductMinStock,
 } from '@circleup/shared';
+
+const PRODUCT_CATEGORY_OPTIONS = [
+  { value: 'womens-one-piece', label: "Women's One Piece" },
+  { value: 'womens-upperwear', label: "Women's Upperwear" },
+  { value: 'womens-bottomwear', label: "Women's Bottomwear" },
+  { value: 'mens-upperwear', label: "Men's Upperwear (Unisex)" },
+  { value: 'mens-bottomwear', label: "Men's Bottomwear (Unisex)" },
+  { value: 'footwear', label: 'Footwear' },
+  { value: 'accessories', label: 'Accessories' },
+  { value: 'jewellery', label: 'Jewellery' },
+  { value: 'rentals', label: 'Rentals' },
+  { value: 'thrifted-treasure', label: 'Thrifted Treasure' },
+  { value: 'handcrafted', label: 'Handcrafted' },
+  { value: 'ethnic-wear', label: 'Ethnic Wear' },
+] as const;
+
+const PRODUCT_CATEGORY_LABEL_MAP: Record<string, string> = Object.fromEntries(
+  PRODUCT_CATEGORY_OPTIONS.map((opt) => [opt.value, opt.label]),
+);
 
 interface ProductDraftSnapshot {
   savedAt: string;
@@ -40,6 +60,7 @@ interface ProductDraftSnapshot {
   sizeCategory: string;
   measurementsData: Record<string, string>;
   category: string;
+  categories?: string[];
   subcategory: string;
   condition: string;
   gender: string;
@@ -88,6 +109,7 @@ export function ProductFormPage() {
   const [sizeCategory, setSizeCategory] = useState<string>('top-bralette');
   const [measurementsData, setMeasurementsData] = useState<Record<string, string>>({});
   const [category, setCategory] = useState('womens-one-piece');
+  const [categories, setCategories] = useState<string[]>(['womens-one-piece']);
   const [subcategory, setSubcategory] = useState('Co-ords');
   const [condition, setCondition] = useState('Mint');
   const [gender, setGender] = useState('Women');
@@ -170,7 +192,9 @@ export function ProductFormPage() {
           if (found.originalPrice) setOriginalPriceRupees(String(Math.round(found.originalPrice / 100)));
           if (found.compareAtPrice) setCompareAtPriceRupees(String(Math.round(found.compareAtPrice / 100)));
           setStock(String(found.stock ?? 1));
-          setCategory(found.category || 'womens-one-piece');
+          const normalizedCats = normalizeProductCategories(found.category || 'womens-one-piece', found.categories);
+          setCategory(normalizedCats.category);
+          setCategories(normalizedCats.categories);
           setSubcategory(found.subcategory || '');
           setCondition(found.condition || 'Mint');
           setGender(found.gender || 'Women');
@@ -321,6 +345,7 @@ export function ProductFormPage() {
           sizeCategory,
           measurementsData,
           category,
+          categories,
           subcategory,
           condition,
           gender,
@@ -359,6 +384,7 @@ export function ProductFormPage() {
     sizeCategory,
     measurementsData,
     category,
+    categories,
     subcategory,
     condition,
     gender,
@@ -388,7 +414,12 @@ export function ProductFormPage() {
     setCategoryCode(pendingDraft.categoryCode ?? 'SET');
     setSizeCategory(pendingDraft.sizeCategory ?? 'top-bralette');
     setMeasurementsData(pendingDraft.measurementsData ?? {});
-    setCategory(pendingDraft.category ?? 'womens-one-piece');
+    const restoredCats = normalizeProductCategories(
+      pendingDraft.category ?? 'womens-one-piece',
+      pendingDraft.categories,
+    );
+    setCategory(restoredCats.category);
+    setCategories(restoredCats.categories);
     setSubcategory(pendingDraft.subcategory ?? '');
     setCondition(pendingDraft.condition ?? 'Mint');
     setGender(pendingDraft.gender ?? 'Women');
@@ -463,6 +494,11 @@ export function ProductFormPage() {
         setSerialNumber(`${newCode}-`);
       }
       setCategory(meta.defaultCategorySlug);
+      setCategories((prev) =>
+        isEditing
+          ? normalizeProductCategories(meta.defaultCategorySlug, [meta.defaultCategorySlug, ...prev]).categories
+          : [meta.defaultCategorySlug],
+      );
       setSubcategory(meta.name);
       if (meta.sizeChartType) {
         setSizeCategory(meta.sizeChartType);
@@ -577,6 +613,7 @@ export function ProductFormPage() {
       .map(([k, v]) => `${k}: ${v.trim().endsWith('"') ? v.trim() : `${v.trim()}"`}`)
       .join(' · ');
 
+    const normalizedCats = normalizeProductCategories(category, categories);
     const payload: AdminProductFormValues = {
       name: name.trim(),
       slug: slug.trim(),
@@ -590,7 +627,8 @@ export function ProductFormPage() {
       originalPrice: originalPriceInPaise,
       compareAtPrice: compareAtPriceInPaise,
       stock: totalVariantStock,
-      category,
+      category: normalizedCats.category,
+      categories: normalizedCats.categories,
       subcategory: subcategory.trim(),
       condition,
       gender,
@@ -1147,27 +1185,93 @@ export function ProductFormPage() {
           </h3>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div>
-              <label className="block text-xs font-bold uppercase tracking-wider text-[#1e2a1c]/80 mb-1">
-                Category
-              </label>
-              <select
-                value={category}
-                onChange={(e) => setCategory(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-[#1e2a1c]/20 bg-white text-xs font-semibold focus:outline-none"
+            <div className="sm:col-span-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="block text-xs font-bold uppercase tracking-wider text-[#1e2a1c]/80">
+                  Categories * <span className="font-normal normal-case text-[#1e2a1c]/60">(Select one or more)</span>
+                </label>
+                <span className="text-[0.68rem] font-semibold text-[#8b5a3e]">
+                  {categories.length} selected
+                </span>
+              </div>
+
+              {/* Selected category chips */}
+              <div className="flex flex-wrap gap-1.5" aria-label="Selected categories">
+                {categories.map((catSlug, idx) => (
+                  <span
+                    key={catSlug}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[#1e2a1c]/20 bg-[#1e2a1c] px-3 py-1 text-[0.72rem] font-semibold text-[#f8f4e2]"
+                  >
+                    <span>{PRODUCT_CATEGORY_LABEL_MAP[catSlug] || catSlug}</span>
+                    {idx === 0 && (
+                      <span className="rounded-full bg-white/20 px-1.5 py-0.2 text-[0.6rem] uppercase tracking-wider">
+                        Primary
+                      </span>
+                    )}
+                    {categories.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = categories.filter((c) => c !== catSlug);
+                          if (next.length > 0) {
+                            setCategories(next);
+                            setCategory(next[0]!);
+                            setIsDirty(true);
+                          }
+                        }}
+                        aria-label={`Remove ${PRODUCT_CATEGORY_LABEL_MAP[catSlug] || catSlug}`}
+                        className="ml-0.5 rounded-full p-0.5 hover:bg-white/20"
+                      >
+                        <X className="size-3" />
+                      </button>
+                    )}
+                  </span>
+                ))}
+              </div>
+
+              {/* Multi-select checkbox grid */}
+              <div
+                role="group"
+                aria-label="Product categories"
+                className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 rounded-2xl border border-[#1e2a1c]/15 bg-white/70 p-3"
               >
-                <option value="womens-one-piece">Women&apos;s One Piece</option>
-                <option value="womens-upperwear">Women&apos;s Upperwear</option>
-                <option value="womens-bottomwear">Women&apos;s Bottomwear</option>
-                <option value="mens-upperwear">Men&apos;s Upperwear (Unisex)</option>
-                <option value="mens-bottomwear">Men&apos;s Bottomwear (Unisex)</option>
-                <option value="footwear">Footwear</option>
-                <option value="accessories">Accessories</option>
-                <option value="rentals">Rentals</option>
-                <option value="thrifted-treasure">Thrifted Treasure</option>
-                <option value="handcrafted">Handcrafted</option>
-                <option value="ethnic-wear">Ethnic Wear</option>
-              </select>
+                {PRODUCT_CATEGORY_OPTIONS.map((opt) => {
+                  const checked = categories.includes(opt.value);
+                  return (
+                    <label
+                      key={opt.value}
+                      className={`flex cursor-pointer items-center gap-2 rounded-xl border px-2.5 py-2 text-xs font-medium transition-colors ${
+                        checked
+                          ? 'border-[#1e2a1c] bg-[#1e2a1c]/8 text-[#1e2a1c] font-semibold'
+                          : 'border-[#1e2a1c]/10 bg-white text-[#1e2a1c]/75 hover:border-[#1e2a1c]/30'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => {
+                          if (checked) {
+                            if (categories.length <= 1) {
+                              showToast('A product must belong to at least one category.', 'info');
+                              return;
+                            }
+                            const next = categories.filter((c) => c !== opt.value);
+                            setCategories(next);
+                            setCategory(next[0]!);
+                          } else {
+                            const next = [...categories, opt.value];
+                            setCategories(next);
+                            setCategory(next[0]!);
+                          }
+                          setIsDirty(true);
+                        }}
+                        className="rounded border-[#1e2a1c]/30 text-[#1e2a1c]"
+                      />
+                      <span className="truncate">{opt.label}</span>
+                    </label>
+                  );
+                })}
+              </div>
             </div>
 
             <div>
@@ -1217,6 +1321,7 @@ export function ProductFormPage() {
                 onChange={(e) => setCondition(e.target.value)}
                 className="w-full px-3 py-2 rounded-xl border border-[#1e2a1c]/20 bg-white text-xs font-semibold focus:outline-none"
               >
+                <option value="Brand New">Brand New</option>
                 <option value="New With Tags">New With Tags</option>
                 <option value="New Without Tags">New Without Tags</option>
                 <option value="Mint">Mint (Like New)</option>

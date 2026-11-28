@@ -11,6 +11,7 @@ import {
   productImageSchema,
   NEW_PRODUCT_MIN_STOCK,
   NEW_PRODUCT_MIN_STOCK_MESSAGE,
+  normalizeProductCategories,
   requiresNewProductMinStock,
   type ProductListQuery,
 } from '@circleup/shared';
@@ -49,7 +50,8 @@ const adminProductCreateSchema = z.object({
   imageDetails: z.array(productImageSchema).optional(),
   sizes: z.array(z.string().trim().min(1).max(40)).default([]),
   variants: z.array(productVariantSchema).default([]),
-  category: z.string().trim().min(1, 'Category is required').max(100),
+  category: z.string().trim().min(1, 'Category is required').max(100).optional(),
+  categories: z.array(z.string().trim().min(1).max(100)).max(20).optional(),
   categoryLabel: z.string().trim().max(100).optional(),
   subcategory: z.string().trim().max(100).optional(),
   productType: productTypeSchema.optional(),
@@ -141,22 +143,35 @@ export const adminProductController = {
   async create(req: Request, res: Response, next: NextFunction) {
     try {
       const payload = parseOrThrow(adminProductCreateSchema, req.body, 'Invalid product creation payload.');
+      const hasPrimary = Boolean(payload.category?.trim());
+      const hasArray = Array.isArray(payload.categories) && payload.categories.length > 0;
+      if (!hasPrimary && !hasArray) {
+        throw new BadRequestError('At least one product category is required.', 'VALIDATION_ERROR', [
+          { field: 'category', message: 'At least one product category is required.' },
+        ]);
+      }
+      const normalizedCats = normalizeProductCategories(payload.category, payload.categories);
+      const normalizedPayload = {
+        ...payload,
+        category: normalizedCats.category,
+        categories: normalizedCats.categories,
+      };
       const totalStock =
-        payload.variants.length > 0
-          ? payload.variants.reduce((sum, v) => sum + v.stock, 0)
-          : payload.stock;
-      if (requiresNewProductMinStock(payload) && totalStock < NEW_PRODUCT_MIN_STOCK) {
+        normalizedPayload.variants.length > 0
+          ? normalizedPayload.variants.reduce((sum, v) => sum + v.stock, 0)
+          : normalizedPayload.stock;
+      if (requiresNewProductMinStock(normalizedPayload) && totalStock < NEW_PRODUCT_MIN_STOCK) {
         throw new BadRequestError(NEW_PRODUCT_MIN_STOCK_MESSAGE, 'VALIDATION_ERROR', [
           { field: 'stock', message: NEW_PRODUCT_MIN_STOCK_MESSAGE },
         ]);
       }
-      const product = await adminProductService.create(payload as Record<string, unknown>);
+      const product = await adminProductService.create(normalizedPayload as Record<string, unknown>);
       await auditService.record({
         actor: req.adminUser,
         action: 'PRODUCT_CREATE',
         entity: 'Product',
         entityId: (product as { id?: string; serialNumber?: string }).id || (product as { serialNumber?: string }).serialNumber || 'unknown',
-        diff: payload,
+        diff: normalizedPayload,
         req,
       });
       invalidateHomepageCache();
@@ -170,13 +185,20 @@ export const adminProductController = {
     try {
       const id = parseProductIdParam(req.params.id);
       const payload = parseOrThrow(adminProductUpdateSchema, req.body, 'Invalid product update payload.');
-      const product = await adminProductService.update(id, payload as Record<string, unknown>);
+      const normalizedPayload =
+        payload.category !== undefined || payload.categories !== undefined
+          ? {
+              ...payload,
+              ...normalizeProductCategories(payload.category, payload.categories),
+            }
+          : payload;
+      const product = await adminProductService.update(id, normalizedPayload as Record<string, unknown>);
       await auditService.record({
         actor: req.adminUser,
         action: 'PRODUCT_UPDATE',
         entity: 'Product',
         entityId: id,
-        diff: payload,
+        diff: normalizedPayload,
         req,
       });
       invalidateHomepageCache();

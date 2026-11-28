@@ -238,6 +238,14 @@ export function mapRawProductToStorefront(row: Record<string, unknown>): Product
     sizes: sizes.length > 0 ? sizes : ['One Size'],
     variants: resolvedVariants,
     category: normalizeCategorySlug((row.category as string) || '', rawSerial),
+    categories: (() => {
+      const primary = normalizeCategorySlug((row.category as string) || '', rawSerial);
+      const rawList = Array.isArray(row.categories) ? (row.categories as string[]) : [];
+      const normalized = rawList
+        .map((c) => normalizeCategorySlug(String(c || ''), rawSerial))
+        .filter(Boolean);
+      return Array.from(new Set([primary, ...normalized]));
+    })(),
     categoryLabel: (row.category_label as string) || (row.categoryLabel as string) || (row.category as string) || 'Curated Piece',
     subcategory: (row.subcategory as string) || '',
     productType: (row.product_type as Product['productType']) || (row.productType as Product['productType']) || 'Pre-Loved',
@@ -399,14 +407,19 @@ export const productService = {
 
   getRelatedProducts(product: Product, limit = 4): Product[] {
     const visible = productCache.filter(isPublicStorefrontProduct);
+    const productCats = new Set([product.category, ...(product.categories || [])]);
+    const sharesCategory = (item: Product) => {
+      const itemCats = [item.category, ...(item.categories || [])];
+      return itemCats.some((c) => productCats.has(c));
+    };
     const sameCategory = visible.filter(
-      (item) => item.id !== product.id && item.category === product.category,
+      (item) => item.id !== product.id && sharesCategory(item),
     );
     if (sameCategory.length >= limit) {
       return sameCategory.slice(0, limit);
     }
     const others = visible.filter(
-      (item) => item.id !== product.id && item.category !== product.category,
+      (item) => item.id !== product.id && !sharesCategory(item),
     );
     return [...sameCategory, ...others].slice(0, limit);
   },
@@ -434,7 +447,11 @@ export const productService = {
       if (!isPublicStorefrontProduct(product)) {
         return false;
       }
-      if (category !== 'all' && product.category !== category) {
+      if (
+        category !== 'all' &&
+        product.category !== category &&
+        !product.categories?.includes(category)
+      ) {
         return false;
       }
       if (newArrivalsOnly && !product.isNewArrival) {
@@ -444,6 +461,7 @@ export const productService = {
         const isBrandNew =
           product.productType === 'Fresh Find' ||
           product.productType === 'Handcrafted' ||
+          product.condition === 'Brand New' ||
           product.condition === 'New With Tags' ||
           product.condition === 'New Without Tags' ||
           product.condition === 'Mint' ||
@@ -460,6 +478,7 @@ export const productService = {
           product.condition === 'Vintage Wear' ||
           product.condition === 'Minor Defects' ||
           product.category === 'thrifted-treasure' ||
+          Boolean(product.categories?.includes('thrifted-treasure')) ||
           product.tags.some((t) =>
             ['vintage', 'pre-loved', 'thrift', 'thrifted', 'treasure', 'one-of-a-kind'].includes(t.toLowerCase()),
           );

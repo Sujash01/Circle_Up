@@ -16,6 +16,7 @@ export type ProductCategorySlug =
   | 'handcrafted';
 
 export type ProductCondition =
+  | 'Brand New'
   | 'New With Tags'
   | 'New Without Tags'
   | 'Mint'
@@ -49,6 +50,7 @@ export interface Product {
   compareAtPrice?: number;
   images: string[];
   category: ProductCategorySlug;
+  categories?: ProductCategorySlug[];
   categoryLabel: string;
   subcategory: string;
   productType: 'Pre-Loved' | 'Fresh Find' | 'Handcrafted' | 'Rental';
