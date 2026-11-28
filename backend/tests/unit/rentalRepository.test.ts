@@ -169,4 +169,42 @@ describe('rentalRepository', () => {
     const list = await rentalRepository.list(true);
     expect(list.map((r) => r.slug)).toEqual(['catalog-blazer', 'archive-velvet-gown']);
   });
+
+  it('F2: normalises mixed-case non-id slug lookups with trim().toLowerCase()', async () => {
+    const eqSpy = vi.fn(() => chain);
+    const chain: Record<string, unknown> = {
+      select: () => chain,
+      eq: eqSpy,
+      maybeSingle: async () => ({
+        data: {
+          id: 'rc-1',
+          name: 'Catalog Blazer',
+          slug: 'catalog-blazer',
+          category: 'rentals',
+          image_url: '/blazer.jpg',
+          rental_price_3_days_paise: 120000,
+          rental_price_7_days_paise: 200000,
+          rental_price_14_days_paise: 320000,
+          security_deposit_paise: 300000,
+          condition: 'Mint',
+          size: 'M',
+          is_available: true,
+          description: 'Blazer',
+        },
+        error: null,
+      }),
+      in: () => chain,
+      gte: () => chain,
+      lte: () => chain,
+    };
+    supabaseState.from.mockImplementation((table: string) =>
+      table === 'rental_bookings'
+        ? { select: () => ({ in: () => ({ gte: () => ({ lte: async () => ({ data: [], error: null }) }) }) }) }
+        : chain,
+    );
+
+    const item = await rentalRepository.get('  Catalog-Blazer  ');
+    expect(item.slug).toBe('catalog-blazer');
+    expect(eqSpy).toHaveBeenCalledWith('slug', 'catalog-blazer');
+  });
 });
