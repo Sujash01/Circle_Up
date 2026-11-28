@@ -91,8 +91,9 @@ describe('Global Product Image Shape Architecture', () => {
     const cartSrc = fs.readFileSync(path.join(srcDir, 'CartPage.tsx'), 'utf8');
     const wishlistSrc = fs.readFileSync(path.join(srcDir, 'WishlistPage.tsx'), 'utf8');
 
-    // HomePage Ready-to-Wear / Bags product cards no longer use Blob shape="arch"
-    expect(homeSrc).toContain('home-product-media aspect-[4/5] w-full overflow-hidden rounded-xl');
+    // HomePage Ready-to-Wear / Bags product cards use shared ProductImageFrame instead of Blob shape="arch"
+    expect(homeSrc).toContain('<ProductImageFrame');
+    expect(homeSrc).toContain('home-product-media');
     // Decorative editorial Blobs remain intact on HomePage
     expect(homeSrc).toContain('<Blob');
     // Cart & Wishlist product thumbnails use rectangular rounded-xl frames
@@ -137,7 +138,7 @@ describe('Global Product Image Shape Architecture', () => {
 
     const relatedImg = host.querySelector('img[alt="Silver Hoop Earrings"]') as HTMLImageElement | null;
     expect(relatedImg).not.toBeNull();
-    expect(relatedImg?.parentElement?.className).toContain('product-image-frame--rect');
+    expect(relatedImg?.closest('.product-image-frame--rect')).not.toBeNull();
     expect(host.innerHTML).not.toContain('shape-arch');
     expect(host.innerHTML).not.toContain('blob-frame');
 

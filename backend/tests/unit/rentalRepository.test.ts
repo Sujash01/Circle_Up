@@ -4,7 +4,12 @@ import { ServiceUnavailableError } from '../../src/errors/AppError.js';
 const supabaseState = vi.hoisted(() => ({ result: { data: null as unknown, error: null as unknown }, from: vi.fn() }));
 vi.mock('../../src/services/supabase.service.js', () => ({ getSupabaseServiceClient: () => ({ from: supabaseState.from }) }));
 
-import { mapRental, rentalRepository } from '../../src/repositories/rental.repository.js';
+import {
+  isQualifyingProductRental,
+  mapProductToRental,
+  mapRental,
+  rentalRepository,
+} from '../../src/repositories/rental.repository.js';
 
 describe('rentalRepository', () => {
   beforeEach(() => {
@@ -21,5 +26,147 @@ describe('rentalRepository', () => {
     supabaseState.result = { data: null, error: { message: 'connection refused' } };
     await expect(rentalRepository.list(true)).rejects.toBeInstanceOf(ServiceUnavailableError);
     expect(supabaseState.from).toHaveBeenCalledWith('rental_catalog_items');
+  });
+
+  it('includes published/available rental products from products table and excludes draft/archived/out-of-stock', () => {
+    expect(
+      isQualifyingProductRental({
+        id: 'p1',
+        category: 'rentals',
+        status: 'PUBLISHED',
+        stock: 1,
+        deleted_at: null,
+      }),
+    ).toBe(true);
+
+    expect(
+      isQualifyingProductRental({
+        id: 'p2',
+        category: 'womens-one-piece',
+        status: 'RENT',
+        stock: 1,
+      }),
+    ).toBe(true);
+
+    expect(
+      isQualifyingProductRental({
+        id: 'p3',
+        category: 'rentals',
+        status: 'DRAFT',
+        stock: 1,
+      }),
+    ).toBe(false);
+
+    expect(
+      isQualifyingProductRental({
+        id: 'p4',
+        category: 'rentals',
+        status: 'AVAILABLE',
+        stock: 0,
+      }),
+    ).toBe(false);
+
+    expect(
+      isQualifyingProductRental({
+        id: 'p5',
+        category: 'rentals',
+        status: 'PUBLISHED',
+        stock: 1,
+        deleted_at: '2026-11-20T00:00:00Z',
+      }),
+    ).toBe(false);
+
+    const mapped = mapProductToRental({
+      id: 'p1',
+      name: 'Silk Occasion Saree',
+      slug: 'silk-occasion-saree',
+      price: 150000,
+      images: ['/saree.jpg'],
+      sizes: ['Free Size'],
+      condition: 'Mint',
+      status: 'RENT',
+      stock: 1,
+    });
+    expect(mapped).toMatchObject({
+      id: 'p1',
+      name: 'Silk Occasion Saree',
+      slug: 'silk-occasion-saree',
+      image: '/saree.jpg',
+      rentalPrice3Days: 150000,
+      rentalPrice7Days: 270000,
+      rentalPrice14Days: 450000,
+      securityDeposit: 75000,
+      isAvailable: true,
+    });
+  });
+
+  it('merges rental_catalog_items and qualifying products without duplicates in list(true)', async () => {
+    const tableQueries: Record<string, Record<string, unknown>> = {
+      rental_catalog_items: {
+        data: [
+          {
+            id: 'rc-1',
+            name: 'Catalog Blazer',
+            slug: 'catalog-blazer',
+            category: 'rentals',
+            image_url: '/blazer.jpg',
+            rental_price_3_days_paise: 120000,
+            rental_price_7_days_paise: 200000,
+            rental_price_14_days_paise: 320000,
+            security_deposit_paise: 300000,
+            condition: 'Mint',
+            size: 'M',
+            is_available: true,
+            description: 'Blazer',
+          },
+        ],
+        error: null,
+      },
+      products: {
+        data: [
+          {
+            id: 'rc-1',
+            name: 'Catalog Blazer',
+            slug: 'catalog-blazer',
+            category: 'rentals',
+            status: 'RENT',
+            stock: 1,
+            price: 120000,
+            images: ['/blazer.jpg'],
+          },
+          {
+            id: 'prod-r-1',
+            name: 'Archive Velvet Gown',
+            slug: 'archive-velvet-gown',
+            category: 'rentals',
+            status: 'PUBLISHED',
+            stock: 1,
+            price: 200000,
+            images: ['/gown.jpg'],
+          },
+        ],
+        error: null,
+      },
+      rental_bookings: { data: [], error: null },
+    };
+
+    supabaseState.from.mockImplementation((table: string) => {
+      const result = tableQueries[table] || { data: [], error: null };
+      const chain: Record<string, unknown> = {
+        select: () => chain,
+        eq: () => chain,
+        in: () => chain,
+        gt: () => chain,
+        gte: () => chain,
+        lte: () => chain,
+        or: () => chain,
+        order: () => chain,
+        then: (resolve: (val: unknown) => void) => Promise.resolve(result).then(resolve),
+      };
+      return chain;
+    });
+
+    const list = await rentalRepository.list(true);
+    expect(list.map((r) => r.slug)).toEqual(['catalog-blazer', 'archive-velvet-gown']);
   });
 });

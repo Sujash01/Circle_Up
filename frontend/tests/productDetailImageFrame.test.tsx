@@ -73,7 +73,7 @@ describe('ProductDetailPage Image Presentation', () => {
     document.body.innerHTML = '';
   });
 
-  it('renders a rectangular aspect-[4/5] object-contain frame without circular masking and switches thumbnails', async () => {
+  it('renders a rectangular aspect-[4/5] object-cover frame without circular masking and switches thumbnails', async () => {
     const container = document.createElement('div');
     document.body.appendChild(container);
     const root = createRoot(container);
@@ -91,8 +91,8 @@ describe('ProductDetailPage Image Presentation', () => {
 
     const mainImg = container.querySelector('img[alt="Crimson Evening Gown view 1"]') as HTMLImageElement | null;
     expect(mainImg).not.toBeNull();
-    expect(mainImg?.className).toContain('object-contain');
-    expect(mainImg?.className).toContain('rounded-xl');
+    expect(mainImg?.className).toContain('object-cover');
+    expect(mainImg?.className).not.toContain('object-contain');
     expect(mainImg?.parentElement?.className).toContain('aspect-[4/5]');
     expect(mainImg?.parentElement?.className).toContain('rounded-2xl');
     expect(container.innerHTML).not.toContain('wavy-oval');
@@ -100,7 +100,7 @@ describe('ProductDetailPage Image Presentation', () => {
 
     const thumb2 = container.querySelector('button[aria-label="View image 2"]') as HTMLButtonElement | null;
     expect(thumb2).not.toBeNull();
-    expect(thumb2?.querySelector('img')?.className).toContain('object-contain');
+    expect(thumb2?.querySelector('img')?.className).toContain('object-cover');
 
     await act(async () => {
       thumb2?.click();

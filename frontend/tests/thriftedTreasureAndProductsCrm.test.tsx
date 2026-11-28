@@ -119,10 +119,10 @@ describe('Thrifted Treasure image presentation & CRM ProductsPage regression', (
 
     const mainImg = host.querySelector('img[alt="Vintage Brass Radio view 1"]') as HTMLImageElement | null;
     expect(mainImg).not.toBeNull();
-    expect(mainImg?.className).toContain('aspect-square');
+    expect(mainImg?.className).toContain('absolute');
+    expect(mainImg?.className).toContain('inset-0');
     expect(mainImg?.className).toContain('object-cover');
     expect(mainImg?.className).toContain('object-center');
-    expect(mainImg?.className).toContain('rounded-2xl');
     expect(mainImg?.className).not.toContain('object-contain');
 
     const viewport = mainImg?.parentElement;
@@ -132,7 +132,6 @@ describe('Thrifted Treasure image presentation & CRM ProductsPage regression', (
     expect(viewport?.className).not.toContain('p-3');
 
     const thumbImg = host.querySelector('button[aria-label="View image 2"] img') as HTMLImageElement | null;
-    expect(thumbImg?.className).toContain('aspect-square');
     expect(thumbImg?.className).toContain('object-cover');
     expect(thumbImg?.parentElement?.className).toContain('aspect-square');
     expect(thumbImg?.parentElement?.className).not.toContain('p-1');
@@ -146,10 +145,10 @@ describe('Thrifted Treasure image presentation & CRM ProductsPage regression', (
 
     const relatedImg = host.querySelector('img[alt="Retro Film Camera"]') as HTMLImageElement | null;
     expect(relatedImg).not.toBeNull();
-    expect(relatedImg?.className).toContain('aspect-square');
+    expect(relatedImg?.parentElement?.className).toContain('aspect-square');
     expect(relatedImg?.className).toContain('object-cover');
-    expect(relatedImg?.parentElement?.className).toContain('product-image-frame--rect');
-    expect(relatedImg?.parentElement?.className).not.toContain('shape-arch');
+    expect(relatedImg?.closest('.product-image-frame--rect')).not.toBeNull();
+    expect(relatedImg?.closest('.shape-arch')).toBeNull();
 
     root.unmount();
   });

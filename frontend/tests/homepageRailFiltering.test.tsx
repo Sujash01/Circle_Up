@@ -1,0 +1,282 @@
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter } from 'react-router-dom';
+import { productService } from '../src/services/productService';
+import { storefrontApi } from '../src/services/storefrontApi';
+import { HomePage } from '../src/features/public/HomePage';
+import { CategoryListingPage } from '../src/features/public/CategoryListingPage';
+import { CATEGORIES } from '../src/data/categories';
+import { validateHomepageRailConfigs } from '@circleup/shared';
+import type { Product } from '../src/types/storefront';
+
+vi.mock('../src/context/StoreContext', () => ({
+  useStore: () => ({
+    isWishlisted: () => false,
+    toggleWishlist: vi.fn(),
+    addToCart: vi.fn(),
+    totals: { itemCount: 0, subtotal: 0 },
+    wishlistIds: [],
+    openSearch: vi.fn(),
+  }),
+}));
+
+function makeProduct(overrides: Partial<Product>): Product {
+  return {
+    id: 'prod-1',
+    serialNumber: 'CU-001',
+    name: 'Test Product',
+    slug: 'test-product',
+    description: 'Test description',
+    price: 150000,
+    images: ['/assets/bag-1.webp'],
+    category: 'accessories',
+    categories: ['accessories'],
+    categoryLabel: 'Accessories',
+    subcategory: 'Bags & Belts',
+    productType: 'Pre-Loved',
+    condition: 'Gently Used',
+    gender: 'Unisex',
+    sizes: ['One Size'],
+    variants: [{ id: 'v1', label: 'One Size', size: 'One Size', stock: 1 }],
+    stock: 1,
+    tags: [],
+    featured: false,
+    isNewArrival: false,
+    availability: 'In Stock',
+    status: 'AVAILABLE',
+    createdAt: '2026-11-10T09:00:00Z',
+    ...overrides,
+  };
+}
+
+describe('Homepage Rail Filtering & Collection Integrity', () => {
+  beforeEach(() => {
+    productService.clearCatalog();
+    vi.restoreAllMocks();
+  });
+
+  it('Handbags rail returns only handbag products and excludes books and ties', async () => {
+    vi.spyOn(storefrontApi, 'getHomepage').mockRejectedValue(new Error('offline'));
+
+    productService.setProducts([
+      makeProduct({
+        id: 'bag-1',
+        serialNumber: 'BB-001',
+        name: 'Structured Leather Satchel',
+        slug: 'structured-leather-satchel',
+        category: 'accessories',
+        categories: ['accessories'],
+        subcategory: 'Bags & Belts',
+        tags: ['handbag'],
+      }),
+      makeProduct({
+        id: 'bag-multi',
+        serialNumber: 'HC-002',
+        name: 'Woven Artisan Tote Bag',
+        slug: 'woven-artisan-tote-bag',
+        category: 'handcrafted',
+        categories: ['handcrafted', 'accessories'],
+        subcategory: 'Bags',
+        tags: ['tote'],
+      }),
+      makeProduct({
+        id: 'book-1',
+        serialNumber: 'EX-010',
+        name: 'Peter Pan',
+        slug: 'peter-pan',
+        price: 10000,
+        category: 'thrifted-treasure',
+        categories: ['thrifted-treasure'],
+        categoryLabel: 'Thrifted Treasure',
+        subcategory: 'Books',
+        tags: ['book'],
+      }),
+      makeProduct({
+        id: 'book-2',
+        serialNumber: 'EX-011',
+        name: 'Men Are From Mars, Women Are From Venus',
+        slug: 'men-are-from-mars-women-are-from-venus',
+        price: 15000,
+        category: 'thrifted-treasure',
+        categories: ['thrifted-treasure'],
+        categoryLabel: 'Thrifted Treasure',
+        subcategory: 'Books',
+        tags: ['book'],
+      }),
+      makeProduct({
+        id: 'tie-1',
+        serialNumber: 'TCE-020',
+        name: 'Blue Printed Tie (Romario Manzini)',
+        slug: 'blue-printed-tie-romario-manzini',
+        price: 18000,
+        category: 'accessories',
+        categories: ['accessories'],
+        categoryLabel: 'Accessories',
+        subcategory: 'Scarves & Ties',
+        tags: ['tie'],
+      }),
+      makeProduct({
+        id: 'tie-2',
+        serialNumber: 'TCE-021',
+        name: 'Purple Tie (Armarichi)',
+        slug: 'purple-tie-armarichi',
+        price: 18000,
+        category: 'accessories',
+        categories: ['accessories'],
+        categoryLabel: 'Accessories',
+        subcategory: 'Scarves & Ties',
+        tags: ['tie'],
+      }),
+    ]);
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <HomePage />
+        </MemoryRouter>,
+      );
+    });
+
+    const handbagsSection = container.querySelector('#handbags');
+    expect(handbagsSection).not.toBeNull();
+    const html = handbagsSection!.innerHTML;
+
+    expect(html).toContain('Structured Leather Satchel');
+    expect(html).toContain('Woven Artisan Tote Bag');
+    expect(html).not.toContain('Peter Pan');
+    expect(html).not.toContain('Men Are From Mars, Women Are From Venus');
+    expect(html).not.toContain('Blue Printed Tie (Romario Manzini)');
+    expect(html).not.toContain('Purple Tie (Armarichi)');
+
+    await act(async () => root.unmount());
+    container.remove();
+  });
+
+  it('Multi-category product appears in Ready-To-Wear when secondary category matches', async () => {
+    vi.spyOn(storefrontApi, 'getHomepage').mockRejectedValue(new Error('offline'));
+
+    productService.setProducts([
+      makeProduct({
+        id: 'unisex-shirt',
+        serialNumber: 'MS-001',
+        name: 'Boxy Poplin Shirt',
+        slug: 'boxy-poplin-shirt',
+        category: 'mens-upperwear',
+        categories: ['mens-upperwear', 'womens-upperwear'],
+        subcategory: 'Shirts',
+      }),
+      makeProduct({
+        id: 'mens-pants',
+        serialNumber: 'MB-001',
+        name: 'Carpenter Trousers',
+        slug: 'carpenter-trousers',
+        category: 'mens-bottomwear',
+        categories: ['mens-bottomwear'],
+        subcategory: 'Pants',
+      }),
+    ]);
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <HomePage />
+        </MemoryRouter>,
+      );
+    });
+
+    const rtwSection = container.querySelector('#ready-to-wear');
+    expect(rtwSection).not.toBeNull();
+    const html = rtwSection!.innerHTML;
+
+    expect(html).toContain('Boxy Poplin Shirt');
+    expect(html).not.toContain('Carpenter Trousers');
+
+    await act(async () => root.unmount());
+    container.remove();
+  });
+
+  it('Shows empty state instead of unrelated products when Handbags has no matching items', async () => {
+    vi.spyOn(storefrontApi, 'getHomepage').mockRejectedValue(new Error('offline'));
+
+    productService.setProducts([
+      makeProduct({
+        id: 'book-only',
+        name: 'Peter Pan',
+        slug: 'peter-pan',
+        category: 'thrifted-treasure',
+        categories: ['thrifted-treasure'],
+        subcategory: 'Books',
+      }),
+      makeProduct({
+        id: 'tie-only',
+        name: 'Purple Tie (Armarichi)',
+        slug: 'purple-tie-armarichi',
+        category: 'accessories',
+        categories: ['accessories'],
+        subcategory: 'Scarves & Ties',
+      }),
+    ]);
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <HomePage />
+        </MemoryRouter>,
+      );
+    });
+
+    const handbagsSection = container.querySelector('#handbags');
+    expect(handbagsSection).not.toBeNull();
+    const html = handbagsSection!.innerHTML;
+
+    expect(html).toContain('Curating New Arrivals');
+    expect(html).not.toContain('Peter Pan');
+    expect(html).not.toContain('Purple Tie (Armarichi)');
+
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  it('CategoryListingPage renders empty state for an unknown category slug instead of full catalog', () => {
+    productService.setProducts([
+      makeProduct({
+        id: 'p-1',
+        name: 'Vintage Blazer',
+        slug: 'vintage-blazer',
+        category: 'womens-upperwear',
+        categories: ['womens-upperwear'],
+      }),
+    ]);
+
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <CategoryListingPage categorySlug={'non-existent-category' as never} />
+      </MemoryRouter>,
+    );
+
+    expect(html).toContain('Category unavailable');
+    expect(html).not.toContain('Vintage Blazer');
+  });
+
+  it('validates that every configured homepage rail resolves to a real category and throws on unknown category', () => {
+    const validSlugs = new Set(CATEGORIES.map((c) => c.slug));
+    expect(() => validateHomepageRailConfigs(validSlugs)).not.toThrow();
+
+    const incompleteSlugs = new Set(CATEGORIES.map((c) => c.slug).filter((s) => s !== 'accessories'));
+    expect(() => validateHomepageRailConfigs(incompleteSlugs)).toThrow(/unknown category slug/i);
+  });
+});

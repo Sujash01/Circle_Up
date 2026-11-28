@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { EmptyState } from '@/components/storefront/EmptyState';
 import { ProductCard } from '@/components/storefront/ProductCard';
+import { ProductImageFrame } from '@/components/storefront/ProductImageFrame';
 import { cn } from '@/lib/utils';
 import { formatPrice } from '@circleup/shared';
 import { productService, useCatalogVersion, type ProductSortOption } from '@/services/productService';
@@ -96,11 +97,14 @@ export function NewArrivalsPage() {
       {/* Lead editorial spotlight (only on default view) */}
       {spotlight && selectedCategory === 'all' && sort === 'newest' && (
         <section className="grid gap-8 lg:grid-cols-[1.1fr_0.9fr] items-center pb-8 border-b border-foreground/15">
-          <Link to={`/product/${spotlight.slug}`} className="block overflow-hidden bg-[#ece6d2]">
-            <img
+          <Link to={`/product/${spotlight.slug}`} className="block">
+            <ProductImageFrame
               src={spotlight.images[0]}
               alt={spotlight.name}
-              className="aspect-[4/4.2] w-full object-cover object-top hover:scale-[1.02] transition-transform duration-700"
+              ratio="4/4.2"
+              focus="top"
+              rounded="none"
+              imageClassName="hover:scale-[1.02] transition-transform duration-700"
             />
           </Link>
           <div className="lg:pl-6 space-y-4">

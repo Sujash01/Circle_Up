@@ -22,6 +22,52 @@ function mapBooking(row: Record<string, unknown>) {
   });
 }
 
+const PUBLIC_RENTAL_PRODUCT_STATUSES = ['AVAILABLE', 'ACTIVE', 'PUBLISHED', 'RENT'] as const;
+
+export function isQualifyingProductRental(row: Record<string, unknown>): boolean {
+  if (row.deleted_at != null) return false;
+  const stock = typeof row.stock === 'number' ? row.stock : Number(row.stock ?? 0);
+  if (!Number.isFinite(stock) || stock <= 0) return false;
+  const status = String(row.status || '').toUpperCase();
+  if (!PUBLIC_RENTAL_PRODUCT_STATUSES.includes(status as (typeof PUBLIC_RENTAL_PRODUCT_STATUSES)[number])) {
+    return false;
+  }
+  const category = String(row.category || '').toLowerCase();
+  const categories = Array.isArray(row.categories)
+    ? row.categories.map((c) => String(c || '').toLowerCase())
+    : [];
+  const productType = String(row.product_type || '');
+  return (
+    category === 'rentals' ||
+    categories.includes('rentals') ||
+    status === 'RENT' ||
+    productType === 'Rental'
+  );
+}
+
+export function mapProductToRental(row: Record<string, unknown>): RentalRecord {
+  const basePrice = Math.max(10000, Number(row.price ?? 0));
+  const images = Array.isArray(row.images) ? row.images.map(String).filter(Boolean) : [];
+  const sizes = Array.isArray(row.sizes) ? row.sizes.map(String).filter(Boolean) : [];
+  return {
+    id: String(row.id || ''),
+    name: String(row.name || ''),
+    slug: String(row.slug || ''),
+    category: 'rentals',
+    image: images[0] || '',
+    rentalPrice3Days: basePrice,
+    rentalPrice7Days: Math.round(basePrice * 1.8),
+    rentalPrice14Days: Math.round(basePrice * 3),
+    securityDeposit: Math.max(50000, Math.round(basePrice * 0.5)),
+    condition: String(row.condition || 'Mint'),
+    size: sizes[0] || 'One Size',
+    isAvailable: isQualifyingProductRental(row),
+    description: String(row.description || ''),
+    createdAt: typeof row.created_at === 'string' ? row.created_at : undefined,
+    updatedAt: typeof row.updated_at === 'string' ? row.updated_at : undefined,
+  };
+}
+
 export function mapRental(row: Record<string, unknown>): RentalRecord {
   return {
     id: String(row.id || ''),
@@ -101,12 +147,42 @@ async function withAvailability(records: RentalRecord[]): Promise<RentalRecord[]
 export const rentalRepository = {
   async list(publicOnly = false): Promise<RentalRecord[]> {
     try {
-      let query = getSupabaseServiceClient().from('rental_catalog_items').select('*').order('created_at', { ascending: false });
+      const client = getSupabaseServiceClient();
+      let query = client.from('rental_catalog_items').select('*').order('created_at', { ascending: false });
       if (publicOnly) query = query.eq('is_available', true);
       const { data, error } = await query;
       if (error) databaseFailure(error);
-      const records = (data || []).map((row) => mapRental(row as Record<string, unknown>));
-      return publicOnly ? await withAvailability(records) : records;
+      const catalogRecords = (data || []).map((row) => mapRental(row as Record<string, unknown>));
+
+      if (!publicOnly) {
+        return catalogRecords;
+      }
+
+      const merged = [...catalogRecords];
+      const seenIds = new Set(catalogRecords.map((r) => r.id));
+      const seenSlugs = new Set(catalogRecords.map((r) => r.slug.toLowerCase()));
+
+      const { data: productRows, error: productError } = await client
+        .from('products')
+        .select('*')
+        .in('status', [...PUBLIC_RENTAL_PRODUCT_STATUSES])
+        .gt('stock', 0)
+        .or('category.eq.rentals,status.eq.RENT,product_type.eq.Rental')
+        .order('created_at', { ascending: false });
+
+      if (!productError && Array.isArray(productRows)) {
+        for (const raw of productRows) {
+          const row = raw as Record<string, unknown>;
+          if (!isQualifyingProductRental(row)) continue;
+          const mapped = mapProductToRental(row);
+          if (!mapped.id || seenIds.has(mapped.id) || seenSlugs.has(mapped.slug.toLowerCase())) continue;
+          seenIds.add(mapped.id);
+          seenSlugs.add(mapped.slug.toLowerCase());
+          merged.push(mapped);
+        }
+      }
+
+      return await withAvailability(merged);
     } catch (error) { databaseFailure(error); }
   },
   async get(identifier: string): Promise<RentalRecord> {
@@ -115,9 +191,23 @@ export const rentalRepository = {
       const isId = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(identifier);
       const { data, error } = await client.from('rental_catalog_items').select('*').eq(isId ? 'id' : 'slug', identifier).eq('is_available', true).maybeSingle();
       if (error) databaseFailure(error);
-      if (!data) throw new NotFoundError('Rental item not found.', 'RENTAL_NOT_FOUND');
-      const [record] = await withAvailability([mapRental(data)]);
-      return record!;
+      if (data) {
+        const [record] = await withAvailability([mapRental(data)]);
+        return record!;
+      }
+
+      const { data: productData, error: productError } = await client
+        .from('products')
+        .select('*')
+        .eq(isId ? 'id' : 'slug', identifier)
+        .maybeSingle();
+      if (productError) databaseFailure(productError);
+      if (productData && isQualifyingProductRental(productData as Record<string, unknown>)) {
+        const [record] = await withAvailability([mapProductToRental(productData as Record<string, unknown>)]);
+        return record!;
+      }
+
+      throw new NotFoundError('Rental item not found.', 'RENTAL_NOT_FOUND');
     } catch (error) {
       if (error instanceof NotFoundError) throw error;
       databaseFailure(error);
@@ -179,12 +269,32 @@ export const rentalRepository = {
     catalogId: string; customerName: string; customerEmail?: string; customerPhone: string;
     size: string; startDate: string; endDate: string; notes?: string;
   }) {
-    const { data, error } = await getSupabaseServiceClient().rpc('submit_rental_booking', {
+    const client = getSupabaseServiceClient();
+    const rpcPayload = {
       p_catalog_id: input.catalogId, p_name: input.customerName, p_email: input.customerEmail ?? null,
       p_phone: input.customerPhone, p_size: input.size, p_start: input.startDate, p_end: input.endDate,
       p_notes: input.notes ?? null,
-    });
-    if (error) bookingFailure(error);
-    return mapBooking(data);
+    };
+    const { data, error } = await client.rpc('submit_rental_booking', rpcPayload);
+    if (!error) return mapBooking(data);
+
+    if (error.code === 'P0002') {
+      const { data: productData } = await client
+        .from('products')
+        .select('*')
+        .eq('id', input.catalogId)
+        .maybeSingle();
+      if (productData && isQualifyingProductRental(productData as Record<string, unknown>)) {
+        const mapped = mapProductToRental(productData as Record<string, unknown>);
+        await client.from('rental_catalog_items').upsert({
+          id: mapped.id,
+          ...toRow(mapped),
+        }, { onConflict: 'id' });
+        const retry = await client.rpc('submit_rental_booking', rpcPayload);
+        if (retry.error) bookingFailure(retry.error);
+        return mapBooking(retry.data);
+      }
+    }
+    bookingFailure(error);
   },
 };

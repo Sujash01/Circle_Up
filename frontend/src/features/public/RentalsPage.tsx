@@ -1,6 +1,7 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { EmptyState } from '@/components/storefront/EmptyState';
+import { ProductImageFrame } from '@/components/storefront/ProductImageFrame';
 import { cn } from '@/lib/utils';
 import { formatPrice, moneyPaiseSchema } from '@circleup/shared';
 import { rentalService } from '@/services/rentalService';
@@ -191,13 +192,14 @@ export function RentalsPage() {
                     active ? 'border-primary' : 'border-transparent hover:border-foreground/30',
                   )}
                 >
-                  <div className="overflow-hidden bg-[#ece6d2]">
-                    <img
-                      src={item.images[0]}
-                      alt={item.name}
-                      className="aspect-[4/4.5] w-full object-cover object-top group-hover:scale-[1.02] transition-transform duration-500"
-                    />
-                  </div>
+                  <ProductImageFrame
+                    src={item.images[0]}
+                    alt={item.name}
+                    ratio="4/4.5"
+                    focus="top"
+                    rounded="none"
+                    imageClassName="group-hover:scale-[1.02] transition-transform duration-500"
+                  />
                   <div className="mt-3 space-y-1">
                     <div className="flex items-baseline justify-between gap-2">
                       <span className="font-medium text-cocoa group-hover:text-primary">

@@ -30,11 +30,21 @@ import {
   StorefrontHeader,
   StorefrontTopBanner,
 } from '@/components/storefront/StorefrontChrome';
+import { ProductImageFrame } from '@/components/storefront/ProductImageFrame';
+import { CATEGORIES } from '@/data/categories';
 import { useStore } from '@/context/StoreContext';
 import { cn } from '@/lib/utils';
 import { subscribeToScrollFrames } from '@/lib/scrollScheduler';
-import { formatPrice } from '@circleup/shared';
+import {
+  formatPrice,
+  productMatchesHomepageRail,
+  validateHomepageRailConfigs,
+} from '@circleup/shared';
 import { productService, useCatalogVersion } from '@/services/productService';
+
+if (import.meta.env.DEV || import.meta.env.MODE === 'test') {
+  validateHomepageRailConfigs(new Set(CATEGORIES.map((c) => c.slug)));
+}
 
 interface ProductPreview {
   id: string;
@@ -166,19 +176,19 @@ function ProductCard({
         <div className="absolute top-4 left-4 z-10 rounded-full border border-primary/20 bg-primary px-2.5 py-1 text-[0.62rem] font-bold tracking-wider text-primary-foreground uppercase shadow-sm">
           {badge}
         </div>
-        <div className="home-product-media aspect-[4/5] w-full overflow-hidden rounded-xl border border-foreground/10 bg-tile">
-          <img
-            src={product.img}
-            alt={product.name}
-            width={product.width}
-            height={product.height}
-            loading="lazy"
-            decoding="async"
-            className="home-product-image block h-full w-full object-cover object-top saturate-[1.02] contrast-[1.02] transition-transform duration-700 ease-out group-hover:scale-[1.05]"
-            onLoad={(event) => event.currentTarget.classList.add('is-loaded')}
-            onError={(event) => event.currentTarget.classList.add('is-loaded')}
-          />
-        </div>
+        <ProductImageFrame
+          src={product.img}
+          alt={product.name}
+          aspectClass={product.aspect}
+          focus={product.aspect === 'aspect-square' ? 'center' : 'top'}
+          rounded="xl"
+          width={product.width}
+          height={product.height}
+          className="home-product-media border border-foreground/10"
+          imageClassName="home-product-image saturate-[1.02] contrast-[1.02] transition-transform duration-700 ease-out group-hover:scale-[1.05]"
+          onLoad={(event) => event.currentTarget.classList.add('is-loaded')}
+          onError={(event) => event.currentTarget.classList.add('is-loaded')}
+        />
 
         <div className="mt-3.5 flex min-h-[5.5rem] flex-col justify-between px-1">
           <h3 className="font-body text-[0.88rem] sm:text-[0.94rem] font-bold text-cocoa transition-colors group-hover:text-primary line-clamp-1">
@@ -708,7 +718,7 @@ export function HomePage() {
         : undefined;
 
   const liveReadyToWear: ProductPreview[] = allProducts
-    .filter((p) => p.category === 'womens-one-piece' || p.category === 'womens-upperwear')
+    .filter((p) => productMatchesHomepageRail(p, 'readyToWear'))
     .slice(0, 4)
     .map((p) => ({
       id: p.id,
@@ -722,7 +732,7 @@ export function HomePage() {
     }));
 
   const liveHandbags: ProductPreview[] = allProducts
-    .filter((p) => p.category === 'accessories' || p.tags.includes('bag') || p.category === 'thrifted-treasure')
+    .filter((p) => productMatchesHomepageRail(p, 'handbags'))
     .slice(0, 4)
     .map((p) => ({
       id: p.id,
@@ -761,19 +771,17 @@ export function HomePage() {
     }))
     : [];
 
-  const activeReadyToWear =
-    liveReadyToWear.length > 0
-      ? liveReadyToWear
-      : apiReadyToWear.length > 0
-        ? apiReadyToWear
-        : readyToWear;
+  const activeReadyToWear = productService.isDatabaseLive()
+    ? liveReadyToWear
+    : apiReadyToWear.length > 0
+      ? apiReadyToWear
+      : readyToWear;
 
-  const activeHandbags =
-    liveHandbags.length > 0
-      ? liveHandbags
-      : apiHandbags.length > 0
-        ? apiHandbags
-        : handbags;
+  const activeHandbags = productService.isDatabaseLive()
+    ? liveHandbags
+    : apiHandbags.length > 0
+      ? apiHandbags
+      : handbags;
 
   return (
     <div className="relative min-h-screen w-full bg-[#f8f4e2] overflow-x-clip">

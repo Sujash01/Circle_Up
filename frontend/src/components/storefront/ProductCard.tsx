@@ -3,6 +3,7 @@ import type { CSSProperties } from 'react';
 import { Link } from 'react-router-dom';
 import { useStore } from '@/context/StoreContext';
 import { Blob } from '@/components/ui/Blob';
+import { ProductImageFrame } from '@/components/storefront/ProductImageFrame';
 import { cn } from '@/lib/utils';
 import type { Product } from '@/types/storefront';
 import {
@@ -61,25 +62,18 @@ export function ProductCard({
         )}
       >
         {imageShape === 'rect' ? (
-          product.images[0] ? (
-            <img
-              src={product.images[0]}
-              alt={product.name}
-              width={800}
-              height={800}
-              loading="lazy"
-              decoding="async"
-              className={cn(
-                'product-tile-image block h-full w-full rounded-xl object-cover transition-transform duration-700 ease-out group-hover:scale-[1.03]',
-                aspectClass === 'aspect-square' ? 'object-center' : 'object-top',
-                aspectClass,
-              )}
-              onLoad={(event) => event.currentTarget.classList.add('is-loaded')}
-              onError={(event) => event.currentTarget.classList.add('is-loaded')}
-            />
-          ) : (
-            <span aria-hidden="true" className="block h-full w-full bg-tile" />
-          )
+          <ProductImageFrame
+            src={product.images[0]}
+            alt={product.name}
+            aspectClass={aspectClass}
+            focus={aspectClass === 'aspect-square' ? 'center' : 'top'}
+            rounded="xl"
+            width={800}
+            height={800}
+            imageClassName="product-tile-image transition-transform duration-700 ease-out group-hover:scale-[1.03]"
+            onLoad={(event) => event.currentTarget.classList.add('is-loaded')}
+            onError={(event) => event.currentTarget.classList.add('is-loaded')}
+          />
         ) : (
           <Blob
             src={product.images[0]}

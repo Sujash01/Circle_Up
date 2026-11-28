@@ -14,8 +14,11 @@ function catalogDbError(
 import { buildPaginationMeta, parsePagination } from '../utils/pagination.js';
 import {
   extractCategoryCodeFromSerial,
+  HOMEPAGE_RAILS,
   normalizePriceToPaise,
   normalizeProductCategories,
+  productMatchesHomepageRail,
+  type HomepageRailId,
   type IProductItem,
   type ProductListQuery,
   type Product as ProductType,
@@ -539,24 +542,41 @@ export const supabaseCatalogService = {
 
   /**
    * Fetches collection row products for homepage sections (ready-to-wear, handbags).
+   * Supports primary + secondary categories and enforces rail-specific scoping.
    */
-  async findCollectionRow(category: string, limit = 4, clientOverride?: SupabaseClient): Promise<IProductItem[]> {
+  async findCollectionRow(categoryOrRailId: string, limit = 4, clientOverride?: SupabaseClient): Promise<IProductItem[]> {
     const client = clientOverride || getSupabaseAdminClient();
+    const isRailId = categoryOrRailId in HOMEPAGE_RAILS;
+    const rail = isRailId ? HOMEPAGE_RAILS[categoryOrRailId as HomepageRailId] : null;
+    const targetCategories = rail
+      ? rail.categories.map((c) => cleanFilterText(c)).filter(Boolean)
+      : [cleanFilterText(categoryOrRailId)].filter(Boolean);
+
+    if (targetCategories.length === 0) {
+      return [];
+    }
+
+    const orClauses = targetCategories.flatMap((c) => [`category.eq.${c}`, `categories.cs.{${c}}`]).join(',');
+    const fetchLimit = rail ? Math.max(limit * 8, 32) : limit;
 
     const { data, error } = await client
       .from('products')
       .select('*')
-      .or(`category.eq.${cleanFilterText(category)},tags.cs.{${cleanFilterText(category)}}`)
+      .or(orClauses)
       .in('status', ['AVAILABLE', 'ACTIVE', 'PUBLISHED'])
       .order('is_new_arrival', { ascending: false })
       .order('created_at', { ascending: false })
-      .limit(limit);
+      .limit(fetchLimit);
 
     if (error) {
       throw catalogDbError('Failed to fetch collection row.', error, 'DATABASE_UNAVAILABLE');
     }
 
-    return (data || []).map(mapSupabaseRowToProductItem);
+    const mapped = (data || []).map(mapSupabaseRowToProductItem);
+    if (rail) {
+      return mapped.filter((p) => productMatchesHomepageRail(p, rail.id)).slice(0, limit);
+    }
+    return mapped.slice(0, limit);
   },
 
   /**

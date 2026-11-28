@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
+import { ProductImageFrame } from '@/components/storefront/ProductImageFrame';
 import { formatPrice } from '@circleup/shared';
 import { productService, useCatalogVersion } from '@/services/productService';
 
@@ -37,13 +38,15 @@ export function HandcraftedPage() {
             >
               <Link
                 to={`/product/${product.slug}`}
-                className={reverse ? 'lg:order-2 block overflow-hidden bg-[#ece6d2]' : 'block overflow-hidden bg-[#ece6d2]'}
+                className={reverse ? 'lg:order-2 block' : 'block'}
               >
-                <img
+                <ProductImageFrame
                   src={product.images[0]}
                   alt={product.name}
-                  loading="lazy"
-                  className="aspect-[4/4.3] w-full object-cover object-top hover:scale-[1.02] transition-transform duration-700"
+                  ratio="4/4.3"
+                  focus="top"
+                  rounded="none"
+                  imageClassName="hover:scale-[1.02] transition-transform duration-700"
                 />
               </Link>
 

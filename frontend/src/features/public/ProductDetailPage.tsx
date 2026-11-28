@@ -4,6 +4,7 @@ import type { Product, ProductVariant } from '@/types/storefront';
 import { Link, useParams } from 'react-router-dom';
 import { EmptyState } from '@/components/storefront/EmptyState';
 import { ProductCard } from '@/components/storefront/ProductCard';
+import { ProductImageFrame } from '@/components/storefront/ProductImageFrame';
 import { SizeGuideModal } from '@/components/storefront/SizeGuideModal';
 import { useStore } from '@/context/StoreContext';
 import { cn } from '@/lib/utils';
@@ -353,42 +354,32 @@ export function ProductDetailPage() {
             const isThriftedTreasure = product.category === 'thrifted-treasure';
             return (
               <>
-                <div
-                  className={cn(
-                    'relative w-full overflow-hidden rounded-2xl border border-foreground/15 bg-tile shadow-xs',
-                    isThriftedTreasure
-                      ? 'aspect-square'
-                      : 'aspect-[4/5] flex items-center justify-center p-2 sm:p-3',
+                <ProductImageFrame
+                  src={product.images[activeImageIdx] ?? product.images[0]}
+                  alt={`${product.name} view ${activeImageIdx + 1}`}
+                  ratio={isThriftedTreasure ? 'square' : '4/5'}
+                  focus={isThriftedTreasure ? 'center' : 'top'}
+                  rounded="2xl"
+                  priority
+                  className="border border-foreground/15 shadow-xs"
+                  imageClassName={cn(
+                    'transition-transform duration-300 ease-out',
+                    isThriftedTreasure && isGalleryZoomed && 'scale-125 object-[50%_62%]',
                   )}
                 >
-                  <img
-                    src={product.images[activeImageIdx] ?? product.images[0]}
-                    alt={`${product.name} view ${activeImageIdx + 1}`}
-                    loading="eager"
-                    decoding="async"
-                    className={cn(
-                      'block h-full w-full transition-transform duration-300 ease-out',
-                      isThriftedTreasure
-                        ? cn(
-                            'aspect-square rounded-2xl object-cover',
-                            isGalleryZoomed ? 'scale-125 object-[50%_62%]' : 'object-center',
-                          )
-                        : 'rounded-xl object-contain',
-                    )}
-                  />
                   {isThriftedTreasure && (
                     <button
                       type="button"
                       onClick={() => setIsGalleryZoomed((z) => !z)}
                       aria-label={isGalleryZoomed ? 'Reset image zoom' : 'Zoom in on product'}
                       aria-pressed={isGalleryZoomed}
-                      className="absolute bottom-3 right-3 inline-flex items-center gap-1 rounded-full border border-foreground/15 bg-card/90 px-2.5 py-1.5 text-[0.7rem] font-semibold text-cocoa shadow-xs backdrop-blur-xs transition hover:bg-card"
+                      className="absolute bottom-3 right-3 z-10 inline-flex items-center gap-1 rounded-full border border-foreground/15 bg-card/90 px-2.5 py-1.5 text-[0.7rem] font-semibold text-cocoa shadow-xs backdrop-blur-xs transition hover:bg-card"
                     >
                       {isGalleryZoomed ? <ZoomOut className="size-3.5" /> : <ZoomIn className="size-3.5" />}
                       <span>{isGalleryZoomed ? '1×' : 'Zoom'}</span>
                     </button>
                   )}
-                </div>
+                </ProductImageFrame>
 
                 {product.images.length > 1 && (
                   <div className="flex gap-3 overflow-x-auto pb-1">
@@ -400,23 +391,17 @@ export function ProductDetailPage() {
                         aria-label={`View image ${idx + 1}`}
                         className={cn(
                           'w-20 shrink-0 overflow-hidden rounded-xl border bg-tile transition-all',
-                          isThriftedTreasure ? 'aspect-square' : 'aspect-[4/5] p-1',
                           activeImageIdx === idx
                             ? 'border-2 border-primary opacity-100 shadow-xs'
                             : 'border-foreground/15 opacity-70 hover:opacity-100',
                         )}
                       >
-                        <img
+                        <ProductImageFrame
                           src={imgSrc}
                           alt=""
-                          loading="lazy"
-                          decoding="async"
-                          className={cn(
-                            'block h-full w-full',
-                            isThriftedTreasure
-                              ? 'aspect-square rounded-xl object-cover object-center'
-                              : 'rounded-lg object-contain',
-                          )}
+                          ratio={isThriftedTreasure ? 'square' : '4/5'}
+                          focus={isThriftedTreasure ? 'center' : 'top'}
+                          rounded="lg"
                         />
                       </button>
                     ))}

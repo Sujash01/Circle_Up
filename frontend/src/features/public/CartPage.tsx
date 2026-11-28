@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 import type { RootState } from '@/app/store';
 import { EmptyState } from '@/components/storefront/EmptyState';
+import { ProductImageFrame } from '@/components/storefront/ProductImageFrame';
 import { useStore } from '@/context/StoreContext';
 import { cn } from '@/lib/utils';
 import { cartService, getCartItemSerialNumber } from '@/services/cartService';
@@ -573,16 +574,16 @@ export function CartPage() {
             <div key={item.key} className="py-6 first:pt-0 flex gap-5 items-start">
               <Link
                 to={`/product/${item.slug}`}
-                className="w-24 sm:w-28 aspect-[4/5] shrink-0 overflow-hidden rounded-xl bg-tile"
+                className="w-24 sm:w-28 shrink-0 block"
               >
-                <img
+                <ProductImageFrame
                   src={item.image}
                   alt={item.name}
+                  ratio="4/5"
+                  focus="top"
+                  rounded="xl"
                   width={800}
                   height={1000}
-                  loading="lazy"
-                  decoding="async"
-                  className="block h-full w-full object-cover object-top"
                 />
               </Link>
 

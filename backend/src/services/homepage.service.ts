@@ -27,8 +27,8 @@ export const homepageService = {
   async buildPayload() {
     const [chestProducts, readyToWearProducts, handbagProducts, settings] = await Promise.all([
       productRepository.findChestPicks(),
-      productRepository.findCollectionRow('womens-one-piece', 4),
-      productRepository.findCollectionRow('accessories', 4),
+      productRepository.findCollectionRow('readyToWear', 4),
+      productRepository.findCollectionRow('handbags', 4),
       settingsRepository.getSettings(),
     ]);
 
