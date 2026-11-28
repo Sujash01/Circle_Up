@@ -207,4 +207,90 @@ describe('rentalRepository', () => {
     expect(item.slug).toBe('catalog-blazer');
     expect(eqSpy).toHaveBeenCalledWith('slug', 'catalog-blazer');
   });
+
+  it('populates real unavailableDates from rental_bookings for both rental_catalog_id and product_id rentals', async () => {
+    const today = new Date();
+    const d1 = new Date(today.getTime() + 86_400_000).toISOString().slice(0, 10);
+    const d2 = new Date(today.getTime() + 2 * 86_400_000).toISOString().slice(0, 10);
+
+    supabaseState.from.mockImplementation((table: string) => {
+      if (table === 'rental_catalog_items') {
+        return {
+          select: () => ({
+            order: () => ({
+              eq: async () => ({
+                data: [
+                  {
+                    id: 'rc-1',
+                    name: 'Catalog Gown',
+                    slug: 'catalog-gown',
+                    category: 'rentals',
+                    image_url: '/gown.jpg',
+                    rental_price_3_days_paise: 150000,
+                    rental_price_7_days_paise: 250000,
+                    rental_price_14_days_paise: 400000,
+                    security_deposit_paise: 300000,
+                    condition: 'Mint',
+                    size: 'M',
+                    is_available: true,
+                    description: 'Gown',
+                  },
+                ],
+                error: null,
+              }),
+            }),
+          }),
+        };
+      }
+      if (table === 'products') {
+        return {
+          select: () => ({
+            in: () => ({
+              gt: () => ({
+                or: () => ({
+                  order: async () => ({
+                    data: [
+                      {
+                        id: 'prod-rent-1',
+                        name: 'Archive Velvet Coat',
+                        slug: 'archive-velvet-coat',
+                        category: 'rentals',
+                        status: 'RENT',
+                        stock: 1,
+                        price: 200000,
+                        images: ['/coat.jpg'],
+                        sizes: ['S'],
+                        condition: 'Mint',
+                        description: 'Velvet coat',
+                      },
+                    ],
+                    error: null,
+                  }),
+                }),
+              }),
+            }),
+          }),
+        };
+      }
+      return {
+        select: () => ({
+          in: () => ({
+            gte: () => ({
+              lte: async () => ({
+                data: [
+                  { rental_catalog_id: 'rc-1', product_id: null, start_date: d1, end_date: d2 },
+                  { rental_catalog_id: null, product_id: 'prod-rent-1', start_date: d1, end_date: d2 },
+                ],
+                error: null,
+              }),
+            }),
+          }),
+        }),
+      };
+    });
+
+    const list = await rentalRepository.list(true);
+    expect(list.find((r) => r.id === 'rc-1')?.unavailableDates).toEqual([d1, d2]);
+    expect(list.find((r) => r.id === 'prod-rent-1')?.unavailableDates).toEqual([d1, d2]);
+  });
 });

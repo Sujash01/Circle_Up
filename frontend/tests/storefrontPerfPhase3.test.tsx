@@ -190,4 +190,20 @@ describe('Phase 3 Storefront Performance & Handbags Resilience', () => {
     await storefrontApi.getHomepage();
     expect(vi.mocked(axios.get)).toHaveBeenCalledTimes(2);
   });
+
+  it('HomePage distinguishes homepage API error state from empty state and RentalsPage has no mock dates label', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const homeSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/features/public/HomePage.tsx'),
+      'utf8',
+    );
+    const rentalsSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/features/public/RentalsPage.tsx'),
+      'utf8',
+    );
+    expect(homeSrc).toContain('Unable to load {title}');
+    expect(homeSrc).toContain('loadError={homepageError && !productService.isDatabaseLive()}');
+    expect(rentalsSrc.toLowerCase()).not.toContain('mock unavailable dates');
+  });
 });

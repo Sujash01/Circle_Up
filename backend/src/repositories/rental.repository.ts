@@ -142,19 +142,22 @@ async function withAvailability(records: RentalRecord[]): Promise<RentalRecord[]
   const today = now.toISOString().slice(0, 10);
   const horizon = new Date(now.getTime() + 365 * 86_400_000).toISOString().slice(0, 10);
   const { data, error } = await getSupabaseServiceClient().from('rental_bookings')
-    .select('rental_catalog_id,start_date,end_date').in('status', ['CONFIRMED', 'ACTIVE'])
+    .select('rental_catalog_id,product_id,start_date,end_date').in('status', ['CONFIRMED', 'ACTIVE'])
     .gte('end_date', today).lte('start_date', horizon);
   if (error) databaseFailure(error);
   const dates = new Map<string, Set<string>>();
   for (const row of data || []) {
-    if (!row.rental_catalog_id) continue;
-    const blocked = dates.get(row.rental_catalog_id) ?? new Set<string>();
+    const targetIds = [row.rental_catalog_id, row.product_id].filter((id): id is string => Boolean(id));
+    if (targetIds.length === 0) continue;
     const start = Math.max(Date.parse(today), Date.parse(row.start_date));
     const end = Math.min(Date.parse(horizon), Date.parse(row.end_date));
-    for (let day = start; day <= end; day += 86_400_000) {
-      blocked.add(new Date(day).toISOString().slice(0, 10));
+    for (const targetId of targetIds) {
+      const blocked = dates.get(targetId) ?? new Set<string>();
+      for (let day = start; day <= end; day += 86_400_000) {
+        blocked.add(new Date(day).toISOString().slice(0, 10));
+      }
+      dates.set(targetId, blocked);
     }
-    dates.set(row.rental_catalog_id, blocked);
   }
   return records.map((record) => ({ ...record, unavailableDates: [...(dates.get(record.id ?? '') ?? [])].sort() }));
 }

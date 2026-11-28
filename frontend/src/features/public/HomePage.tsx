@@ -231,6 +231,8 @@ function ProductSection({
   blurb,
   emptyTitle = 'Curating New Arrivals',
   emptyDescription = 'Our curators are currently sourcing and restoring unique pieces for this section. Check back soon or explore our full catalog!',
+  loadError = false,
+  onRetry,
 }: {
   id: string;
   title: string;
@@ -240,25 +242,53 @@ function ProductSection({
   blurb?: string;
   emptyTitle?: string;
   emptyDescription?: string;
+  loadError?: boolean;
+  onRetry?: () => void;
 }) {
   return (
     <section id={id} className={cn('home-vine-section scroll-mt-28 py-12 lg:py-16', pad)}>
       <SectionHeading title={title} to={to} eyebrow={eyebrow} blurb={blurb} />
       {products.length === 0 ? (
-        <div className="mt-8 rounded-3xl border-2 border-dashed border-foreground/15 bg-card/40 p-8 sm:p-12 text-center space-y-3">
+        loadError ? (
+          <div role="alert" className="mt-8 rounded-3xl border-2 border-dashed border-destructive/30 bg-card/40 p-8 sm:p-12 text-center space-y-3">
+            <p className="font-serif text-lg font-bold text-cocoa">Unable to load {title}</p>
+            <p className="text-xs text-foreground/70 max-w-md mx-auto">
+              We could not reach the catalog right now. Please try again or browse the full catalog.
+            </p>
+            <div className="pt-2 flex justify-center gap-3">
+              {onRetry && (
+                <button
+                  type="button"
+                  onClick={onRetry}
+                  className="inline-flex items-center justify-center px-5 py-2 rounded-full bg-primary text-primary-foreground font-semibold text-xs uppercase tracking-wider transition-all"
+                >
+                  Retry
+                </button>
+              )}
+              <Link
+                to={to}
+                className="inline-flex items-center justify-center px-5 py-2 rounded-full border border-primary/40 bg-card hover:bg-primary/5 text-primary font-semibold text-xs uppercase tracking-wider transition-all"
+              >
+                Browse Catalog
+              </Link>
+            </div>
+          </div>
+        ) : (
+          <div className="mt-8 rounded-3xl border-2 border-dashed border-foreground/15 bg-card/40 p-8 sm:p-12 text-center space-y-3">
           <p className="font-serif text-lg font-bold text-cocoa">{emptyTitle}</p>
           <p className="text-xs text-foreground/70 max-w-md mx-auto">
             {emptyDescription}
           </p>
-          <div className="pt-2">
-            <Link
-              to={to}
-              className="inline-flex items-center justify-center px-5 py-2 rounded-full border border-primary/40 bg-card hover:bg-primary/5 text-primary font-semibold text-xs uppercase tracking-wider transition-all"
-            >
-              Browse Catalog
-            </Link>
+            <div className="pt-2">
+              <Link
+                to={to}
+                className="inline-flex items-center justify-center px-5 py-2 rounded-full border border-primary/40 bg-card hover:bg-primary/5 text-primary font-semibold text-xs uppercase tracking-wider transition-all"
+              >
+                Browse Catalog
+              </Link>
+            </div>
           </div>
-        </div>
+        )
       ) : (
         <div className="mt-6 grid grid-cols-2 gap-3 sm:gap-5 lg:grid-cols-4">
           {products.map((product, idx) => (
@@ -666,25 +696,31 @@ export function HomePage() {
   }, []);
 
   const [homepageData, setHomepageData] = useState<HomepagePayload | null>(null);
+  const [homepageError, setHomepageError] = useState(false);
+  const [homepageReloadTick, setHomepageReloadTick] = useState(0);
 
   useEffect(() => {
     let active = true;
     const ac = new AbortController();
+    setHomepageError(false);
     storefrontApi
       .getHomepage(ac.signal)
       .then((data) => {
-        if (active) setHomepageData(data);
+        if (active) {
+          setHomepageData(data);
+          setHomepageError(false);
+        }
       })
       .catch((err) => {
-        if (err.name !== 'CanceledError' && err.name !== 'AbortError') {
-          // Graceful fallback to static data
+        if (active && err?.name !== 'CanceledError' && err?.name !== 'AbortError') {
+          setHomepageError(true);
         }
       });
     return () => {
       active = false;
       ac.abort();
     };
-  }, []);
+  }, [homepageReloadTick]);
 
   const liveChestPicks: ChestProduct[] = useMemo(() => {
     const picked = allProducts.filter((p) => Boolean(p.chestPick));
@@ -827,6 +863,8 @@ export function HomePage() {
                         to="/womens-one-piece"
                         emptyTitle={HOMEPAGE_RAILS.readyToWear.emptyTitle}
                         emptyDescription={HOMEPAGE_RAILS.readyToWear.emptyDescription}
+                        loadError={homepageError && !productService.isDatabaseLive()}
+                        onRetry={() => setHomepageReloadTick((t) => t + 1)}
                       />
                       <ProductSection
                         id="handbags"
@@ -837,6 +875,8 @@ export function HomePage() {
                         to="/accessories"
                         emptyTitle={HOMEPAGE_RAILS.handbags.emptyTitle}
                         emptyDescription={HOMEPAGE_RAILS.handbags.emptyDescription}
+                        loadError={homepageError && !productService.isDatabaseLive()}
+                        onRetry={() => setHomepageReloadTick((t) => t + 1)}
                       />
                       <WorldsSection tiles={homepageData?.categoryTiles} />
                       <StorySection />

@@ -566,7 +566,7 @@ export const supabaseCatalogService = {
     }
 
     const orClauses = targetCategories.flatMap((c) => [`category.eq.${c}`, `categories.cs.{${c}}`]).join(',');
-    const fetchLimit = rail ? Math.max(limit * 8, 32) : limit;
+    const fetchLimit = rail ? Math.max(limit * 25, 100) : limit;
 
     const { data, error } = await client
       .from('products')
