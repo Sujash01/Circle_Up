@@ -706,8 +706,14 @@ export function ProductDetailPage() {
               <ProductCard
                 key={item.id}
                 product={item}
-                aspectClass={item.category === 'thrifted-treasure' ? 'aspect-square' : 'aspect-[4/5]'}
-                imageShape={item.category === 'thrifted-treasure' ? 'rect' : 'arch'}
+                aspectClass={
+                  item.category === 'thrifted-treasure' ||
+                  item.category === 'footwear' ||
+                  item.category === 'accessories'
+                    ? 'aspect-square'
+                    : 'aspect-[4/5]'
+                }
+                imageShape="rect"
               />
             ))}
           </div>

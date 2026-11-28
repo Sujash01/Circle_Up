@@ -1,18 +1,23 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
 import { describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import type { Product } from '../src/types/storefront';
 
 vi.mock('../src/context/StoreContext', () => ({
   useStore: () => ({
     isWishlisted: () => false,
     toggleWishlist: vi.fn(),
+    addToCart: vi.fn(),
   }),
 }));
 
+import { productService } from '../src/services/productService';
 import { ProductCard } from '../src/components/storefront/ProductCard';
+import { ProductDetailPage } from '../src/features/public/ProductDetailPage';
 
 const sampleProduct = (overrides: Partial<Product> = {}): Product => ({
   id: 'prod-arch-test',
@@ -93,5 +98,49 @@ describe('Global Product Image Shape Architecture', () => {
     // Cart & Wishlist product thumbnails use rectangular rounded-xl frames
     expect(cartSrc).not.toContain('shape="arch"');
     expect(wishlistSrc).not.toContain('shape="arch"');
+  });
+
+  it('renders Jewellery ProductDetailPage and You Might Also Like cards without dome/arch clipping', async () => {
+    const mainJewellery = sampleProduct({
+      id: 'jw-main-1',
+      serialNumber: 'JW-001',
+      name: 'Brass Statement Ring',
+      slug: 'brass-statement-ring',
+      category: 'jewellery',
+      categoryLabel: 'Jewellery',
+      images: ['https://example.com/ring-1.jpg', 'https://example.com/ring-2.jpg'],
+    });
+    const relatedJewellery = sampleProduct({
+      id: 'jw-rel-1',
+      serialNumber: 'JW-002',
+      name: 'Silver Hoop Earrings',
+      slug: 'silver-hoop-earrings',
+      category: 'jewellery',
+      categoryLabel: 'Jewellery',
+      images: ['https://example.com/hoops.jpg'],
+    });
+
+    productService.setProducts([mainJewellery, relatedJewellery]);
+
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/product/brass-statement-ring']}>
+          <Routes>
+            <Route path="/product/:slug" element={<ProductDetailPage />} />
+          </Routes>
+        </MemoryRouter>,
+      );
+      await Promise.resolve();
+    });
+
+    const relatedImg = host.querySelector('img[alt="Silver Hoop Earrings"]') as HTMLImageElement | null;
+    expect(relatedImg).not.toBeNull();
+    expect(relatedImg?.parentElement?.className).toContain('product-image-frame--rect');
+    expect(host.innerHTML).not.toContain('shape-arch');
+    expect(host.innerHTML).not.toContain('blob-frame');
+
+    root.unmount();
   });
 });
