@@ -106,6 +106,7 @@
 }
 
 :root {
+  color-scheme: light;
   --radius: 0.625rem;
   --fs-display: clamp(2.6rem, 5.5vw, 6rem);
   --fs-h1: clamp(2.8rem, 5.6vw, 5.8rem);

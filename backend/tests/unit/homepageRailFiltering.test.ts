@@ -82,4 +82,90 @@ describe('Backend Homepage Rail Filtering', () => {
     expect(result.map((p) => p.name)).toEqual(['Textured Handheld Bag']);
     expect(HOMEPAGE_RAILS.handbags.categories).toContain('accessories');
   });
+
+  it('excludes belts and non-handbag BB-coded accessories while keeping legitimate bags', async () => {
+    expect(
+      productMatchesHomepageRail(
+        {
+          category: 'accessories',
+          categories: ['accessories'],
+          categoryCode: 'BB',
+          serialNumber: 'BB-014',
+          subcategory: 'Bags & Belts',
+          name: 'Black Suede Belt',
+          tags: [],
+        },
+        'handbags',
+      ),
+    ).toBe(false);
+
+    expect(
+      productMatchesHomepageRail(
+        {
+          category: 'accessories',
+          categories: ['accessories'],
+          categoryCode: 'BB',
+          serialNumber: 'BB-021',
+          subcategory: 'Bags & Belts',
+          name: 'Leather Belt Bag',
+          tags: [],
+        },
+        'handbags',
+      ),
+    ).toBe(true);
+
+    const mockClient = createMockSupabaseForCollection([
+      {
+        id: 'belt-1',
+        serial_number: 'BB-014',
+        category_code: 'BB',
+        name: 'Black Suede Belt',
+        slug: 'black-suede-belt',
+        price: 18000,
+        images: ['/assets/belt.webp'],
+        category: 'accessories',
+        categories: ['accessories'],
+        subcategory: 'Bags & Belts',
+        tags: [],
+        stock: 1,
+        status: 'AVAILABLE',
+      },
+      {
+        id: 'bag-yellow',
+        serial_number: 'BB-015',
+        category_code: 'BB',
+        name: 'Y2K Yellow shoulder bag (Tango bag)',
+        slug: 'y2k-yellow-shoulder-bag',
+        price: 50000,
+        images: ['/assets/bag-yellow.webp'],
+        category: 'accessories',
+        categories: ['accessories'],
+        subcategory: 'Bags & Belts',
+        tags: [],
+        stock: 1,
+        status: 'AVAILABLE',
+      },
+      {
+        id: 'bag-grey',
+        serial_number: 'BB-016',
+        category_code: 'BB',
+        name: 'Grey Tote Bag (Mighty Atom)',
+        slug: 'grey-tote-bag',
+        price: 25000,
+        images: ['/assets/bag-grey.webp'],
+        category: 'accessories',
+        categories: ['accessories'],
+        subcategory: 'Bags & Belts',
+        tags: [],
+        stock: 1,
+        status: 'AVAILABLE',
+      },
+    ]);
+
+    const result = await supabaseCatalogService.findCollectionRow('handbags', 4, mockClient as never);
+    expect(result.map((p) => p.name)).toEqual([
+      'Y2K Yellow shoulder bag (Tango bag)',
+      'Grey Tote Bag (Mighty Atom)',
+    ]);
+  });
 });

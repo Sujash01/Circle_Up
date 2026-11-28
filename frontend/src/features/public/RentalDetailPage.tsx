@@ -340,10 +340,10 @@ export function RentalDetailPage() {
                   id="rental-size"
                   value={size}
                   onChange={(e) => setSize(e.target.value)}
-                  className="w-full border-b border-foreground/30 bg-transparent py-2 text-sm text-cocoa focus:border-primary focus:outline-none"
+                  className="w-full border-b border-foreground/30 bg-card/60 px-2 py-2 text-sm text-cocoa focus:border-primary focus:outline-none"
                 >
                   {rental.sizes.map((s) => (
-                    <option key={s} value={s}>
+                    <option key={s} value={s} className="bg-card text-cocoa">
                       {s}
                     </option>
                   ))}

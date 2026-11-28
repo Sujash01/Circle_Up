@@ -55,11 +55,37 @@ function normalizeToken(value: string): string {
 }
 
 const HANDBAG_KEYWORDS = ['handbag', 'bag', 'sling', 'satchel', 'tote', 'clutch', 'purse', 'wristlet'];
+const NON_HANDBAG_ACCESSORY_KEYWORDS = [
+  'belt',
+  'buckle',
+  'scarf',
+  'scarves',
+  'tie',
+  'cap',
+  'hat',
+  'beanie',
+  'sock',
+  'sunglass',
+  'eyewear',
+  'watch',
+  'glove',
+  'umbrella',
+  'keychain',
+  'wallet',
+];
 
-function containsBagKeyword(value: string): boolean {
+function containsKeyword(value: string, keywords: readonly string[]): boolean {
   const normalized = normalizeToken(value);
   if (!normalized) return false;
-  return HANDBAG_KEYWORDS.some((kw) => new RegExp(`\\b${kw}s?\\b`, 'i').test(normalized));
+  return keywords.some((kw) => new RegExp(`\\b${kw}s?\\b`, 'i').test(normalized));
+}
+
+function containsBagKeyword(value: string): boolean {
+  return containsKeyword(value, HANDBAG_KEYWORDS);
+}
+
+function containsNonHandbagKeyword(value: string): boolean {
+  return containsKeyword(value, NON_HANDBAG_ACCESSORY_KEYWORDS);
 }
 
 /**
@@ -122,6 +148,22 @@ export function productMatchesHomepageRail(
       product.name &&
       containsBagKeyword(product.name),
   );
+
+  if (railId === 'handbags') {
+    const hasExplicitBagSignal =
+      (product.name ? containsBagKeyword(product.name) : false) ||
+      productTags.some((tag) => containsBagKeyword(tag));
+    const hasNonHandbagAccessorySignal =
+      (product.name ? containsNonHandbagKeyword(product.name) : false) ||
+      (sub &&
+        sub !== 'bags & belts' &&
+        sub !== 'bags and belts' &&
+        containsNonHandbagKeyword(sub));
+
+    if (hasNonHandbagAccessorySignal && !hasExplicitBagSignal) {
+      return false;
+    }
+  }
 
   return matchesCode || matchesSubcategory || matchesTag || matchesNameWhenUncategorizedSub;
 }

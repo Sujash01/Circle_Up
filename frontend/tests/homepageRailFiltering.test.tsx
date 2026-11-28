@@ -129,6 +129,45 @@ describe('Homepage Rail Filtering & Collection Integrity', () => {
         subcategory: 'Scarves & Ties',
         tags: ['tie'],
       }),
+      makeProduct({
+        id: 'belt-1',
+        serialNumber: 'BB-014',
+        categoryCode: 'BB',
+        name: 'Black Suede Belt',
+        slug: 'black-suede-belt',
+        price: 18000,
+        category: 'accessories',
+        categories: ['accessories'],
+        categoryLabel: 'Accessories',
+        subcategory: 'Bags & Belts',
+        tags: [],
+      }),
+      makeProduct({
+        id: 'bag-yellow',
+        serialNumber: 'BB-015',
+        categoryCode: 'BB',
+        name: 'Y2K Yellow shoulder bag (Tango bag)',
+        slug: 'y2k-yellow-shoulder-bag',
+        price: 50000,
+        category: 'accessories',
+        categories: ['accessories'],
+        categoryLabel: 'Accessories',
+        subcategory: 'Bags & Belts',
+        tags: [],
+      }),
+      makeProduct({
+        id: 'bag-grey',
+        serialNumber: 'BB-016',
+        categoryCode: 'BB',
+        name: 'Grey Tote Bag (Mighty Atom)',
+        slug: 'grey-tote-bag',
+        price: 25000,
+        category: 'accessories',
+        categories: ['accessories'],
+        categoryLabel: 'Accessories',
+        subcategory: 'Bags & Belts',
+        tags: [],
+      }),
     ]);
 
     const container = document.createElement('div');
@@ -149,6 +188,9 @@ describe('Homepage Rail Filtering & Collection Integrity', () => {
 
     expect(html).toContain('Structured Leather Satchel');
     expect(html).toContain('Woven Artisan Tote Bag');
+    expect(html).toContain('Y2K Yellow shoulder bag (Tango bag)');
+    expect(html).toContain('Grey Tote Bag (Mighty Atom)');
+    expect(html).not.toContain('Black Suede Belt');
     expect(html).not.toContain('Peter Pan');
     expect(html).not.toContain('Men Are From Mars, Women Are From Venus');
     expect(html).not.toContain('Blue Printed Tie (Romario Manzini)');

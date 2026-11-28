@@ -373,4 +373,34 @@ describe('Rental Rail & Rental Detail UX', () => {
     await act(async () => raceRoot.unmount());
     raceContainer.remove();
   });
+
+  it('RentalDetailPage renders light cream storefront surfaces without dark-mode overrides', async () => {
+    vi.spyOn(storefrontApi, 'getRentalByIdentifier').mockResolvedValue(sampleApiRental as never);
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/rentals/archival-wool-blazer']}>
+          <Routes>
+            <Route path="/rentals/:slug" element={<RentalDetailPage />} />
+          </Routes>
+        </MemoryRouter>,
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const selectEl = container.querySelector('#rental-size') as HTMLSelectElement | null;
+    expect(selectEl).not.toBeNull();
+    expect(selectEl!.className).toContain('bg-card/60');
+    expect(selectEl!.className).toContain('text-cocoa');
+    expect(container.querySelector('.dark')).toBeNull();
+    expect(container.querySelector('.bg-black')).toBeNull();
+
+    await act(async () => root.unmount());
+    container.remove();
+  });
 });
