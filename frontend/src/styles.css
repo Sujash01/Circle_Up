@@ -588,7 +588,7 @@ button.organic-control:focus-visible {
 }
 
 .home-product-card:focus-visible,
-.product-tile:focus-within {
+.product-tile:has(:focus-visible) {
   outline: 2px solid var(--primary);
   outline-offset: 4px;
 }
