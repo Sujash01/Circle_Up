@@ -289,7 +289,6 @@ export const supabaseCatalogService = {
     let dbQuery = client
       .from('products')
       .select('*', { count: 'exact' })
-      .is('deleted_at', null);
 
     // 1. Storefront visibility gate: exclude internal back-of-house statuses
     if (inStockOnly) {
@@ -842,10 +841,10 @@ export const supabaseCatalogService = {
       sizes: Array.isArray(source.sizes) ? [...source.sizes] : [],
       variants: Array.isArray(source.variants)
         ? source.variants.map((v, idx) => ({
-            ...v,
-            id: `${newSerial.toLowerCase()}-var-${idx}`,
-            stock: 1,
-          }))
+          ...v,
+          id: `${newSerial.toLowerCase()}-var-${idx}`,
+          stock: 1,
+        }))
         : [],
       measurements: source.measurements,
       measurementsData: source.measurementsData ? { ...source.measurementsData } : undefined,
