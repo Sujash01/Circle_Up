@@ -24,33 +24,14 @@ export const adminOverviewService = {
 
     const client = getSupabaseAdminClient();
 
-    // 1. Prefer server-side RPC if available (Resolves P1-6)
+    // 1. Prefer server-side RPC if available (Resolves P1-6; lowStockCount already excludes pre-loved items per 20261215 migration)
     try {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const rpcRes = await (client as any).rpc('admin_get_overview_metrics');
       if (!rpcRes?.error && rpcRes?.data && typeof rpcRes.data === 'object') {
-        let lowStockCount = Number(rpcRes.data.lowStockCount || 0);
-        try {
-          const lowStockRes = await client
-            .from('products')
-            .select('status, stock, product_type, condition')
-            .gt('stock', 0)
-            .lte('stock', 2);
-          if (!lowStockRes.error && Array.isArray(lowStockRes.data)) {
-            lowStockCount = lowStockRes.data.filter(
-              // eslint-disable-next-line @typescript-eslint/no-explicit-any
-              (p: any) =>
-                p.status !== 'ARCHIVED' &&
-                p.status !== 'DRAFT' &&
-                isNewInventoryProduct(p),
-            ).length;
-          }
-        } catch {
-          // Preserve RPC count if secondary filter query fails
-        }
         return {
           liveProductsCount: Number(rpcRes.data.liveProductsCount || 0),
-          lowStockCount,
+          lowStockCount: Number(rpcRes.data.lowStockCount || 0),
           activeOrdersCount: Number(rpcRes.data.activeOrdersCount || 0),
           totalRevenuePaise: Number(rpcRes.data.totalRevenuePaise || 0),
           totalOrdersCount: Number(rpcRes.data.totalOrdersCount || 0),
@@ -60,8 +41,44 @@ export const adminOverviewService = {
       // Fall through to query aggregates
     }
 
-    // 2. Query true database aggregates across all products and orders
+    // 2. Fallback: use targeted count/filtered queries when supported; minimal select fallback for unit mocks
     try {
+      const probe = client.from('products').select('id', { count: 'exact', head: true }) as unknown as {
+        in?: unknown;
+      };
+      if (typeof probe?.in === 'function') {
+        const [liveRes, lowStockRes, activeOrderRes, totalOrderRes, paidOrdersRes] = await Promise.all([
+          client.from('products').select('id', { count: 'exact', head: true }).in('status', ['PUBLISHED', 'ACTIVE']),
+          client.from('products').select('status, stock, product_type, condition').gt('stock', 0).lte('stock', 2),
+          client.from('orders').select('id', { count: 'exact', head: true }).in('status', ['PENDING', 'CONFIRMED']),
+          client.from('orders').select('id', { count: 'exact', head: true }),
+          client.from('orders').select('status, payment_status, total_amount').eq('payment_status', 'PAID'),
+        ]);
+
+        if (liveRes.error || lowStockRes.error || activeOrderRes.error || totalOrderRes.error || paidOrdersRes.error) {
+          throw new ServiceUnavailableError('Failed to retrieve overview metrics from database.', 'DATABASE_UNAVAILABLE');
+        }
+
+        const lowStockCount = (Array.isArray(lowStockRes.data) ? lowStockRes.data : []).filter(
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          (p: any) => p.status !== 'ARCHIVED' && p.status !== 'DRAFT' && isNewInventoryProduct(p),
+        ).length;
+
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const totalRevenuePaise = (Array.isArray(paidOrdersRes.data) ? paidOrdersRes.data : []).reduce((sum: number, o: any) => {
+          const isCancelledOrRefunded = o.status === 'CANCELLED' || o.status === 'REFUNDED' || o.payment_status === 'REFUNDED';
+          return !isCancelledOrRefunded ? sum + Number(o.total_amount || 0) : sum;
+        }, 0);
+
+        return {
+          liveProductsCount: Number(liveRes.count || 0),
+          lowStockCount,
+          activeOrdersCount: Number(activeOrderRes.count || 0),
+          totalRevenuePaise,
+          totalOrdersCount: Number(totalOrderRes.count || 0),
+        };
+      }
+
       const [prodRes, orderRes] = await Promise.all([
         client.from('products').select('status, stock, product_type, condition'),
         client.from('orders').select('status, payment_status, total_amount'),

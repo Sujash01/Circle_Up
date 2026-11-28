@@ -102,7 +102,7 @@ describe('Supabase Storage image lifecycle', () => {
     await expect(storageService.processAndStoreImage(file, 'product.png', 'events', 'image/png'))
       .rejects.toMatchObject({ statusCode: 503, code: 'STORAGE_UNAVAILABLE' });
     expect(state.removed).toHaveLength(1);
-    expect(state.removed[0]).toHaveLength(1);
+    expect(state.removed[0]).toHaveLength(2);
   });
 
   it('deletes all variants only after every database reference check succeeds', async () => {

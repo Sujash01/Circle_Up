@@ -11,6 +11,8 @@ import {
   productImageSchema,
   NEW_PRODUCT_MIN_STOCK,
   NEW_PRODUCT_MIN_STOCK_MESSAGE,
+  MAX_PRODUCT_STOCK,
+  PUBLIC_STOREFRONT_CATEGORY_SLUGS,
   normalizeProductCategories,
   requiresNewProductMinStock,
   type ProductListQuery,
@@ -21,6 +23,24 @@ import { sendCreated, sendSuccess } from '../../utils/apiResponse.js';
 import { invalidateHomepageCache } from '../../services/homepage.service.js';
 import { BadRequestError } from '../../errors/AppError.js';
 
+const ALLOWED_PRODUCT_CATEGORIES = new Set<string>([
+  ...PUBLIC_STOREFRONT_CATEGORY_SLUGS,
+  'rentals',
+  'new-arrivals',
+  'tops',
+  'bottoms',
+  'blazers',
+]);
+
+const validCategoryValueSchema = z
+  .string()
+  .trim()
+  .min(1, 'Category is required')
+  .max(100)
+  .refine((value) => ALLOWED_PRODUCT_CATEGORIES.has(value), {
+    message: 'Category is not a supported CircleUp category.',
+  });
+
 const adminConditionSchema = z.union([
   productConditionSchema,
   z.literal('Vintage Worn').transform(() => 'Vintage Wear' as const),
@@ -30,6 +50,7 @@ const adminProductListQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
   category: z.string().max(100).optional(),
+  status: z.string().trim().max(64).optional(),
   search: z.string().max(200).optional(),
   includeArchived: z.enum(['true', 'false']).optional().transform((v) => v === 'true'),
   includeDeleted: z.enum(['true', 'false']).optional().transform((v) => v === 'true'),
@@ -45,13 +66,13 @@ const adminProductCreateSchema = z.object({
   price: moneyPaiseSchema,
   originalPrice: moneyPaiseSchema.nullable().optional(),
   compareAtPrice: moneyPaiseSchema.nullable().optional(),
-  stock: z.coerce.number().int().nonnegative().default(1),
+  stock: z.coerce.number().int().nonnegative().max(MAX_PRODUCT_STOCK).default(1),
   images: z.array(z.string().min(1)).default([]),
   imageDetails: z.array(productImageSchema).optional(),
   sizes: z.array(z.string().trim().min(1).max(40)).default([]),
   variants: z.array(productVariantSchema).default([]),
-  category: z.string().trim().min(1, 'Category is required').max(100).optional(),
-  categories: z.array(z.string().trim().min(1).max(100)).max(20).optional(),
+  category: validCategoryValueSchema.optional(),
+  categories: z.array(validCategoryValueSchema).max(20).optional(),
   categoryLabel: z.string().trim().max(100).optional(),
   subcategory: z.string().trim().max(100).optional(),
   productType: productTypeSchema.optional(),

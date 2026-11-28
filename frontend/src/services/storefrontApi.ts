@@ -76,9 +76,32 @@ interface CacheEntry<T> {
 }
 
 const swrCache = new Map<string, CacheEntry<unknown>>();
+const inFlightRequests = new Map<string, Promise<unknown>>();
 
 export function clearStorefrontCache() {
   swrCache.clear();
+  inFlightRequests.clear();
+}
+
+function withCallerSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    return Promise.reject(new DOMException('Aborted', 'AbortError'));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new DOMException('Aborted', 'AbortError'));
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (val) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(val);
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      },
+    );
+  });
 }
 
 /**
@@ -112,12 +135,11 @@ async function fetchWithSwr<T>(
     return cached.data;
   }
 
-  // 2. Fetch fresh network data with retry for idempotent GET
+  // 2. Fetch fresh network data with retry for idempotent GET (deduplicated across concurrent callers)
   const fetchNetwork = async (attemptsLeft: number): Promise<T> => {
     try {
       const config: AxiosRequestConfig = {
         params,
-        signal,
         timeout: 12000,
       };
       const res = await axios.get<{ success: true; data: T }>(url, config);
@@ -148,14 +170,28 @@ async function fetchWithSwr<T>(
     }
   };
 
+  const getOrStartInFlight = (): Promise<T> => {
+    const existing = inFlightRequests.get(cacheKey) as Promise<T> | undefined;
+    if (existing) {
+      return existing;
+    }
+    const requestPromise = fetchNetwork(retries).finally(() => {
+      if (inFlightRequests.get(cacheKey) === requestPromise) {
+        inFlightRequests.delete(cacheKey);
+      }
+    });
+    inFlightRequests.set(cacheKey, requestPromise);
+    return requestPromise;
+  };
+
   // If stale cache exists, revalidate in background and return stale immediately
   if (cached && now - cached.timestamp < cached.staleWhileRevalidateMs) {
-    fetchNetwork(retries).catch(() => {});
+    getOrStartInFlight().catch(() => {});
     return cached.data;
   }
 
-  // Otherwise, wait for network
-  return fetchNetwork(retries);
+  // Otherwise, share single in-flight request across concurrent callers
+  return withCallerSignal(getOrStartInFlight(), signal);
 }
 
 async function fetchPublicList<T>(url: string, signal?: AbortSignal): Promise<T[]> {

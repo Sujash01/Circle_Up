@@ -776,17 +776,19 @@ export function HomePage() {
     }))
     : [];
 
-  const activeReadyToWear = productService.isDatabaseLive()
-    ? liveReadyToWear
-    : apiReadyToWear.length > 0
-      ? apiReadyToWear
-      : readyToWear;
+  const activeReadyToWear =
+    liveReadyToWear.length > 0
+      ? liveReadyToWear
+      : apiReadyToWear.length > 0
+        ? apiReadyToWear
+        : readyToWear;
 
-  const activeHandbags = productService.isDatabaseLive()
-    ? liveHandbags
-    : apiHandbags.length > 0
-      ? apiHandbags
-      : handbags;
+  const activeHandbags =
+    liveHandbags.length > 0
+      ? liveHandbags
+      : apiHandbags.length > 0
+        ? apiHandbags
+        : handbags;
 
   return (
     <div className="relative min-h-screen w-full bg-[#f8f4e2] overflow-x-clip">

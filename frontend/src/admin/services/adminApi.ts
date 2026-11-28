@@ -107,6 +107,7 @@ export interface AdminProductFormValues {
   subcategory?: string;
   productType?: string;
   condition?: string;
+  makerNote?: string;
   gender?: string;
   badge?: string;
   sku?: string;
@@ -256,7 +257,7 @@ export const adminApi = {
   },
 
   // === PRODUCTS ===
-  async getProducts(params?: ProductListQuery & { includeArchived?: boolean; includeDeleted?: boolean }) {
+  async getProducts(params?: ProductListQuery & { status?: string; includeArchived?: boolean; includeDeleted?: boolean }) {
     try {
       const res = await adminClient.get<{
         data: Product[];

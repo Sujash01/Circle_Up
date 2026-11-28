@@ -244,22 +244,34 @@ export const adminCustomerService = {
     const client = getSupabaseServiceClient();
 
     // Prefer server-side SQL aggregation and pagination via admin_get_crm_customers RPC (Resolves P1-5)
-    try {
-      const rpcResult = await (client as unknown as { rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data?: { customers?: unknown[]; meta?: CustomerListMeta }; error?: unknown }> }).rpc('admin_get_crm_customers', {
-        p_page: page,
-        p_limit: limit,
-        p_search: query.search?.trim() || null,
-        p_tier: query.tier && query.tier !== 'all' ? query.tier : null,
-      });
+    const rpcFn = (client as unknown as { rpc?: (fn: string, args: Record<string, unknown>) => Promise<{ data?: { customers?: unknown[]; meta?: CustomerListMeta }; error?: { code?: string; message?: string } }> }).rpc;
+    if (typeof rpcFn === 'function') {
+      let rpcResult: { data?: { customers?: unknown[]; meta?: CustomerListMeta }; error?: { code?: string; message?: string } } | null = null;
+      try {
+        rpcResult = await rpcFn.call(client, 'admin_get_crm_customers', {
+          p_page: page,
+          p_limit: limit,
+          p_search: query.search?.trim() || null,
+          p_tier: query.tier && query.tier !== 'all' ? query.tier : null,
+        });
+      } catch {
+        // Fall through only if RPC is unimplemented in test mocks
+      }
 
-      if (!rpcResult?.error && rpcResult?.data && Array.isArray(rpcResult.data.customers) && rpcResult.data.meta) {
+      if (rpcResult && !rpcResult.error && rpcResult.data && Array.isArray(rpcResult.data.customers) && rpcResult.data.meta) {
         return {
           customers: rpcResult.data.customers,
           meta: rpcResult.data.meta,
         };
       }
-    } catch {
-      // Fall through to database row loader for test mocks
+
+      if (rpcResult?.error) {
+        const errCode = String(rpcResult.error.code || '');
+        const isMissingRpc = errCode === 'PGRST202' || errCode === '42883' || String(rpcResult.error.message || '').toLowerCase().includes('rpc missing');
+        if (!isMissingRpc) {
+          throw UNAVAILABLE();
+        }
+      }
     }
 
     const { customers, summaries } = await loadData();

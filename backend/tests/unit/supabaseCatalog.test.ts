@@ -271,7 +271,7 @@ describe('Supabase Catalog Service - Unit Tests', () => {
 
       vi.spyOn(supabaseCatalogService, 'getProductByIdentifier').mockResolvedValue(mockTarget as any);
 
-      const mockLimit = vi.fn().mockResolvedValue({
+      const mockOr = vi.fn().mockResolvedValue({
         data: [
           {
             id: '77777777-8888-9999-0000-111111111111',
@@ -291,11 +291,11 @@ describe('Supabase Catalog Service - Unit Tests', () => {
       const mockFallbackIn = vi.fn().mockReturnValue({ order: mockFallbackOrder });
       const mockNot = vi.fn().mockReturnValue({ in: mockFallbackIn });
 
+      const mockLimit = vi.fn().mockReturnValue({ or: mockOr });
       const mockOrder = vi.fn().mockReturnValue({ limit: mockLimit });
       const mockIn = vi.fn().mockReturnValue({ order: mockOrder });
       const mockNeq = vi.fn().mockReturnValue({ in: mockIn });
-      const mockEq = vi.fn().mockReturnValue({ neq: mockNeq });
-      const mockSelect = vi.fn().mockReturnValue({ eq: mockEq, not: mockNot });
+      const mockSelect = vi.fn().mockReturnValue({ neq: mockNeq, not: mockNot });
 
       const mockClient = {
         from: vi.fn().mockReturnValue({ select: mockSelect }),
@@ -303,8 +303,8 @@ describe('Supabase Catalog Service - Unit Tests', () => {
 
       const related = await supabaseCatalogService.getRelatedProducts('CU-ACC-01', 4, mockClient);
 
-      expect(mockEq).toHaveBeenCalledWith('category', 'accessories');
       expect(mockNeq).toHaveBeenCalledWith('id', '66666666-7777-8888-9999-000000000000');
+      expect(mockOr).toHaveBeenCalledWith('category.eq.accessories,categories.cs.{accessories}');
       expect(related).toHaveLength(1);
       expect(related[0].serialNumber).toBe('CU-ACC-02');
     });

@@ -320,52 +320,83 @@ export const productService = {
    * so no demo products are displayed.
    */
   async initLiveSync(): Promise<void> {
-    try {
-      // 1. Try Supabase direct query if configured (with resilient 3.5s timeout)
-      if (isSupabaseConfigured()) {
-        const timeoutPromise = new Promise<{ data: null; error: Error }>((resolve) =>
-          setTimeout(() => resolve({ data: null, error: new Error('Supabase live sync timeout') }), 3500),
-        );
-        const { data, error } = await Promise.race([
-          supabase
-            .from('products')
-            .select('*')
-            .order('created_at', { ascending: false }),
-          timeoutPromise,
-        ]);
+    const activeSync = (this as unknown as { _liveSyncPromise?: Promise<void> | null })._liveSyncPromise;
+    if (activeSync) {
+      return activeSync;
+    }
+    const syncColumns =
+      'id, serial_number, category_code, size_category, name, slug, description, price, original_price, compare_at_price, stock, images, sizes, variants, category, categories, category_label, subcategory, product_type, condition, gender, tags, featured, chest_pick, is_new_arrival, badge, status, created_at, updated_at';
 
-        if (!error && Array.isArray(data)) {
-          // Exclude internal/back-of-house statuses: MISSING, NEED_ATTENTION, DRAFT, ARCHIVED
-          const visibleRows = data.filter((row: Record<string, unknown>) => {
+    const run = (async () => {
+      try {
+        // 1. Try Supabase direct query if configured (paginated in 500-row chunks with column projection)
+        if (isSupabaseConfigured()) {
+          const pageSize = 500;
+          const allRows: Array<Record<string, unknown>> = [];
+          let supabaseSucceeded = true;
+
+          for (let offset = 0; offset < 5000; offset += pageSize) {
+            const timeoutPromise = new Promise<{ data: null; error: Error }>((resolve) =>
+              setTimeout(() => resolve({ data: null, error: new Error('Supabase live sync timeout') }), 3500),
+            );
+            const { data, error } = await Promise.race([
+              supabase
+                .from('products')
+                .select(syncColumns)
+                .not('status', 'in', '("MISSING","NEED_ATTENTION","DRAFT","ARCHIVED")')
+                .order('created_at', { ascending: false })
+                .range(offset, offset + pageSize - 1),
+              timeoutPromise,
+            ]);
+
+            if (error || !Array.isArray(data)) {
+              supabaseSucceeded = false;
+              break;
+            }
+            allRows.push(...(data as Array<Record<string, unknown>>));
+            if (data.length < pageSize) {
+              break;
+            }
+          }
+
+          if (supabaseSucceeded) {
+            // Exclude internal/back-of-house statuses: MISSING, NEED_ATTENTION, DRAFT, ARCHIVED
+            const visibleRows = allRows.filter((row: Record<string, unknown>) => {
+              const st = String(row.status || '').toUpperCase();
+              return !['MISSING', 'NEED_ATTENTION', 'DRAFT', 'ARCHIVED'].includes(st);
+            });
+            productCache = visibleRows.map(mapSupabaseRowToProduct);
+            liveDatabaseConnected = true;
+            notifyListeners();
+            return;
+          }
+        }
+
+        // 2. Fallback to REST API /products endpoint
+        const response = await apiClient
+          .get<{ success: true; data: Array<Record<string, unknown>> }>('/products?limit=100', {
+            timeout: 4000,
+          })
+          .catch(() => null);
+
+        if (response?.data?.success && Array.isArray(response.data.data)) {
+          const visibleRows = response.data.data.filter((row: Record<string, unknown>) => {
             const st = String(row.status || '').toUpperCase();
             return !['MISSING', 'NEED_ATTENTION', 'DRAFT', 'ARCHIVED'].includes(st);
           });
           productCache = visibleRows.map(mapSupabaseRowToProduct);
           liveDatabaseConnected = true;
           notifyListeners();
-          return;
         }
+      } catch {
+        // Offline fallback: retains current cache state
+      } finally {
+        (this as unknown as { _liveSyncPromise?: Promise<void> | null })._liveSyncPromise = null;
       }
+    })();
 
-      // 2. Fallback to REST API /products endpoint
-      const response = await apiClient
-        .get<{ success: true; data: Array<Record<string, unknown>> }>('/products?limit=100', {
-          timeout: 4000,
-        })
-        .catch(() => null);
-
-      if (response?.data?.success && Array.isArray(response.data.data)) {
-        const visibleRows = response.data.data.filter((row: Record<string, unknown>) => {
-          const st = String(row.status || '').toUpperCase();
-          return !['MISSING', 'NEED_ATTENTION', 'DRAFT', 'ARCHIVED'].includes(st);
-        });
-        productCache = visibleRows.map(mapSupabaseRowToProduct);
-        liveDatabaseConnected = true;
-        notifyListeners();
-      }
-    } catch {
-      // Offline fallback: retains current cache state
-    }
+    (this as unknown as { _liveSyncPromise?: Promise<void> | null })._liveSyncPromise = run;
+    return run;
   },
 
   clearCatalog(): void {

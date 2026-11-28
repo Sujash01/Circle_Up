@@ -165,15 +165,15 @@ describe('Thrifted Treasure image presentation & CRM ProductsPage regression', (
     expect(detailSrc).not.toContain('wavy-oval');
   });
 
-  it('loads all paginated product pages in CRM ProductsPage so older existing items are not missing', async () => {
+  it('supports server-side pagination in CRM ProductsPage so older existing items are reachable without a mount waterfall', async () => {
     mocks.getProducts
       .mockResolvedValueOnce({
         data: [sampleProduct({ id: 'p1', serialNumber: 'TT-001', name: 'Page 1 Item' })],
-        meta: { total: 2, page: 1, limit: 100, totalPages: 2, hasNext: true },
+        meta: { total: 2, page: 1, limit: 25, totalPages: 2, hasNext: true },
       })
       .mockResolvedValueOnce({
         data: [sampleProduct({ id: 'p2', serialNumber: 'TT-002', name: 'Page 2 Older Item' })],
-        meta: { total: 2, page: 2, limit: 100, totalPages: 2, hasNext: false },
+        meta: { total: 2, page: 2, limit: 25, totalPages: 2, hasNext: false },
       });
 
     const host = document.createElement('div');
@@ -186,8 +186,19 @@ describe('Thrifted Treasure image presentation & CRM ProductsPage regression', (
       );
     });
 
-    expect(mocks.getProducts).toHaveBeenCalledTimes(2);
+    expect(mocks.getProducts).toHaveBeenCalledTimes(1);
     expect(host.textContent).toContain('Page 1 Item');
+
+    const nextButton = Array.from(host.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Next',
+    );
+    expect(nextButton).toBeTruthy();
+
+    await act(async () => {
+      nextButton!.click();
+    });
+
+    expect(mocks.getProducts).toHaveBeenCalledTimes(2);
     expect(host.textContent).toContain('Page 2 Older Item');
     expect(host.textContent).not.toContain('No thrift products match your filter.');
     root.unmount();

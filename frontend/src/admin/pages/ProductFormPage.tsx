@@ -22,6 +22,7 @@ import {
   convertRupeesToPaise,
   NEW_PRODUCT_MIN_STOCK,
   NEW_PRODUCT_MIN_STOCK_MESSAGE,
+  THRIFTED_TREASURE_SUBCATEGORIES,
   normalizeProductCategories,
   requiresNewProductMinStock,
 } from '@circleup/shared';
@@ -63,6 +64,7 @@ interface ProductDraftSnapshot {
   categories?: string[];
   subcategory: string;
   condition: string;
+  makerNote?: string;
   gender: string;
   badge: string;
   tagsStr: string;
@@ -112,6 +114,7 @@ export function ProductFormPage() {
   const [categories, setCategories] = useState<string[]>(['womens-one-piece']);
   const [subcategory, setSubcategory] = useState('Co-ords');
   const [condition, setCondition] = useState('Mint');
+  const [makerNote, setMakerNote] = useState('');
   const [gender, setGender] = useState('Women');
   const [badge, setBadge] = useState('');
   const [tagsStr, setTagsStr] = useState('thrift, vintage');
@@ -197,6 +200,7 @@ export function ProductFormPage() {
           setCategories(normalizedCats.categories);
           setSubcategory(found.subcategory || '');
           setCondition(found.condition || 'Mint');
+          setMakerNote((found as { makerNote?: string }).makerNote || '');
           setGender(found.gender || 'Women');
           setBadge(found.badge || '');
           setTagsStr((found.tags || []).join(', '));
@@ -348,6 +352,7 @@ export function ProductFormPage() {
           categories,
           subcategory,
           condition,
+          makerNote,
           gender,
           badge,
           tagsStr,
@@ -387,6 +392,7 @@ export function ProductFormPage() {
     categories,
     subcategory,
     condition,
+    makerNote,
     gender,
     badge,
     tagsStr,
@@ -422,6 +428,7 @@ export function ProductFormPage() {
     setCategories(restoredCats.categories);
     setSubcategory(pendingDraft.subcategory ?? '');
     setCondition(pendingDraft.condition ?? 'Mint');
+    setMakerNote(pendingDraft.makerNote ?? '');
     setGender(pendingDraft.gender ?? 'Women');
     setBadge(pendingDraft.badge ?? '');
     setTagsStr(pendingDraft.tagsStr ?? '');
@@ -631,6 +638,7 @@ export function ProductFormPage() {
       categories: normalizedCats.categories,
       subcategory: subcategory.trim(),
       condition,
+      ...(makerNote.trim() ? { makerNote: makerNote.trim() } : {}),
       gender,
       badge: badge.trim(),
       tags: tagsStr
@@ -915,7 +923,7 @@ export function ProductFormPage() {
                   setStockError('');
                   const onlySize = selectedSizes[0];
                   if (selectedSizes.length === 1 && onlySize) {
-                    const parsed = Math.max(0, Number(raw) || 0);
+                    const parsed = Math.floor(Math.max(0, Number(raw) || 0));
                     setSizeStocks({ ...sizeStocks, [onlySize]: parsed });
                   }
                   setIsDirty(true);
@@ -1008,7 +1016,7 @@ export function ProductFormPage() {
                         min="0"
                         value={sizeStocks[sz] ?? 0}
                         onChange={(e) => {
-                          const val = Math.max(0, Number(e.target.value) || 0);
+                          const val = Math.floor(Math.max(0, Number(e.target.value) || 0));
                           const nextStocks = { ...sizeStocks, [sz]: val };
                           setSizeStocks(nextStocks);
                           const summed = selectedSizes.reduce((sum, s) => sum + Math.max(0, nextStocks[s] ?? 0), 0);
@@ -1240,11 +1248,10 @@ export function ProductFormPage() {
                   return (
                     <label
                       key={opt.value}
-                      className={`flex cursor-pointer items-center gap-2 rounded-xl border px-2.5 py-2 text-xs font-medium transition-colors ${
-                        checked
+                      className={`flex cursor-pointer items-center gap-2 rounded-xl border px-2.5 py-2 text-xs font-medium transition-colors ${checked
                           ? 'border-[#1e2a1c] bg-[#1e2a1c]/8 text-[#1e2a1c] font-semibold'
                           : 'border-[#1e2a1c]/10 bg-white text-[#1e2a1c]/75 hover:border-[#1e2a1c]/30'
-                      }`}
+                        }`}
                     >
                       <input
                         type="checkbox"
@@ -1283,15 +1290,15 @@ export function ProductFormPage() {
                 value={subcategory}
                 onChange={(e) => setSubcategory(e.target.value)}
                 placeholder={
-                  category === 'thrifted-treasure'
-                    ? 'e.g. Books, Toys, Electronics & Radio, Collectibles, Home & Living'
+                  category === 'thrifted-treasure' || categories.includes('thrifted-treasure')
+                    ? `e.g. ${THRIFTED_TREASURE_SUBCATEGORIES.join(', ')}`
                     : 'e.g. Corsets, Co-ords, Knitwear'
                 }
                 className="w-full px-3 py-2 rounded-xl border border-[#1e2a1c]/20 bg-white text-xs focus:outline-none"
               />
-              {category === 'thrifted-treasure' && (
+              {(category === 'thrifted-treasure' || categories.includes('thrifted-treasure')) && (
                 <div className="flex flex-wrap gap-1.5 mt-2">
-                  {['Books', 'Toys', 'Electronics & Radio', 'Collectibles', 'Home & Living', 'One-Off Finds', 'Other'].map((preset) => (
+                  {THRIFTED_TREASURE_SUBCATEGORIES.map((preset) => (
                     <button
                       key={preset}
                       type="button"
@@ -1299,11 +1306,10 @@ export function ProductFormPage() {
                         setSubcategory(preset);
                         setIsDirty(true);
                       }}
-                      className={`px-2 py-0.5 rounded-full text-[0.65rem] font-semibold border transition-colors ${
-                        subcategory === preset
+                      className={`px-2 py-0.5 rounded-full text-[0.65rem] font-semibold border transition-colors ${subcategory === preset
                           ? 'bg-[#1e2a1c] text-[#f8f4e2] border-[#1e2a1c]'
                           : 'bg-[#1e2a1c]/5 text-[#1e2a1c] border-[#1e2a1c]/15 hover:bg-[#1e2a1c]/10'
-                      }`}
+                        }`}
                     >
                       {preset}
                     </button>
@@ -1330,6 +1336,24 @@ export function ProductFormPage() {
                 <option value="Minor Defects">Minor Defects (Minor Imperfections)</option>
                 <option value="Artisan Made">Artisan Made</option>
               </select>
+              {condition === 'Minor Defects' && (
+                <div className="mt-2">
+                  <label className="block text-[0.7rem] font-semibold text-[#1e2a1c]/75 mb-1">
+                    Defect Description (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={makerNote}
+                    onChange={(e) => {
+                      setMakerNote(e.target.value);
+                      setIsDirty(true);
+                    }}
+                    placeholder="e.g. Small faint mark near left cuff, missing spare button"
+                    maxLength={2000}
+                    className="w-full px-3 py-2 rounded-xl border border-[#1e2a1c]/20 bg-white text-xs focus:outline-none"
+                  />
+                </div>
+              )}
             </div>
 
             <div>

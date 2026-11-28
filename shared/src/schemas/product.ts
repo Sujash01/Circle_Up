@@ -24,11 +24,13 @@ export const productMeasurementsSchema = z.object({
 }).passthrough();
 export type ProductMeasurements = z.infer<typeof productMeasurementsSchema>;
 
+export const MAX_PRODUCT_STOCK = 100_000;
+
 export const productVariantSchema = z.object({
   id: z.string(),
   label: z.string(),
   size: z.string(),
-  stock: z.number().int().nonnegative().default(1),
+  stock: z.number().int().nonnegative().max(MAX_PRODUCT_STOCK).default(1),
   priceOverride: moneyPaiseSchema.optional(),
   measurements: productMeasurementsSchema.optional(),
 });
@@ -78,7 +80,7 @@ export const productSchema = z.object({
   price: moneyPaiseSchema,
   originalPrice: moneyPaiseSchema.optional(),
   compareAtPrice: moneyPaiseSchema.optional(),
-  stock: z.number().int().nonnegative().default(1),
+  stock: z.number().int().nonnegative().max(MAX_PRODUCT_STOCK).default(1),
   images: z.array(z.string()).min(1, 'At least one image is required'),
   imageDetails: z.array(productImageSchema).optional(),
   sizes: z.array(z.string()).default([]),

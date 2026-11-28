@@ -46,6 +46,7 @@ export interface ProductListQuery {
   featuredOnly?: boolean;
   search?: string;
   sort?: 'newest' | 'price-asc' | 'price-desc';
+  status?: string;
   page?: number;
   limit?: number;
 }

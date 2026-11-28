@@ -170,7 +170,7 @@ export const storageService = {
     const storedPaths: string[] = [];
 
     try {
-      await Promise.all(
+      const settled = await Promise.allSettled(
         paths.map(async (path, index) => {
           let uploadResult = await bucket.upload(path, variants[index]!, {
             contentType: 'image/webp',
@@ -193,6 +193,10 @@ export const storageService = {
           storedPaths.push(path);
         }),
       );
+      const firstFailure = settled.find((result): result is PromiseRejectedResult => result.status === 'rejected');
+      if (firstFailure) {
+        throw firstFailure.reason;
+      }
     } catch (error) {
       if (storedPaths.length) {
         try { await bucket.remove(storedPaths); } catch { /* Preserve the upload error; a later storage sweep can clean up. */ }

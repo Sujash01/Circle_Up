@@ -1,9 +1,10 @@
-import { useEffect, useState, useMemo, useCallback } from 'react';
+import { useEffect, useState, useMemo, useCallback, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { adminApi } from '../services/adminApi';
 import { useAdminAuth } from '../context/AdminAuthContext';
 import { useAdminToast } from '../context/AdminToastContext';
 import { AdminTableSkeleton } from '../components/AdminSkeleton';
+import { CATEGORIES } from '@/data/categories';
 import { cn } from '@/lib/utils';
 import {
   formatPrice,
@@ -33,6 +34,9 @@ export function ProductsPage() {
   const { showToast } = useAdminToast();
 
   const [products, setProducts] = useState<Product[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -42,84 +46,59 @@ export function ProductsPage() {
   const [categoryFilter, setCategoryFilter] = useState('ALL');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [permanentDeleteTarget, setPermanentDeleteTarget] = useState<Product | null>(null);
+  const fetchRequestRef = useRef(0);
+  const hasLoadedOnceRef = useRef(false);
 
   useEffect(() => {
-    const timer = setTimeout(() => setDebouncedSearch(search), 150);
+    if (search === debouncedSearch) return;
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search);
+      setPage(1);
+    }, 250);
     return () => clearTimeout(timer);
-  }, [search]);
+  }, [search, debouncedSearch]);
 
   const loadProducts = useCallback(async (isInitial = false) => {
+    const requestId = ++fetchRequestRef.current;
     try {
       setLoadError(null);
-      if (isInitial) {
+      if (isInitial || !hasLoadedOnceRef.current) {
         setIsLoading(true);
       } else {
         setIsRefreshing(true);
       }
-      const allProducts: Product[] = [];
-      let page = 1;
-      let hasNext = true;
-      while (hasNext && page <= 10) {
-        const res = await adminApi.getProducts({
-          page,
-          limit: 100,
-          includeArchived: true,
-          includeDeleted: true,
-        });
-        allProducts.push(...res.data);
-        hasNext = Boolean(res.meta?.hasNext);
-        page += 1;
-      }
-      setProducts(allProducts);
+      const res = await adminApi.getProducts({
+        page,
+        limit: 25,
+        search: debouncedSearch.trim() || undefined,
+        category: categoryFilter !== 'ALL' ? categoryFilter : undefined,
+        status: statusFilter !== 'ALL' ? statusFilter : undefined,
+        includeArchived: true,
+        includeDeleted: true,
+      });
+      if (requestId !== fetchRequestRef.current) return;
+      hasLoadedOnceRef.current = true;
+      setProducts(res.data || []);
+      setTotal(res.meta?.total ?? (res.data?.length || 0));
+      setTotalPages(Math.max(res.meta?.totalPages || 1, 1));
     } catch (err: unknown) {
+      if (requestId !== fetchRequestRef.current) return;
       const msg = err instanceof Error ? err.message : 'Failed to load products.';
       setLoadError(msg);
       showToast(msg, 'error');
     } finally {
-      setIsLoading(false);
-      setIsRefreshing(false);
+      if (requestId === fetchRequestRef.current) {
+        setIsLoading(false);
+        setIsRefreshing(false);
+      }
     }
-  }, [showToast]);
+  }, [page, debouncedSearch, categoryFilter, statusFilter, showToast]);
 
   useEffect(() => {
-    loadProducts(true);
+    void loadProducts(!hasLoadedOnceRef.current);
   }, [loadProducts]);
 
-  const filteredProducts = useMemo(() => {
-    return products.filter((p) => {
-      if (statusFilter !== 'ALL') {
-        const pStatus = (p.status || '').toUpperCase();
-        if (statusFilter === 'AVAILABLE') {
-          if (pStatus !== 'AVAILABLE' && pStatus !== 'ACTIVE' && pStatus !== 'PUBLISHED') return false;
-        } else if (statusFilter === 'SOLD') {
-          if (pStatus !== 'SOLD' && pStatus !== 'SOLD_OUT' && p.stock > 0) return false;
-        } else if (statusFilter === 'ARCHIVED') {
-          if (pStatus !== 'ARCHIVED') return false;
-        } else if (statusFilter === 'DRAFT') {
-          if (pStatus !== 'DRAFT') return false;
-        } else {
-          if (pStatus !== statusFilter) return false;
-        }
-      }
-      if (
-        categoryFilter !== 'ALL' &&
-        p.category !== categoryFilter &&
-        !p.categories?.includes(categoryFilter)
-      ) {
-        return false;
-      }
-      if (debouncedSearch.trim()) {
-        const q = debouncedSearch.trim().toLowerCase();
-        const matches =
-          p.name.toLowerCase().includes(q) ||
-          p.serialNumber.toLowerCase().includes(q) ||
-          (p.categoryCode && p.categoryCode.toLowerCase().includes(q)) ||
-          (p.subcategory && p.subcategory.toLowerCase().includes(q));
-        if (!matches) return false;
-      }
-      return true;
-    });
-  }, [products, debouncedSearch, statusFilter, categoryFilter]);
+  const filteredProducts = products;
 
   const toggleSelectAll = () => {
     if (selectedIds.length === filteredProducts.length) {
@@ -189,7 +168,7 @@ export function ProductsPage() {
   };
 
   const categories = useMemo(() => {
-    const set = new Set<string>();
+    const set = new Set<string>(CATEGORIES.map((c) => c.slug));
     for (const p of products) {
       if (p.category) set.add(p.category);
       if (Array.isArray(p.categories)) {
@@ -201,6 +180,9 @@ export function ProductsPage() {
     return Array.from(set);
   }, [products]);
 
+  const hasActiveFilters =
+    Boolean(debouncedSearch.trim()) || statusFilter !== 'ALL' || categoryFilter !== 'ALL';
+
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
       {/* Top Header & Add Button */}
@@ -208,7 +190,8 @@ export function ProductsPage() {
         <div>
           <h2 className="font-serif text-xl sm:text-2xl font-bold text-[#1e2a1c]">Thrift Catalog</h2>
           <p className="text-xs text-[#1e2a1c]/70">
-            {filteredProducts.length} of {products.length} products displayed
+            {filteredProducts.length} of {total} products displayed
+            {totalPages > 1 ? ` · Page ${page} of ${totalPages}` : ''}
           </p>
         </div>
         {hasPermission('products:create') && (
@@ -240,7 +223,11 @@ export function ProductsPage() {
             <Filter className="size-3.5 text-[#8b5a3e]" />
             <select
               value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
+              onChange={(e) => {
+                setStatusFilter(e.target.value);
+                setPage(1);
+                setSelectedIds([]);
+              }}
               className="bg-white/80 border border-[#1e2a1c]/15 rounded-xl px-2.5 py-1.5 text-xs text-[#1e2a1c] focus:outline-none font-medium"
             >
               <option value="ALL">All Statuses</option>
@@ -258,7 +245,11 @@ export function ProductsPage() {
 
           <select
             value={categoryFilter}
-            onChange={(e) => setCategoryFilter(e.target.value)}
+            onChange={(e) => {
+              setCategoryFilter(e.target.value);
+              setPage(1);
+              setSelectedIds([]);
+            }}
             className="bg-white/80 border border-[#1e2a1c]/15 rounded-xl px-2.5 py-1.5 text-xs text-[#1e2a1c] focus:outline-none font-medium"
           >
             <option value="ALL">All Categories</option>
@@ -335,7 +326,7 @@ export function ProductsPage() {
             Retry Loading Catalog
           </button>
         </div>
-      ) : products.length === 0 ? (
+      ) : products.length === 0 && !hasActiveFilters ? (
         <div className="p-12 text-center rounded-3xl border border-dashed border-[#1e2a1c]/20 bg-white/50 space-y-3">
           <p className="text-sm font-semibold text-[#1e2a1c]">No thrift products in your catalog yet.</p>
           {hasPermission('products:create') && (
@@ -355,8 +346,11 @@ export function ProductsPage() {
             type="button"
             onClick={() => {
               setSearch('');
+              setDebouncedSearch('');
               setStatusFilter('ALL');
               setCategoryFilter('ALL');
+              setPage(1);
+              setSelectedIds([]);
             }}
             className="px-4 py-2 rounded-xl bg-[#1e2a1c]/10 text-xs font-bold text-[#1e2a1c] hover:bg-[#1e2a1c]/20"
           >
@@ -590,6 +584,37 @@ export function ProductsPage() {
               </tbody>
             </table>
           </div>
+          {totalPages > 1 && (
+            <div className="flex items-center justify-between px-4 py-3 border-t border-[#1e2a1c]/10 bg-white/60 text-xs">
+              <span className="text-[#1e2a1c]/70">
+                Page {page} of {totalPages} ({total} total)
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={page <= 1 || isRefreshing}
+                  onClick={() => {
+                    setSelectedIds([]);
+                    setPage((p) => Math.max(1, p - 1));
+                  }}
+                  className="px-3 py-1.5 rounded-lg border border-[#1e2a1c]/15 bg-white hover:bg-[#1e2a1c]/5 disabled:opacity-40 font-semibold text-[#1e2a1c]"
+                >
+                  Previous
+                </button>
+                <button
+                  type="button"
+                  disabled={page >= totalPages || isRefreshing}
+                  onClick={() => {
+                    setSelectedIds([]);
+                    setPage((p) => Math.min(totalPages, p + 1));
+                  }}
+                  className="px-3 py-1.5 rounded-lg border border-[#1e2a1c]/15 bg-white hover:bg-[#1e2a1c]/5 disabled:opacity-40 font-semibold text-[#1e2a1c]"
+                >
+                  Next
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

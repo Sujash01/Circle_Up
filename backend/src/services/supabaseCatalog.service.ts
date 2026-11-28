@@ -51,7 +51,13 @@ export async function generateUniqueSerialNumber(
   client: SupabaseClient,
   preferredPrefix = 'CU-'
 ): Promise<string> {
-  const { data, error } = await client.from('products').select('serial_number');
+  const prefix = preferredPrefix.toUpperCase();
+  const escapedIlikePrefix = prefix.replace(/[\\%_]/g, '\\$&');
+  const serialQuery = client.from('products').select('serial_number');
+  const { data, error } =
+    typeof (serialQuery as { ilike?: unknown }).ilike === 'function'
+      ? await serialQuery.ilike('serial_number', `${escapedIlikePrefix}%`).limit(1000)
+      : await serialQuery;
   if (error) {
     throw catalogDbError('Failed to check existing serial numbers.', error, 'DATABASE_ERROR');
   }
@@ -59,7 +65,6 @@ export async function generateUniqueSerialNumber(
     (data || []).map((r) => String(r.serial_number || '').trim().toUpperCase())
   );
 
-  const prefix = preferredPrefix.toUpperCase();
   const escapedPrefix = prefix.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&');
   const regex = new RegExp(`^${escapedPrefix}(\\d+)$`, 'i');
 
@@ -104,7 +109,12 @@ export async function generateUniqueSlug(
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '') || 'product';
 
-  const { data, error } = await client.from('products').select('slug');
+  const escapedSanitized = sanitized.replace(/[\\%_]/g, '\\$&');
+  const slugQuery = client.from('products').select('slug');
+  const { data, error } =
+    typeof (slugQuery as { ilike?: unknown }).ilike === 'function'
+      ? await slugQuery.ilike('slug', `${escapedSanitized}%`).limit(1000)
+      : await slugQuery;
   if (error) {
     throw catalogDbError('Failed to check existing product slugs.', error, 'DATABASE_ERROR');
   }
@@ -582,7 +592,7 @@ export const supabaseCatalogService = {
    * Admin product listing. Supports viewing all statuses (DRAFT, ARCHIVED, etc.)
    */
   async listAdminProducts(
-    query: ProductListQuery & { includeArchived?: boolean; includeDeleted?: boolean },
+    query: ProductListQuery & { status?: string; includeArchived?: boolean; includeDeleted?: boolean },
     clientOverride?: SupabaseClient
   ) {
     const client = clientOverride || getSupabaseAdminClient();
@@ -592,13 +602,27 @@ export const supabaseCatalogService = {
 
     let dbQuery = client
       .from('products')
-      .select('*', { count: 'exact' });
+      .select(
+        'id, serial_number, category_code, size_category, name, slug, price, original_price, compare_at_price, stock, images, sizes, variants, category, categories, category_label, subcategory, product_type, condition, gender, featured, chest_pick, is_new_arrival, badge, status, created_at, updated_at',
+        { count: 'exact' },
+      );
 
     if (!query.includeArchived && !query.includeDeleted) {
       dbQuery = dbQuery.neq('status', 'ARCHIVED');
     }
 
-    if (query.category && query.category !== 'all') {
+    if (query.status && query.status !== 'ALL') {
+      const upperStatus = query.status.trim().toUpperCase();
+      if (upperStatus === 'AVAILABLE') {
+        dbQuery = dbQuery.in('status', ['AVAILABLE', 'ACTIVE', 'PUBLISHED']);
+      } else if (upperStatus === 'SOLD') {
+        dbQuery = dbQuery.or('status.eq.SOLD,status.eq.SOLD_OUT,stock.lte.0');
+      } else {
+        dbQuery = dbQuery.eq('status', upperStatus);
+      }
+    }
+
+    if (query.category && query.category !== 'all' && query.category !== 'ALL') {
       const cleanCat = cleanFilterText(query.category);
       if (cleanCat) {
         dbQuery = dbQuery.or(`category.eq.${cleanCat},categories.cs.{${cleanCat}}`);
@@ -609,7 +633,7 @@ export const supabaseCatalogService = {
       const q = cleanFilterText(query.search);
       if (q) {
         dbQuery = dbQuery.or(
-          `name.ilike.%${q}%,serial_number.ilike.%${q}%,slug.ilike.%${q}%`
+          `name.ilike.%${q}%,serial_number.ilike.%${q}%,slug.ilike.%${q}%,category_code.ilike.%${q}%,subcategory.ilike.%${q}%`
         );
       }
     }
@@ -647,33 +671,42 @@ export const supabaseCatalogService = {
       throw new BadRequestError('Valid non-negative product stock is required.', 'INVALID_STOCK');
     }
 
-    let serialNumber = data.serialNumber?.trim().toUpperCase();
-    if (!serialNumber) {
-      serialNumber = await generateUniqueSerialNumber(client);
-    }
+    const autoGenerateSerial = !data.serialNumber?.trim();
+    const maxAttempts = autoGenerateSerial ? 3 : 1;
 
-    const slug =
-      data.slug?.trim().toLowerCase() ||
-      `${data.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${serialNumber.toLowerCase()}`;
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      const serialNumber = autoGenerateSerial
+        ? await generateUniqueSerialNumber(client)
+        : data.serialNumber!.trim().toUpperCase();
 
-    const catCode = data.categoryCode || extractCategoryCodeFromSerial(serialNumber);
+      const slug =
+        data.slug?.trim().toLowerCase() ||
+        `${data.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${serialNumber.toLowerCase()}`;
 
-    const rowToInsert = buildProductRow(data, serialNumber, slug, catCode);
+      const catCode = data.categoryCode || extractCategoryCodeFromSerial(serialNumber);
 
-    const { data: inserted, error } = await client
-      .from('products')
-      .insert(rowToInsert)
-      .select('*')
-      .single();
+      const rowToInsert = buildProductRow(data, serialNumber, slug, catCode);
 
-    if (error) {
+      const { data: inserted, error } = await client
+        .from('products')
+        .insert(rowToInsert)
+        .select('*')
+        .single();
+
+      if (!error) {
+        return mapSupabaseRowToProductItem(inserted);
+      }
+
       if (error.code === '23505') {
+        if (autoGenerateSerial && attempt < maxAttempts - 1) {
+          continue;
+        }
         throw new BadRequestError('Serial number or slug already in use.', 'DUPLICATE_PRODUCT');
       }
       throw catalogDbError('Failed to create product in catalog database.', error, 'DATABASE_ERROR');
     }
 
-    return mapSupabaseRowToProductItem(inserted);
+    throw new BadRequestError('Serial number or slug already in use.', 'DUPLICATE_PRODUCT');
   },
 
   /** Seeds only the supplied products and reports failure if Supabase did not persist them. */
