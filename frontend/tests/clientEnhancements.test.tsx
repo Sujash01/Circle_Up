@@ -161,10 +161,12 @@ describe('Client Enhancements: Thrifted Treasure Subcategory Browsing', () => {
     expect(cardImg?.className).toContain('object-cover');
     expect(cardImg?.parentElement?.className).toContain('rounded-xl');
     expect(container.textContent).toContain('Books');
-    expect(container.textContent).toContain('Toys');
+    expect(container.textContent).toContain('Toys & Games');
+    expect(container.textContent).toContain('Electronics & Gadgets');
     expect(container.textContent).toContain('Electronics & Radio');
     expect(container.textContent).toContain('Collectibles');
-    expect(container.textContent).toContain('Home & Living');
+    expect(container.textContent).toContain('Home & Decor');
+    expect(container.textContent).toContain('Miscellaneous');
 
     const booksButton = Array.from(container.querySelectorAll('button')).find(
       (b) => b.textContent?.trim() === 'Books',

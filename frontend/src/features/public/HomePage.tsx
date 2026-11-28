@@ -37,6 +37,7 @@ import { cn } from '@/lib/utils';
 import { subscribeToScrollFrames } from '@/lib/scrollScheduler';
 import {
   formatPrice,
+  HOMEPAGE_RAILS,
   productMatchesHomepageRail,
   validateHomepageRailConfigs,
 } from '@circleup/shared';
@@ -228,6 +229,8 @@ function ProductSection({
   to,
   eyebrow,
   blurb,
+  emptyTitle = 'Curating New Arrivals',
+  emptyDescription = 'Our curators are currently sourcing and restoring unique pieces for this section. Check back soon or explore our full catalog!',
 }: {
   id: string;
   title: string;
@@ -235,15 +238,17 @@ function ProductSection({
   to: string;
   eyebrow?: string;
   blurb?: string;
+  emptyTitle?: string;
+  emptyDescription?: string;
 }) {
   return (
     <section id={id} className={cn('home-vine-section scroll-mt-28 py-12 lg:py-16', pad)}>
       <SectionHeading title={title} to={to} eyebrow={eyebrow} blurb={blurb} />
       {products.length === 0 ? (
         <div className="mt-8 rounded-3xl border-2 border-dashed border-foreground/15 bg-card/40 p-8 sm:p-12 text-center space-y-3">
-          <p className="font-serif text-lg font-bold text-cocoa">Curating New Arrivals</p>
+          <p className="font-serif text-lg font-bold text-cocoa">{emptyTitle}</p>
           <p className="text-xs text-foreground/70 max-w-md mx-auto">
-            Our curators are currently sourcing and restoring unique pieces for this section. Check back soon or explore our full catalog!
+            {emptyDescription}
           </p>
           <div className="pt-2">
             <Link
@@ -818,6 +823,8 @@ export function HomePage() {
                         blurb="Co-ords, one-pieces and everyday tops, each one thrifted, checked and ready for a second life."
                         products={activeReadyToWear}
                         to="/womens-one-piece"
+                        emptyTitle={HOMEPAGE_RAILS.readyToWear.emptyTitle}
+                        emptyDescription={HOMEPAGE_RAILS.readyToWear.emptyDescription}
                       />
                       <ProductSection
                         id="handbags"
@@ -826,6 +833,8 @@ export function HomePage() {
                         blurb="Structured satchels, slings and handhelds with plenty of life left in them."
                         products={activeHandbags}
                         to="/accessories"
+                        emptyTitle={HOMEPAGE_RAILS.handbags.emptyTitle}
+                        emptyDescription={HOMEPAGE_RAILS.handbags.emptyDescription}
                       />
                       <WorldsSection tiles={homepageData?.categoryTiles} />
                       <StorySection />

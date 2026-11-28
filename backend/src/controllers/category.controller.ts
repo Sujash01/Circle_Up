@@ -1,4 +1,5 @@
 import type { Request, Response, NextFunction } from 'express';
+import { THRIFTED_TREASURE_SUBCATEGORIES } from '@circleup/shared';
 import { sendSuccess } from '../utils/apiResponse.js';
 import { supabaseCatalogService } from '../services/supabaseCatalog.service.js';
 
@@ -14,7 +15,7 @@ const DEFAULT_CATEGORIES = [
   {
     slug: 'thrifted-treasure',
     name: 'Thrifted Treasure',
-    subcategories: ['Books', 'Toys', 'Electronics & Radio', 'Collectibles', 'Home & Living', 'One-Off Finds', 'Other'],
+    subcategories: [...THRIFTED_TREASURE_SUBCATEGORIES],
   },
   { slug: 'handcrafted', name: 'Handcrafted', subcategories: ['Artisan Knits', 'Bags'] },
   { slug: 'ethnic-wear', name: 'Ethnic Wear', subcategories: ['Kurtas', 'Dupattas'] },

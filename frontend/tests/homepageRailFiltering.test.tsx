@@ -243,11 +243,49 @@ describe('Homepage Rail Filtering & Collection Integrity', () => {
     expect(handbagsSection).not.toBeNull();
     const html = handbagsSection!.innerHTML;
 
-    expect(html).toContain('Curating New Arrivals');
+    expect(html).toContain('Handbags are being restocked');
+    expect(html).not.toContain('Curating New Arrivals');
     expect(html).not.toContain('Peter Pan');
     expect(html).not.toContain('Purple Tie (Armarichi)');
 
-    act(() => root.unmount());
+    await act(async () => root.unmount());
+    container.remove();
+  });
+
+  it('Handbags rail matches real-world BB / "Bags and belts" handbags even without exact tag', async () => {
+    vi.spyOn(storefrontApi, 'getHomepage').mockRejectedValue(new Error('offline'));
+
+    productService.setProducts([
+      makeProduct({
+        id: 'bb-bag',
+        serialNumber: 'BB-014',
+        categoryCode: 'BB',
+        name: 'Tan Saddle Bag',
+        slug: 'tan-saddle-bag',
+        category: 'accessories',
+        categories: ['accessories'],
+        subcategory: 'Bags and belts',
+        tags: [],
+      }),
+    ]);
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <HomePage />
+        </MemoryRouter>,
+      );
+    });
+
+    const handbagsSection = container.querySelector('#handbags');
+    expect(handbagsSection).not.toBeNull();
+    expect(handbagsSection!.innerHTML).toContain('Tan Saddle Bag');
+
+    await act(async () => root.unmount());
     container.remove();
   });
 

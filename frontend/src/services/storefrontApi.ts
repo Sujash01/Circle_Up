@@ -256,6 +256,16 @@ export const storefrontApi = {
   },
 
   /**
+   * Single rental item by slug or ID.
+   */
+  async getRentalByIdentifier(identifier: string, signal?: AbortSignal): Promise<unknown> {
+    return fetchWithSwr<unknown>(`/api/rentals/${encodeURIComponent(identifier)}`, {
+      signal,
+      maxAgeMs: 60_000,
+    });
+  },
+
+  /**
    * Community pop-ups and swap meets events.
    */
   async getEvents(signal?: AbortSignal): Promise<import('@/types/storefront').EventItem[]> {

@@ -113,7 +113,7 @@ describe('Global Product Image Fill Architecture', () => {
     );
     expect(portraitHtml).toContain('aspect-[4/5]');
     expect(portraitHtml).toContain('object-cover');
-    expect(portraitHtml).toContain('object-top');
+    expect(portraitHtml).toContain('object-[center_25%]');
 
     // HomePage preserves decorative Blob elements
     const homeHtml = renderToStaticMarkup(
@@ -171,6 +171,7 @@ describe('Global Product Image Fill Architecture', () => {
       'src/features/public/CartPage.tsx',
       'src/features/public/WishlistPage.tsx',
       'src/features/public/RentalsPage.tsx',
+      'src/features/public/RentalDetailPage.tsx',
       'src/features/public/NewArrivalsPage.tsx',
       'src/features/public/HandcraftedPage.tsx',
     ];
@@ -181,5 +182,9 @@ describe('Global Product Image Fill Architecture', () => {
       expect(source, `${relPath} must not use object-contain`).not.toContain('object-contain');
       expect(source, `${relPath} must not use clip-path`).not.toContain('clip-path');
     }
+
+    const stylesPath = path.resolve(process.cwd(), 'src/styles.css');
+    const stylesSrc = fs.readFileSync(stylesPath, 'utf8');
+    expect(stylesSrc, 'styles.css must not apply blur(7px) to product images').not.toContain('filter: blur(7px)');
   });
 });

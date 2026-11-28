@@ -6,6 +6,12 @@ export interface RentalRecord extends RentalCatalogItem {
   createdAt?: string;
   updatedAt?: string;
   unavailableDates?: string[];
+  images?: string[];
+  sizes?: string[];
+  categoryCode?: string;
+  serialNumber?: string;
+  measurements?: string;
+  measurementsData?: Record<string, string>;
 }
 
 function mapBooking(row: Record<string, unknown>) {
@@ -55,6 +61,15 @@ export function mapProductToRental(row: Record<string, unknown>): RentalRecord {
     slug: String(row.slug || ''),
     category: 'rentals',
     image: images[0] || '',
+    images,
+    sizes: sizes.length > 0 ? sizes : ['One Size'],
+    categoryCode: typeof row.category_code === 'string' ? row.category_code : undefined,
+    serialNumber: typeof row.serial_number === 'string' ? row.serial_number : undefined,
+    measurements: typeof row.measurements === 'string' ? row.measurements : undefined,
+    measurementsData:
+      row.measurements_data && typeof row.measurements_data === 'object'
+        ? (row.measurements_data as Record<string, string>)
+        : undefined,
     rentalPrice3Days: basePrice,
     rentalPrice7Days: Math.round(basePrice * 1.8),
     rentalPrice14Days: Math.round(basePrice * 3),
@@ -189,7 +204,8 @@ export const rentalRepository = {
     try {
       const client = getSupabaseServiceClient();
       const isId = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(identifier);
-      const { data, error } = await client.from('rental_catalog_items').select('*').eq(isId ? 'id' : 'slug', identifier).eq('is_available', true).maybeSingle();
+      const lookupValue = isId ? identifier : identifier.trim().toLowerCase();
+      const { data, error } = await client.from('rental_catalog_items').select('*').eq(isId ? 'id' : 'slug', lookupValue).eq('is_available', true).maybeSingle();
       if (error) databaseFailure(error);
       if (data) {
         const [record] = await withAvailability([mapRental(data)]);
@@ -199,7 +215,7 @@ export const rentalRepository = {
       const { data: productData, error: productError } = await client
         .from('products')
         .select('*')
-        .eq(isId ? 'id' : 'slug', identifier)
+        .eq(isId ? 'id' : 'slug', lookupValue)
         .maybeSingle();
       if (productError) databaseFailure(productError);
       if (productData && isQualifyingProductRental(productData as Record<string, unknown>)) {

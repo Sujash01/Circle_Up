@@ -1,3 +1,4 @@
+import { THRIFTED_TREASURE_SUBCATEGORIES } from '@circleup/shared';
 import type { CategoryMeta, ProductCategorySlug } from '@/types/storefront';
 
 export const CATEGORIES: CategoryMeta[] = [
@@ -65,8 +66,8 @@ export const CATEGORIES: CategoryMeta[] = [
   {
     slug: 'thrifted-treasure',
     title: 'Thrifted Treasure',
-    subtitle: 'Curated books, retro toys, vintage radios & electronics, collectibles, home & living, and one-off archive discoveries.',
-    subcategories: ['Books', 'Toys', 'Electronics & Radio', 'Collectibles', 'Home & Living', 'One-Off Finds', 'Other'],
+    subtitle: 'Curated books, toys & games, retro radios & electronics, collectibles, home & decor, and miscellaneous finds.',
+    subcategories: [...THRIFTED_TREASURE_SUBCATEGORIES],
   },
   {
     slug: 'jewellery',

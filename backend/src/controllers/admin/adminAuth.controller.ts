@@ -95,7 +95,7 @@ export const adminAuthController = {
 
   async me(req: Request, res: Response, next: NextFunction) {
     try {
-      const lastActiveAt = req.adminUser?.lastActiveAt || Date.now();
+      const now = Date.now();
       return sendSuccess(res, {
         user: {
           id: req.adminUser?.userId,
@@ -109,7 +109,7 @@ export const adminAuthController = {
           ? {
               expiresAt: req.adminUser.expiresAt,
               idleTimeoutMs: IDLE_TIMEOUT_MS,
-              idleExpiresAt: lastActiveAt + IDLE_TIMEOUT_MS,
+              idleExpiresAt: now + IDLE_TIMEOUT_MS,
             }
           : undefined,
       });
