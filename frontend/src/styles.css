@@ -571,14 +571,18 @@ button.organic-control:focus-visible {
 
 .home-product-image,
 .product-tile-image {
-  opacity: 1;
+  opacity: 0;
+  filter: blur(7px);
   transition:
+    opacity 0.45s ease,
+    filter 0.5s ease,
     transform 0.7s var(--ease-out-soft);
 }
 
 .home-product-image.is-loaded,
 .product-tile-image.is-loaded {
   opacity: 1;
+  filter: blur(0);
 }
 
 .home-product-image,

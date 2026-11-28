@@ -27,7 +27,6 @@ const JewelleryPage = lazy(() => import('@/features/public/JewelleryPage').then(
 const NewArrivalsPage = lazy(() => import('@/features/public/NewArrivalsPage').then((m) => ({ default: m.NewArrivalsPage })));
 const NotFoundPage = lazy(() => import('@/features/public/NotFoundPage').then((m) => ({ default: m.NotFoundPage })));
 const ProductDetailPage = lazy(() => import('@/features/public/ProductDetailPage').then((m) => ({ default: m.ProductDetailPage })));
-const RentalDetailPage = lazy(() => import('@/features/public/RentalDetailPage').then((m) => ({ default: m.RentalDetailPage })));
 const RentalsPage = lazy(() => import('@/features/public/RentalsPage').then((m) => ({ default: m.RentalsPage })));
 const ReviewsPage = lazy(() => import('@/features/public/ReviewsPage').then((m) => ({ default: m.ReviewsPage })));
 const SearchPage = lazy(() => import('@/features/public/SearchPage').then((m) => ({ default: m.SearchPage })));
@@ -168,9 +167,6 @@ export const router = createBrowserRouter([
             element: <CategoryListingPage categorySlug="ethnic-wear" />,
           },
           { path: 'rentals', element: <RentalsPage /> },
-          { path: 'rentals/:slug', element: <RentalDetailPage /> },
-          { path: 'rental', element: <Navigate to="/rentals" replace /> },
-          { path: 'rental/:slug', element: <RentalDetailPage /> },
           { path: 'thrifted-treasure', element: <ThriftedTreasurePage /> },
           { path: 'jewellery', element: <JewelleryPage /> },
           {

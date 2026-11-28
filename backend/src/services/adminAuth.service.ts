@@ -198,13 +198,14 @@ export const adminAuthService = {
       return null; // Expired due to inactivity
     }
     const client = await requiredClient();
-    const { data, error } = await databaseCall(() => client.from('admin_auth_sessions').select('id,expires_at,revoked_at,admin_users!inner(id,email,full_name,role,permissions,is_active)').eq('id', session.sessionId).is('revoked_at', null).gt('expires_at', new Date().toISOString()).maybeSingle());
+    const { data, error } = await databaseCall(() => client.from('admin_auth_sessions').select('id,expires_at,revoked_at,admin_users!inner(id,email,full_name,role,permissions,is_active)').eq('id', session.sessionId).eq('token_hash', SESSION_HASH(token)).is('revoked_at', null).gt('expires_at', new Date().toISOString()).maybeSingle());
     if (error) throw dbUnavailable();
     const user = data?.admin_users as unknown as Record<string, unknown> | undefined;
     if (!user || user.is_active !== true || String(user.id) !== session.userId) return null;
     const permissions: string[] = Array.isArray(user.permissions) ? (user.permissions as string[]) : [];
     return {
       ...session,
+      lastActiveAt: Date.now(),
       email: String(user.email),
       name: String(user.full_name),
       role: user.role === 'owner' ? 'owner' : 'staff',
@@ -217,9 +218,9 @@ export const adminAuthService = {
     return true;
   },
 
-  async revokeSession(session: AdminSessionData, _token: string): Promise<void> {
+  async revokeSession(session: AdminSessionData, token: string): Promise<void> {
     const client = await requiredClient();
-    const { error } = await databaseCall(() => client.from('admin_auth_sessions').update({ revoked_at: new Date().toISOString() }).eq('id', session.sessionId).is('revoked_at', null));
+    const { error } = await databaseCall(() => client.from('admin_auth_sessions').update({ revoked_at: new Date().toISOString() }).eq('id', session.sessionId).eq('token_hash', SESSION_HASH(token)).is('revoked_at', null));
     if (error) throw dbUnavailable();
   },
 

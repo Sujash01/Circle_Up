@@ -25,7 +25,7 @@ export interface ProductImageFrameProps {
   ratio?: ProductImageRatio;
   aspectClass?: string;
   fit?: 'cover';
-  focus?: 'center' | 'top' | 'garment';
+  focus?: 'center' | 'top';
   rounded?: ProductImageRounded;
   priority?: boolean;
   width?: number;
@@ -61,13 +61,8 @@ export function ProductImageFrame({
 }: ProductImageFrameProps) {
   const resolvedAspect = aspectClass ?? RATIO_CLASS_MAP[ratio];
   const resolvedFocus =
-    focus ?? (resolvedAspect === 'aspect-square' ? 'center' : 'garment');
-  const focusClass =
-    resolvedFocus === 'center'
-      ? 'object-center'
-      : resolvedFocus === 'top'
-        ? 'object-top'
-        : 'object-[center_25%]';
+    focus ?? (resolvedAspect === 'aspect-square' ? 'center' : 'top');
+  const focusClass = resolvedFocus === 'center' ? 'object-center' : 'object-top';
   const fitClass = fit === 'cover' ? 'object-cover' : 'object-cover';
 
   return (

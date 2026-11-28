@@ -95,11 +95,6 @@ export interface RentalProduct {
   unavailableDates: string[]; // YYYY-MM-DD
   terms: string[];
   availabilityLabel: 'Available' | 'Limited Dates';
-  isAvailable?: boolean;
-  categoryCode?: string;
-  serialNumber?: string;
-  measurements?: string;
-  measurementsData?: Record<string, string>;
 }
 
 export interface SimulatedRentalRequest {

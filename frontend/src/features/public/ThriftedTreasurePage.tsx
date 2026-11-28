@@ -2,19 +2,20 @@ import { useEffect, useMemo, useState } from 'react';
 import { EmptyState } from '@/components/storefront/EmptyState';
 import { ProductCard } from '@/components/storefront/ProductCard';
 import { cn } from '@/lib/utils';
-import {
-  INVENTORY_CATEGORIES,
-  THRIFTED_TREASURE_LEGACY_SUBCATEGORIES,
-  THRIFTED_TREASURE_SUBCATEGORIES,
-  extractCategoryCodeFromSerial,
-} from '@circleup/shared';
+import { INVENTORY_CATEGORIES, extractCategoryCodeFromSerial } from '@circleup/shared';
 import { productService, useCatalogVersion, type ProductSortOption } from '@/services/productService';
 
-const NON_CLOTHING_TREASURE_SUBCATEGORIES = new Set(
-  [...THRIFTED_TREASURE_SUBCATEGORIES, ...THRIFTED_TREASURE_LEGACY_SUBCATEGORIES].map((s) =>
-    s.toLowerCase(),
-  ),
-);
+const NON_CLOTHING_TREASURE_SUBCATEGORIES = new Set([
+  'books',
+  'toys',
+  'electronics & radio',
+  'collectibles',
+  'home & living',
+  'one-off finds',
+  'other',
+  'retro toys & trinkets',
+  'retro keepsakes',
+]);
 
 export function ThriftedTreasurePage() {
   const catalogVersion = useCatalogVersion();
@@ -51,23 +52,10 @@ export function ThriftedTreasurePage() {
 
   const subcategories = useMemo(() => {
     const preset = meta.subcategories || [];
-    const seen = new Set<string>();
-    const merged: string[] = [];
-    const pushUnique = (label: string) => {
-      const trimmed = label.trim();
-      if (!trimmed) return;
-      const key = trimmed.toLowerCase();
-      if (seen.has(key)) return;
-      seen.add(key);
-      merged.push(trimmed);
-    };
-    for (const p of preset) pushUnique(p);
-    for (const item of allTreasures) {
-      if (item.category === 'thrifted-treasure' && item.subcategory?.trim()) {
-        pushUnique(item.subcategory);
-      }
-    }
-    return merged;
+    const dynamic = allTreasures
+      .filter((p) => p.category === 'thrifted-treasure' && p.subcategory?.trim())
+      .map((p) => p.subcategory.trim());
+    return Array.from(new Set([...preset, ...dynamic]));
   }, [allTreasures, meta.subcategories]);
 
   const treasures = useMemo(() => {

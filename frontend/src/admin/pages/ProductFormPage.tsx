@@ -22,7 +22,6 @@ import {
   convertRupeesToPaise,
   NEW_PRODUCT_MIN_STOCK,
   NEW_PRODUCT_MIN_STOCK_MESSAGE,
-  THRIFTED_TREASURE_SUBCATEGORIES,
   normalizeProductCategories,
   requiresNewProductMinStock,
 } from '@circleup/shared';
@@ -916,7 +915,7 @@ export function ProductFormPage() {
                   setStockError('');
                   const onlySize = selectedSizes[0];
                   if (selectedSizes.length === 1 && onlySize) {
-                    const parsed = Math.floor(Math.max(0, Number(raw) || 0));
+                    const parsed = Math.max(0, Number(raw) || 0);
                     setSizeStocks({ ...sizeStocks, [onlySize]: parsed });
                   }
                   setIsDirty(true);
@@ -1009,7 +1008,7 @@ export function ProductFormPage() {
                         min="0"
                         value={sizeStocks[sz] ?? 0}
                         onChange={(e) => {
-                          const val = Math.floor(Math.max(0, Number(e.target.value) || 0));
+                          const val = Math.max(0, Number(e.target.value) || 0);
                           const nextStocks = { ...sizeStocks, [sz]: val };
                           setSizeStocks(nextStocks);
                           const summed = selectedSizes.reduce((sum, s) => sum + Math.max(0, nextStocks[s] ?? 0), 0);
@@ -1241,10 +1240,11 @@ export function ProductFormPage() {
                   return (
                     <label
                       key={opt.value}
-                      className={`flex cursor-pointer items-center gap-2 rounded-xl border px-2.5 py-2 text-xs font-medium transition-colors ${checked
+                      className={`flex cursor-pointer items-center gap-2 rounded-xl border px-2.5 py-2 text-xs font-medium transition-colors ${
+                        checked
                           ? 'border-[#1e2a1c] bg-[#1e2a1c]/8 text-[#1e2a1c] font-semibold'
                           : 'border-[#1e2a1c]/10 bg-white text-[#1e2a1c]/75 hover:border-[#1e2a1c]/30'
-                        }`}
+                      }`}
                     >
                       <input
                         type="checkbox"
@@ -1283,15 +1283,15 @@ export function ProductFormPage() {
                 value={subcategory}
                 onChange={(e) => setSubcategory(e.target.value)}
                 placeholder={
-                  category === 'thrifted-treasure' || categories.includes('thrifted-treasure')
-                    ? `e.g. ${THRIFTED_TREASURE_SUBCATEGORIES.join(', ')}`
+                  category === 'thrifted-treasure'
+                    ? 'e.g. Books, Toys, Electronics & Radio, Collectibles, Home & Living'
                     : 'e.g. Corsets, Co-ords, Knitwear'
                 }
                 className="w-full px-3 py-2 rounded-xl border border-[#1e2a1c]/20 bg-white text-xs focus:outline-none"
               />
-              {(category === 'thrifted-treasure' || categories.includes('thrifted-treasure')) && (
+              {category === 'thrifted-treasure' && (
                 <div className="flex flex-wrap gap-1.5 mt-2">
-                  {THRIFTED_TREASURE_SUBCATEGORIES.map((preset) => (
+                  {['Books', 'Toys', 'Electronics & Radio', 'Collectibles', 'Home & Living', 'One-Off Finds', 'Other'].map((preset) => (
                     <button
                       key={preset}
                       type="button"
@@ -1299,10 +1299,11 @@ export function ProductFormPage() {
                         setSubcategory(preset);
                         setIsDirty(true);
                       }}
-                      className={`px-2 py-0.5 rounded-full text-[0.65rem] font-semibold border transition-colors ${subcategory === preset
+                      className={`px-2 py-0.5 rounded-full text-[0.65rem] font-semibold border transition-colors ${
+                        subcategory === preset
                           ? 'bg-[#1e2a1c] text-[#f8f4e2] border-[#1e2a1c]'
                           : 'bg-[#1e2a1c]/5 text-[#1e2a1c] border-[#1e2a1c]/15 hover:bg-[#1e2a1c]/10'
-                        }`}
+                      }`}
                     >
                       {preset}
                     </button>

@@ -53,27 +53,3 @@ export const PUBLIC_STOREFRONT_CATEGORY_SLUGS = [
 export type PublicStorefrontCategorySlug =
   (typeof PUBLIC_STOREFRONT_CATEGORY_SLUGS)[number];
 
-export const THRIFTED_TREASURE_SUBCATEGORIES = [
-  'Books',
-  'Toys & Games',
-  'Electronics & Gadgets',
-  'Home & Decor',
-  'Collectibles',
-  'Miscellaneous',
-  'Toys',
-  'Electronics & Radio',
-  'Home & Living',
-  'One-Off Finds',
-  'Other',
-] as const;
-
-export const THRIFTED_TREASURE_LEGACY_SUBCATEGORIES = [
-  'Toys',
-  'Electronics & Radio',
-  'Home & Living',
-  'One-Off Finds',
-  'Other',
-  'Retro Toys & Trinkets',
-  'Retro Keepsakes',
-] as const;
-
