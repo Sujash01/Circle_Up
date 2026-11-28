@@ -1,7 +1,6 @@
 import { Trash2 } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { EmptyState } from '@/components/storefront/EmptyState';
-import { Blob } from '@/components/ui/Blob';
 import { useStore } from '@/context/StoreContext';
 import { formatPrice } from '@circleup/shared';
 import type { Product } from '@/types/storefront';
@@ -53,15 +52,18 @@ export function WishlistPage() {
           const singleStock = product.variants.filter((v) => v.stock > 0).length === 1;
           return (
             <article key={product.id} className="flex flex-col">
-              <Link to={`/product/${product.slug}`} className="group block overflow-hidden bg-tile">
-                <Blob
+              <Link
+                to={`/product/${product.slug}`}
+                className="group block aspect-[4/5] w-full overflow-hidden rounded-xl bg-tile"
+              >
+                <img
                   src={product.images[0]}
                   alt={product.name}
                   width={800}
                   height={1000}
-                  shape="arch"
-                  className="aspect-[4/5] w-full"
-                  imageClassName="object-top transition-transform duration-500 group-hover:scale-[1.03]"
+                  loading="lazy"
+                  decoding="async"
+                  className="block h-full w-full object-cover object-top transition-transform duration-500 group-hover:scale-[1.03]"
                 />
               </Link>
 

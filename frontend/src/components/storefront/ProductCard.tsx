@@ -27,7 +27,7 @@ export function ProductCard({
   product,
   aspectClass = 'aspect-[4/5]',
   showSubcategory = true,
-  imageShape = 'arch',
+  imageShape = 'rect',
 }: ProductCardProps) {
   const { isWishlisted, toggleWishlist } = useStore();
   const saved = isWishlisted(product.id);
@@ -70,7 +70,8 @@ export function ProductCard({
               loading="lazy"
               decoding="async"
               className={cn(
-                'product-tile-image block h-full w-full rounded-xl object-cover object-center transition-transform duration-700 ease-out group-hover:scale-[1.03]',
+                'product-tile-image block h-full w-full rounded-xl object-cover transition-transform duration-700 ease-out group-hover:scale-[1.03]',
+                aspectClass === 'aspect-square' ? 'object-center' : 'object-top',
                 aspectClass,
               )}
               onLoad={(event) => event.currentTarget.classList.add('is-loaded')}

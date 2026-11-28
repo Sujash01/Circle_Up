@@ -166,17 +166,19 @@ function ProductCard({
         <div className="absolute top-4 left-4 z-10 rounded-full border border-primary/20 bg-primary px-2.5 py-1 text-[0.62rem] font-bold tracking-wider text-primary-foreground uppercase shadow-sm">
           {badge}
         </div>
-        <Blob
-          src={product.img}
-          alt={product.name}
-          width={product.width}
-          height={product.height}
-          shape="arch"
-          className="home-product-media aspect-[4/5] border border-foreground/10 bg-tile"
-          imageClassName="home-product-image w-full object-cover saturate-[1.02] contrast-[1.02] transition-transform duration-700 ease-out group-hover:scale-[1.05]"
-          onLoad={(event) => event.currentTarget.classList.add('is-loaded')}
-          onError={(event) => event.currentTarget.classList.add('is-loaded')}
-        />
+        <div className="home-product-media aspect-[4/5] w-full overflow-hidden rounded-xl border border-foreground/10 bg-tile">
+          <img
+            src={product.img}
+            alt={product.name}
+            width={product.width}
+            height={product.height}
+            loading="lazy"
+            decoding="async"
+            className="home-product-image block h-full w-full object-cover object-top saturate-[1.02] contrast-[1.02] transition-transform duration-700 ease-out group-hover:scale-[1.05]"
+            onLoad={(event) => event.currentTarget.classList.add('is-loaded')}
+            onError={(event) => event.currentTarget.classList.add('is-loaded')}
+          />
+        </div>
 
         <div className="mt-3.5 flex min-h-[5.5rem] flex-col justify-between px-1">
           <h3 className="font-body text-[0.88rem] sm:text-[0.94rem] font-bold text-cocoa transition-colors group-hover:text-primary line-clamp-1">
