@@ -1,5 +1,5 @@
 import request from 'supertest';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../../src/app.js';
 import { adminAuthService, signSessionToken, verifySessionToken } from '../../src/services/adminAuth.service.js';
@@ -98,10 +98,15 @@ const checkoutState = vi.hoisted(() => {
       } else if (name === 'admin_mark_order_payment_received' || name === 'admin_verify_order_payment') {
         if (order.payment_method === 'ONLINE_UPI' || order.payment_method === 'RAZORPAY') return failure('PAYMENT_PROVIDER_UNAVAILABLE', 'Online payment cannot be manually marked received; provider verification is unavailable.');
         if (!['CASH_ON_DELIVERY', 'WHATSAPP_UPI'].includes(order.payment_method)) return failure('INVALID_MANUAL_PAYMENT_METHOD', 'This payment method cannot be manually verified.');
-        if (!['CONFIRMED', 'SHIPPED', 'DELIVERED'].includes(order.status)) return failure('INVALID_PAYMENT_ORDER_STATE', 'Payment cannot be recorded for an order in its current state.');
+        if (['CANCELLED', 'RETURNED', 'REFUNDED'].includes(String(order.status))) return failure('INVALID_PAYMENT_ORDER_STATE', 'Payment cannot be recorded for an order in its current state.');
+        if (order.utr_number === params.p_utr_number && order.payment_status === 'PAID') {
+          return { data: { order, idempotent: true }, error: null };
+        }
         if (order.payment_status !== 'PENDING') return failure('PAYMENT_ALREADY_RECORDED', 'Payment has already been recorded for this order.');
-        order.payment_status = 'PAID';
-        order.amount_paid_paise = params.p_confirmed_amount_paise || order.total_amount;
+        order.payment_status = params.p_confirmed_amount_paise >= order.total_amount ? 'PAID' : 'PARTIALLY_PAID';
+        order.utr_number = params.p_utr_number;
+        order.amount_paid_paise = params.p_confirmed_amount_paise;
+        if (order.status === 'PENDING' && order.payment_status === 'PAID') order.status = 'CONFIRMED';
         order.updated_at = new Date().toISOString();
         adminAuditRecords.push({ action: 'ORDER_PAYMENT_VERIFIED', orderNumber: order.order_number, actor: params.p_actor_id });
       } else return failure('DATABASE_UNAVAILABLE', 'Unknown admin order RPC.');
@@ -234,6 +239,10 @@ const ownerSession = signSessionToken({
   expiresAt: Date.now() + 60_000,
   sessionId: 'fixture-owner-session',
 });
+const freshPaymentOwnerSession = () => {
+  const owner = verifySessionToken(ownerSession)!;
+  return signSessionToken({ ...owner, userId: `${owner.userId}-${randomUUID()}` });
+};
 const staffSession = signSessionToken({
   userId: 'phase1-staff',
   email: 'staff@circleuponline.com',
@@ -251,6 +260,16 @@ function cancelRequest(orderNumber: string) {
   return request(app).post(`/api/admin/orders/${orderNumber}/cancel`)
     .set('Authorization', `Bearer ${token}`).set('X-CSRF-Token', actor.csrfToken)
     .send({ reason: 'Customer requested cancellation.', password: 'fixture-password' });
+}
+
+function paymentAttestation(utrNumber = 'UTR123456', confirmedAmountPaise = 4000) {
+  return {
+    utrNumber,
+    confirmedAmountPaise,
+    bankStatementConfirmed: true,
+    verificationReason: 'Verified against bank statement.',
+    password: 'fixture-password',
+  };
 }
 
 beforeEach(() => {
@@ -511,9 +530,7 @@ describe('Products & Orders API', () => {
     checkoutState.setAdminAuditFailure(true);
     const failed = await request(app).put(`/api/admin/orders/${created.body.data.orderNumber}/payment-status`)
       .set('Authorization', `Bearer ${ownerSession}`).set('X-CSRF-Token', 'phase1-owner-csrf').send({
-        paymentStatus: 'PAID',
-        utrNumber: 'UTR123456',
-        confirmedAmountPaise: 4000,
+        ...paymentAttestation(),
       });
     expect(failed.status).toBe(503);
     expect(checkoutState.orders.get(created.body.data.orderNumber)?.payment_status).toBe('PENDING');
@@ -607,9 +624,7 @@ describe('Products & Orders API', () => {
     expect(created.body.data.paymentStatus).toBe('PENDING');
 
     const paymentPayload = {
-      paymentStatus: 'PAID',
-      utrNumber: 'UTR123456',
-      confirmedAmountPaise: 4000,
+      ...paymentAttestation('UTR123456', created.body.data.totalAmount),
     };
 
     const forbidden = await request(app).put(`/api/v1/admin/orders/${created.body.data.orderNumber}/payment-status`)
@@ -617,11 +632,11 @@ describe('Products & Orders API', () => {
     expect(forbidden.status).toBe(403);
 
     const missingCsrf = await request(app).put(`/api/v1/admin/orders/${created.body.data.orderNumber}/payment-status`)
-      .set('Authorization', `Bearer ${ownerSession}`).send(paymentPayload);
+      .set('Authorization', `Bearer ${freshPaymentOwnerSession()}`).send(paymentPayload);
     expect(missingCsrf.status).toBe(403);
 
     const verified = await request(app).put(`/api/v1/admin/orders/${created.body.data.orderNumber}/payment-status`)
-      .set('Authorization', `Bearer ${ownerSession}`).set('X-CSRF-Token', 'phase1-owner-csrf').send(paymentPayload);
+      .set('Authorization', `Bearer ${freshPaymentOwnerSession()}`).set('X-CSRF-Token', 'phase1-owner-csrf').send(paymentPayload);
     expect(verified.status).toBe(200);
     expect(verified.body.data.paymentStatus).toBe('PAID');
     expect(verified.body.data.items).toHaveLength(1);
@@ -629,24 +644,21 @@ describe('Products & Orders API', () => {
     expect(checkoutState.adminAuditRecords.filter((record) => record.action === 'ORDER_PAYMENT_VERIFIED')).toHaveLength(1);
 
     const duplicateVerification = await request(app).put(`/api/v1/admin/orders/${created.body.data.orderNumber}/payment-status`)
-      .set('Authorization', `Bearer ${ownerSession}`).set('X-CSRF-Token', 'phase1-owner-csrf').send(paymentPayload);
-    expect(duplicateVerification.status).toBe(400);
-    expect(duplicateVerification.body.error.code).toBe('PAYMENT_ALREADY_RECORDED');
+      .set('Authorization', `Bearer ${freshPaymentOwnerSession()}`).set('X-CSRF-Token', 'phase1-owner-csrf').send(paymentPayload);
+    expect(duplicateVerification.status).toBe(200);
     expect(checkoutState.adminAuditRecords.filter((record) => record.action === 'ORDER_PAYMENT_VERIFIED')).toHaveLength(1);
   });
 
   it('rejects manual payment for cancelled orders and unsupported methods', async () => {
     const cancelled = await checkoutRequest().set('Idempotency-Key', 'cancelled-payment-key-001')
       .send(checkoutPayload([{ serialNumber: 'CU-001', quantity: 1 }]));
-    for (const status of ['CANCELLED', 'REFUNDED', 'FAILED', 'PENDING']) {
+    for (const status of ['CANCELLED', 'REFUNDED', 'RETURNED']) {
       const row = checkoutState.orders.get(cancelled.body.data.orderNumber)!;
       row.status = status;
       row.payment_status = 'PENDING';
       const invalidStateAttempt = await request(app).put(`/api/v1/admin/orders/${cancelled.body.data.orderNumber}/payment-status`)
-        .set('Authorization', `Bearer ${ownerSession}`).set('X-CSRF-Token', 'phase1-owner-csrf').send({
-          paymentStatus: 'PAID',
-          utrNumber: 'UTR123456',
-          confirmedAmountPaise: 4000,
+        .set('Authorization', `Bearer ${freshPaymentOwnerSession()}`).set('X-CSRF-Token', 'phase1-owner-csrf').send({
+          ...paymentAttestation(),
         });
       expect(invalidStateAttempt.status).toBe(400);
       expect(invalidStateAttempt.body.error.code).toBe('INVALID_PAYMENT_ORDER_STATE');
@@ -656,10 +668,8 @@ describe('Products & Orders API', () => {
       .send(checkoutPayload([{ serialNumber: 'CU-002', quantity: 1 }]));
     checkoutState.orders.get(unsupported.body.data.orderNumber)!.payment_method = 'ONLINE_UPI';
     const unsupportedAttempt = await request(app).put(`/api/v1/admin/orders/${unsupported.body.data.orderNumber}/payment-status`)
-      .set('Authorization', `Bearer ${ownerSession}`).set('X-CSRF-Token', 'phase1-owner-csrf').send({
-        paymentStatus: 'PAID',
-        utrNumber: 'UTR123456',
-        confirmedAmountPaise: 4000,
+      .set('Authorization', `Bearer ${freshPaymentOwnerSession()}`).set('X-CSRF-Token', 'phase1-owner-csrf').send({
+        ...paymentAttestation(),
       });
     expect(unsupportedAttempt.status).toBe(400);
     expect(unsupportedAttempt.body.error.code).toBe('PAYMENT_PROVIDER_UNAVAILABLE');
@@ -668,10 +678,8 @@ describe('Products & Orders API', () => {
       .send(checkoutPayload([{ serialNumber: 'CU-003', quantity: 1 }]));
     checkoutState.orders.get(invalidMethod.body.data.orderNumber)!.payment_method = 'UNKNOWN_METHOD';
     const invalidMethodAttempt = await request(app).put(`/api/v1/admin/orders/${invalidMethod.body.data.orderNumber}/payment-status`)
-      .set('Authorization', `Bearer ${ownerSession}`).set('X-CSRF-Token', 'phase1-owner-csrf').send({
-        paymentStatus: 'PAID',
-        utrNumber: 'UTR123456',
-        confirmedAmountPaise: 4000,
+      .set('Authorization', `Bearer ${freshPaymentOwnerSession()}`).set('X-CSRF-Token', 'phase1-owner-csrf').send({
+        ...paymentAttestation(),
       });
     expect(invalidMethodAttempt.status).toBe(400);
     expect(invalidMethodAttempt.body.error.code).toBe('INVALID_MANUAL_PAYMENT_METHOD');
@@ -702,10 +710,8 @@ describe('Products & Orders API', () => {
     });
 
     const verified = await request(app).put(`/api/v1/admin/orders/${codOrderNumber}/payment-status`)
-      .set('Authorization', `Bearer ${ownerSession}`).set('X-CSRF-Token', 'phase1-owner-csrf').send({
-        paymentStatus: 'PAID',
-        utrNumber: 'CASH-RECEIPT-001',
-        confirmedAmountPaise: 4000,
+      .set('Authorization', `Bearer ${freshPaymentOwnerSession()}`).set('X-CSRF-Token', 'phase1-owner-csrf').send({
+        ...paymentAttestation('CASH-RECEIPT-001'),
       });
     expect(verified.status).toBe(200);
     expect(verified.body.data.paymentMethod).toBe('CASH_ON_DELIVERY');
@@ -719,10 +725,8 @@ describe('Products & Orders API', () => {
     checkoutState.setAdminAuditFailure(true);
     try {
       const res = await request(app).put(`/api/v1/admin/orders/${created.body.data.orderNumber}/payment-status`)
-        .set('Authorization', `Bearer ${ownerSession}`).set('X-CSRF-Token', 'phase1-owner-csrf').send({
-          paymentStatus: 'PAID',
-          utrNumber: 'UTR123456',
-          confirmedAmountPaise: 4000,
+        .set('Authorization', `Bearer ${freshPaymentOwnerSession()}`).set('X-CSRF-Token', 'phase1-owner-csrf').send({
+          ...paymentAttestation(),
         });
       expect(res.status).toBe(503);
       expect(checkoutState.orders.get(created.body.data.orderNumber)?.payment_status).toBe('PENDING');

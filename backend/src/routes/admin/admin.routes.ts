@@ -78,6 +78,8 @@ adminRouter.delete(
 );
 
 // === ORDERS (LIST & STATUS TRANSITIONS) ===
+adminRouter.get('/financials', requireAdminAuth('owner'), adminOrderController.listFinancialOrders);
+adminRouter.get('/orders/:id/financial-history', requireAdminAuth('owner'), adminOrderController.getFinancialHistory);
 adminRouter.get('/orders/reconciliation', requireAdminAuth('owner'), adminOrderController.getReconciliation);
 adminRouter.get('/orders', requireAdminAuth('orders:view'), adminOrderController.list);
 adminRouter.post('/orders/:id/cancel', requireAdminAuth('owner'), verifyAdminCsrf,
@@ -92,13 +94,43 @@ adminRouter.put(
   '/orders/:id/payment-status',
   requireAdminAuth('owner'),
   verifyAdminCsrf,
+  adminOrderReauthenticationLimiter,
   adminOrderController.markPaymentReceived,
 );
 adminRouter.post(
   '/orders/:id/refunds',
   requireAdminAuth('owner'),
   verifyAdminCsrf,
+  adminOrderReauthenticationLimiter,
   adminOrderController.processRefund,
+);
+adminRouter.post(
+  '/refunds/:refundId/decision',
+  requireAdminAuth('owner'),
+  verifyAdminCsrf,
+  adminOrderReauthenticationLimiter,
+  adminOrderController.decideRefund,
+);
+adminRouter.post(
+  '/refunds/:refundId/settlement-pending',
+  requireAdminAuth('owner'),
+  verifyAdminCsrf,
+  adminOrderReauthenticationLimiter,
+  adminOrderController.markRefundPendingSettlement,
+);
+adminRouter.post(
+  '/refunds/:refundId/settlement',
+  requireAdminAuth('owner'),
+  verifyAdminCsrf,
+  adminOrderReauthenticationLimiter,
+  adminOrderController.settleRefund,
+);
+adminRouter.post(
+  '/refunds/:refundId/failure',
+  requireAdminAuth('owner'),
+  verifyAdminCsrf,
+  adminOrderReauthenticationLimiter,
+  adminOrderController.failRefund,
 );
 adminRouter.post(
   '/orders/:id/returns/inspection',

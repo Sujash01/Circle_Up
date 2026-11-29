@@ -52,6 +52,7 @@ interface ProductPreview {
   img: string;
   name: string;
   price: string;
+  badge?: string;
   width: number;
   height: number;
   aspect: string;
@@ -153,7 +154,7 @@ function SectionHeading({
 
 function ProductCard({
   product,
-  badge = 'Curated Find',
+  badge = product.badge ?? 'Curated Find',
 }: {
   product: ProductPreview;
   badge?: string;
@@ -729,7 +730,8 @@ export function HomePage() {
   }, [homepageReloadTick]);
 
   const liveChestPicks: ChestProduct[] = useMemo(() => {
-    const picked = allProducts.filter((p) => Boolean(p.chestPick));
+    const curatedProducts = allProducts.filter((product) => product.productType === 'Pre-Loved');
+    const picked = curatedProducts.filter((p) => Boolean(p.chestPick));
     if (picked.length === 0) return [];
     const backgrounds: Array<[string, string]> = [
       ['#c9d3b0', '#9fae80'],
@@ -743,7 +745,7 @@ export function HomePage() {
     let fullList = [...picked];
     if (fullList.length < 6) {
       const pickedIds = new Set(fullList.map((p) => p.id));
-      const extra = allProducts.filter((p) => !pickedIds.has(p.id) && p.images?.length > 0);
+      const extra = curatedProducts.filter((p) => !pickedIds.has(p.id) && p.images?.length > 0);
       fullList = [...fullList, ...extra.slice(0, 6 - fullList.length)];
     }
 
@@ -760,9 +762,9 @@ export function HomePage() {
   const activeChestPicks =
     liveChestPicks.length > 0
       ? liveChestPicks
-      : homepageData?.chestPicks && homepageData.chestPicks.length > 0
-        ? homepageData.chestPicks
-        : undefined;
+      : homepageData?.chestPicks
+          ?.filter((product) => product.productType === 'Pre-Loved')
+          .slice(0, 6) ?? [];
 
   const liveReadyToWear: ProductPreview[] = allProducts
     .filter((p) => productMatchesHomepageRail(p, 'readyToWear'))
@@ -832,6 +834,63 @@ export function HomePage() {
         ? apiHandbags
         : handbags;
 
+  const liveFreshFinds: ProductPreview[] = productService.getFreshFindProducts()
+    .slice(0, 4)
+    .map((product) => ({
+      id: product.id,
+      img: product.images[0] || rtw1,
+      name: product.name,
+      price: formatPrice(product.price),
+      badge: 'Brand New',
+      width: 912,
+      height: 1200,
+      aspect: 'aspect-[4/5]',
+      to: `/product/${product.slug}`,
+    }));
+
+  const apiFreshFinds: ProductPreview[] = homepageData?.collections?.freshFinds
+    ?.filter((product) => product.productType === 'Fresh Find')
+    .map((product) => ({
+      id: product.id,
+      img: product.img || rtw1,
+      name: product.name,
+      price: product.price,
+      badge: 'Brand New',
+      width: 912,
+      height: 1200,
+      aspect: 'aspect-[4/5]',
+      to: product.to,
+    })) ?? [];
+
+  const liveCuratedThrifted: ProductPreview[] = productService.getThriftedProducts()
+    .slice(0, 4)
+    .map((product) => ({
+      id: product.id,
+      img: product.images[0] || rtw1,
+      name: product.name,
+      price: formatPrice(product.price),
+      width: 912,
+      height: 1200,
+      aspect: 'aspect-[4/5]',
+      to: `/product/${product.slug}`,
+    }));
+
+  const apiCuratedThrifted: ProductPreview[] = homepageData?.collections?.curatedThrifted
+    ?.filter((product) => product.productType === 'Pre-Loved')
+    .map((product) => ({
+      id: product.id,
+      img: product.img || rtw1,
+      name: product.name,
+      price: product.price,
+      width: 912,
+      height: 1200,
+      aspect: 'aspect-[4/5]',
+      to: product.to,
+    })) ?? [];
+
+  const activeFreshFinds = homepageData ? apiFreshFinds : liveFreshFinds;
+  const activeCuratedThrifted = homepageData ? apiCuratedThrifted : liveCuratedThrifted;
+
   return (
     <div className="relative min-h-screen w-full bg-[#f8f4e2] overflow-x-clip">
       <div className="relative w-full">
@@ -881,6 +940,30 @@ export function HomePage() {
                         to="/accessories"
                         emptyTitle={HOMEPAGE_RAILS.handbags.emptyTitle}
                         emptyDescription={HOMEPAGE_RAILS.handbags.emptyDescription}
+                        loadError={homepageError && !productService.isDatabaseLive()}
+                        onRetry={() => setHomepageReloadTick((t) => t + 1)}
+                      />
+                      <ProductSection
+                        id="fresh-finds"
+                        title="Fresh Finds"
+                        eyebrow="Brand New"
+                        blurb="Newly published pieces, classified as Fresh Find and ready for their first story."
+                        products={activeFreshFinds}
+                        to="/new-arrivals"
+                        emptyTitle="Fresh Finds are being added"
+                        emptyDescription="Newly published Brand New pieces will appear here."
+                        loadError={homepageError && !productService.isDatabaseLive()}
+                        onRetry={() => setHomepageReloadTick((t) => t + 1)}
+                      />
+                      <ProductSection
+                        id="curated-thrifted"
+                        title="Curated Thrifted"
+                        eyebrow="Pre-Loved"
+                        blurb="One-of-a-kind pre-loved pieces, curated with care for another chapter."
+                        products={activeCuratedThrifted}
+                        to="/thrifted"
+                        emptyTitle="Curated Thrifted is being restocked"
+                        emptyDescription="Published Pre-Loved pieces will appear here."
                         loadError={homepageError && !productService.isDatabaseLive()}
                         onRetry={() => setHomepageReloadTick((t) => t + 1)}
                       />

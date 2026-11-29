@@ -25,7 +25,11 @@ describe('admin product persistence contract', () => {
     await expect(adminApi.getOrders()).rejects.toThrow();
     await expect(adminApi.updateOrderStatus('ORD-261122-12345678', 'CANCELLED')).rejects.toThrow();
     await expect(adminApi.markOrderPaymentReceived('ORD-261122-12345678', {
-      utrNumber: 'receipt-123', confirmedAmountPaise: 10000,
+      utrNumber: 'receipt-123',
+      confirmedAmountPaise: 10000,
+      bankStatementConfirmed: true,
+      verificationReason: 'Verified bank receipt.',
+      password: 'fixture-password',
     })).rejects.toThrow();
   });
 

@@ -16,14 +16,7 @@ export function NewArrivalsPage() {
   const categories = productService.getCategories();
   const products = useMemo(() => {
     void catalogVersion;
-    const fresh = productService.queryProducts({
-      newArrivalsOnly: true,
-      category: selectedCategory,
-      sort,
-    });
-    if (fresh.length > 0) return fresh;
-    // Graceful fallback to freshest catalog items if none explicitly flagged
-    return productService.queryProducts({
+    return productService.getFreshFindProducts({
       category: selectedCategory,
       sort,
     });
@@ -98,14 +91,19 @@ export function NewArrivalsPage() {
       {spotlight && selectedCategory === 'all' && sort === 'newest' && (
         <section className="grid gap-8 lg:grid-cols-[1.1fr_0.9fr] items-center pb-8 border-b border-foreground/15">
           <Link to={`/product/${spotlight.slug}`} className="block">
-            <ProductImageFrame
-              src={spotlight.images[0]}
-              alt={spotlight.name}
-              ratio="4/4.2"
-              focus="top"
-              rounded="none"
-              imageClassName="hover:scale-[1.02] transition-transform duration-700"
-            />
+            <div className="relative">
+              <span aria-label="Brand New product" className="absolute left-3 top-3 z-10 rounded-full border border-primary/25 bg-primary/10 px-2.5 py-1 text-[0.65rem] font-bold uppercase tracking-wider text-primary shadow-xs">
+                Brand New
+              </span>
+              <ProductImageFrame
+                src={spotlight.images[0]}
+                alt={spotlight.name}
+                ratio="4/4.2"
+                focus="top"
+                rounded="none"
+                imageClassName="hover:scale-[1.02] transition-transform duration-700"
+              />
+            </div>
           </Link>
           <div className="lg:pl-6 space-y-4">
             <p className="text-[0.72rem] uppercase tracking-[0.2em] text-terracotta">

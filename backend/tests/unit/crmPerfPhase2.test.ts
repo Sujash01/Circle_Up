@@ -148,7 +148,9 @@ describe('Phase 2 CRM Performance Optimizations (Backend)', () => {
 
   it('adminOverviewService.getMetrics uses head/count queries in fallback without full-table scans', async () => {
     mockSupabaseClient.mockReturnValue({
-      rpc: vi.fn().mockResolvedValue({ data: null, error: { code: 'PGRST202', message: 'rpc missing' } }),
+      rpc: vi.fn((name: string) => Promise.resolve(name === 'admin_get_financial_overview_metrics'
+        ? { data: { totalRevenuePaise: 450000 }, error: null }
+        : { data: null, error: { code: 'PGRST202', message: 'rpc missing' } })),
       from: vi.fn((table: string) => ({
         select: vi.fn((_cols: string, opts?: { count?: string; head?: boolean }) => {
           if (table === 'products' && opts?.head) {
@@ -173,12 +175,7 @@ describe('Phase 2 CRM Performance Optimizations (Backend)', () => {
               in: vi.fn().mockResolvedValue({ count: 4, error: null }),
             };
           }
-          return {
-            eq: vi.fn().mockResolvedValue({
-              data: [{ status: 'SHIPPED', payment_status: 'PAID', total_amount: 450000 }],
-              error: null,
-            }),
-          };
+          return { eq: vi.fn().mockResolvedValue({ data: [], error: null }) };
         }),
       })),
     });

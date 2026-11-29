@@ -504,6 +504,7 @@ export const supabaseCatalogService = {
       .from('products')
       .select('*')
       .eq('chest_pick', true)
+      .eq('product_type', 'Pre-Loved')
       .in('status', ['AVAILABLE', 'ACTIVE', 'PUBLISHED'])
       .order('created_at', { ascending: false })
       .limit(6);
@@ -515,7 +516,9 @@ export const supabaseCatalogService = {
       );
     }
 
-    const picks = (chestData || []).map(mapSupabaseRowToProductItem);
+    const picks = (chestData || [])
+      .map(mapSupabaseRowToProductItem)
+      .filter((product) => product.productType === 'Pre-Loved');
     if (picks.length > 0) {
       if (picks.length >= 6) {
         return picks.slice(0, 6);
@@ -526,6 +529,7 @@ export const supabaseCatalogService = {
       const { data: fallbackData, error: fallbackError } = await client
         .from('products')
         .select('*')
+        .eq('product_type', 'Pre-Loved')
         .in('status', ['AVAILABLE', 'ACTIVE', 'PUBLISHED'])
         .order('featured', { ascending: false })
         .order('created_at', { ascending: false })
@@ -534,7 +538,7 @@ export const supabaseCatalogService = {
       if (fallbackError) throw new ServiceUnavailableError(`Failed to retrieve chest picks: ${fallbackError.message}`, 'DATABASE_UNAVAILABLE');
       const extra = (fallbackData || [])
         .map(mapSupabaseRowToProductItem)
-        .filter((p) => !existingIds.has(p.id))
+        .filter((p) => p.productType === 'Pre-Loved' && !existingIds.has(p.id))
         .slice(0, remainingSlots);
 
       return [...picks, ...extra];
@@ -544,13 +548,43 @@ export const supabaseCatalogService = {
     const { data: featuredData, error: featuredError } = await client
       .from('products')
       .select('*')
+      .eq('product_type', 'Pre-Loved')
       .in('status', ['AVAILABLE', 'ACTIVE', 'PUBLISHED'])
       .order('featured', { ascending: false })
       .order('created_at', { ascending: false })
       .limit(6);
 
     if (featuredError) throw new ServiceUnavailableError(`Failed to retrieve featured products: ${featuredError.message}`, 'DATABASE_UNAVAILABLE');
-    return (featuredData || []).map(mapSupabaseRowToProductItem);
+    return (featuredData || [])
+      .map(mapSupabaseRowToProductItem)
+      .filter((product) => product.productType === 'Pre-Loved');
+  },
+
+  /**
+   * Fetches one of the classified home product sections using the persisted product type.
+   */
+  async findHomepageProductsByType(
+    productType: 'Fresh Find' | 'Pre-Loved',
+    limit = 4,
+    clientOverride?: SupabaseClient,
+  ): Promise<IProductItem[]> {
+    const client = clientOverride || getSupabaseAdminClient();
+    const { data, error } = await client
+      .from('products')
+      .select('*')
+      .eq('product_type', productType)
+      .in('status', ['AVAILABLE', 'ACTIVE', 'PUBLISHED'])
+      .order('created_at', { ascending: false })
+      .limit(limit);
+
+    if (error) {
+      throw catalogDbError('Failed to fetch classified homepage products.', error, 'DATABASE_UNAVAILABLE');
+    }
+
+    return (data || [])
+      .map(mapSupabaseRowToProductItem)
+      .filter((product) => product.productType === productType)
+      .slice(0, limit);
   },
 
   /**

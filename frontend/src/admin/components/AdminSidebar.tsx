@@ -6,6 +6,7 @@ import {
   Package,
   Layers,
   ShoppingBag,
+  CircleDollarSign,
   CalendarDays,
   Ticket,
   Settings,
@@ -26,6 +27,9 @@ export function AdminSidebar() {
     { label: 'Products', to: '/admin/products', icon: Package, permission: 'products:view' },
     { label: 'Collections', to: '/admin/collections', icon: Layers, permission: 'products:view' },
     { label: 'Orders', to: '/admin/orders', icon: ShoppingBag, permission: 'orders:view' },
+    ...(isOwner
+      ? [{ label: 'Payments & Refunds', to: '/admin/payments', icon: CircleDollarSign, permission: 'owner:financials' }]
+      : []),
     { label: 'Customers', to: '/admin/customers', icon: Users, permission: 'customers:view' },
     { label: 'Inquiries', to: '/admin/inquiries', icon: Mail, permission: 'inquiries:view' },
     { label: 'Rentals & Events', to: '/admin/rentals-events', icon: CalendarDays, permission: 'rentals_events:view' },

@@ -5,6 +5,7 @@ import {
   LayoutDashboard,
   Package,
   ShoppingBag,
+  CircleDollarSign,
   MoreHorizontal,
   Layers,
   CalendarDays,
@@ -31,6 +32,9 @@ export function AdminBottomNav() {
   ].filter((tab) => isOwner || hasPermission(tab.permission));
 
   const moreItems = [
+    ...(isOwner
+      ? [{ label: 'Payments & Refunds', to: '/admin/payments', icon: CircleDollarSign, permission: 'owner:financials' }]
+      : []),
     { label: 'Collections & Tiles', to: '/admin/collections', icon: Layers, permission: 'products:view' },
     { label: 'Customers', to: '/admin/customers', icon: Users, permission: 'customers:view' },
     { label: 'Rentals & Events', to: '/admin/rentals-events', icon: CalendarDays, permission: 'rentals_events:view' },

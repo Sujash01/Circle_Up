@@ -20,14 +20,18 @@ const eventState = vi.hoisted(() => ({
   register: vi.fn(async (_id: string, input: Record<string, string>) => ({ id: 'registration-1', eventId: 'event-uuid-1', eventTitle: 'CircleUp Courtyard', ...input, createdAt: new Date().toISOString() })),
 }));
 const catalogState = vi.hoisted(() => {
-  const row = (id: string, name: string, category = 'womens-one-piece') => ({ id, serialNumber: id, slug: name.toLowerCase().replace(/[^a-z0-9]+/g, '-'), name, description: `${name} in denim`, category, categoryLabel: category, price: 125000, images: ['/product.webp'], sizes: ['M'], tags: ['denim'], stock: 2, badge: 'Vintage find' });
+  const row = (id: string, name: string, category = 'womens-one-piece', productType = 'Pre-Loved') => ({ id, serialNumber: id, slug: name.toLowerCase().replace(/[^a-z0-9]+/g, '-'), name, description: `${name} in denim`, category, categoryLabel: category, productType, price: 125000, images: ['/product.webp'], sizes: ['M'], tags: ['denim'], stock: 2, badge: 'Vintage find' });
   const products = [row('CU-001', 'Denim Co-Ord Set'), row('CU-002', 'Denim Shirt'), row('CU-003', 'Denim Skirt'), row('CU-004', 'Denim Jacket')];
+  const classifiedProducts = (productType: string) => productType === 'Fresh Find'
+    ? [row('CU-NEW', 'Brand New Shirt', 'thrifted-treasure', productType)]
+    : [row('CU-THRIFT', 'Pre-Loved Shirt', 'womens-one-piece', productType)];
   return {
     products,
     categoryCounts: async () => new Map([['womens-one-piece', 4], ['accessories', 2]]),
     searchItems: async () => products.map((p) => ({ ...p, subcategory: 'denim' })),
     chestPicks: async () => products,
     collection: async (category: string) => products.filter((p) => p.category === category || category === 'accessories').slice(0, 4),
+    classifiedProducts: async (productType: string) => classifiedProducts(productType),
     related: async () => [],
   };
 });
@@ -39,6 +43,7 @@ vi.mock('../../src/services/supabaseCatalog.service.js', async (importOriginal) 
     searchCatalogItems: catalogState.searchItems,
     findChestPicks: catalogState.chestPicks,
     findCollectionRow: catalogState.collection,
+    findHomepageProductsByType: catalogState.classifiedProducts,
     getRelatedProducts: catalogState.related,
   } };
 });
@@ -127,6 +132,8 @@ describe('Phase 2 API Endpoints', () => {
       expect(data).toHaveProperty('rows');
       expect(data.rows).toHaveProperty('readyToWear');
       expect(data.rows).toHaveProperty('handbags');
+      expect(data.rows.freshFinds[0]).toMatchObject({ name: 'Brand New Shirt', productType: 'Fresh Find' });
+      expect(data.rows.curatedThrifted[0]).toMatchObject({ name: 'Pre-Loved Shirt', productType: 'Pre-Loved' });
       expect(data.rows).toHaveProperty('winter');
 
       expect(data).toHaveProperty('categoryTiles');

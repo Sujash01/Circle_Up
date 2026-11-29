@@ -64,17 +64,20 @@ export const adminOrderController = {
   async markPaymentReceived(req: Request, res: Response, next: NextFunction) {
     try {
       const body = z.object({
-        paymentStatus: z.literal('PAID'),
-        utrNumber: z.string().min(6).max(100),
+        utrNumber: z.string().trim().min(6).max(100),
         paymentProofUrl: z.string().url().max(1000).optional().or(z.string().max(1000).optional()),
-        confirmedAmountPaise: z.number().int().positive(),
-      }).safeParse(req.body);
-      if (!body.success) throw new BadRequestError('Payment verification request is invalid: confirmedAmountPaise and utrNumber (min 6 chars) are mandatory.', 'VALIDATION_ERROR');
+        confirmedAmountPaise: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+        bankStatementConfirmed: z.literal(true),
+        verificationReason: z.string().trim().min(10).max(1000),
+        password: adminCancelOrderSchema.shape.password,
+      }).strict().safeParse(req.body);
+      if (!body.success) throw new BadRequestError(body.error.issues[0]?.message || 'Payment verification request is invalid.', 'VALIDATION_ERROR');
       const parsedRef = orderReferenceSchema.safeParse(String(req.params.id || ''));
       if (!parsedRef.success) throw new BadRequestError('Order reference is invalid.', 'VALIDATION_ERROR');
       const id = parsedRef.data;
       const actor = req.adminUser;
       if (!actor) throw new BadRequestError('Owner authentication is required.', 'UNAUTHORIZED');
+      await adminAuthService.reauthenticateOwner(actor, body.data.password);
       const order = await adminOrderService.markPaymentReceived(
         id,
         actor,
@@ -86,9 +89,11 @@ export const adminOrderController = {
           utrNumber: body.data.utrNumber,
           paymentProofUrl: body.data.paymentProofUrl,
           confirmedAmountPaise: body.data.confirmedAmountPaise,
+          bankStatementConfirmed: body.data.bankStatementConfirmed,
+          verificationReason: body.data.verificationReason,
         }
       );
-      return sendSuccess(res, order, { message: 'Payment receipt recorded by an authorized owner.' });
+      return sendSuccess(res, order, { message: 'Verified payment receipt recorded by an authorized owner.' });
     } catch (error) {
       next(error);
     }
@@ -97,27 +102,29 @@ export const adminOrderController = {
   async processRefund(req: Request, res: Response, next: NextFunction) {
     try {
       const refundSchema = z.object({
-        amountPaise: z.number().int().positive(),
-        reason: z.string().min(1).max(500),
-        routingAction: z.enum(['RESTOCK', 'DRY_CLEAN', 'ALTERATION', 'DISCARD']).default('RESTOCK'),
-        idempotencyKey: z.string().min(10).max(100).optional(),
-        settlementReference: z.string().max(100).optional(),
-      });
+        amountPaise: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+        reason: z.string().trim().min(5).max(500),
+        idempotencyKey: z.string().trim().min(10).max(100).optional(),
+        sourceReturnId: z.string().uuid().optional(),
+        password: adminCancelOrderSchema.shape.password,
+      }).strict();
       const parsedBody = refundSchema.safeParse(req.body);
-      if (!parsedBody.success) throw new BadRequestError('Refund request is invalid.', 'VALIDATION_ERROR');
+      if (!parsedBody.success) throw new BadRequestError(parsedBody.error.issues[0]?.message || 'Refund request is invalid.', 'VALIDATION_ERROR');
       const parsedRef = orderReferenceSchema.safeParse(String(req.params.id || ''));
       if (!parsedRef.success) throw new BadRequestError('Order reference is invalid.', 'VALIDATION_ERROR');
       const actor = req.adminUser;
       if (!actor) throw new BadRequestError('Owner authentication is required.', 'UNAUTHORIZED');
+      await adminAuthService.reauthenticateOwner(actor, parsedBody.data.password);
 
       const headerIdempotency = typeof req.headers['idempotency-key'] === 'string' ? req.headers['idempotency-key'] : undefined;
       const idempotencyKey = parsedBody.data.idempotencyKey || headerIdempotency;
-
-      const result = await adminOrderService.processRefund(
+      if (!idempotencyKey || idempotencyKey.trim().length < 10) {
+        throw new BadRequestError('A valid idempotency key (>= 10 chars) is required.', 'VALIDATION_ERROR');
+      }
+      const result = await adminOrderService.requestRefund(
         parsedRef.data,
         parsedBody.data.amountPaise,
         parsedBody.data.reason,
-        parsedBody.data.routingAction,
         actor,
         {
           ipAddress: req.ip || (req.headers['x-forwarded-for'] as string),
@@ -125,10 +132,122 @@ export const adminOrderController = {
         },
         {
           idempotencyKey,
-          settlementReference: parsedBody.data.settlementReference,
+          sourceReturnId: parsedBody.data.sourceReturnId,
         }
       );
-      return sendSuccess(res, result, { message: 'Order refund processed successfully.' });
+      return sendSuccess(res, result, { message: 'Refund request recorded and awaiting Owner review.' });
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  async listFinancialOrders(req: Request, res: Response, next: NextFunction) {
+    try {
+      const query = z.object({
+        search: z.string().trim().max(100).optional(),
+      }).strict().safeParse(req.query);
+      if (!query.success) throw new BadRequestError('Financial search is invalid.', 'VALIDATION_ERROR');
+      const data = await adminOrderService.listFinancialOrders(query.data.search);
+      return sendSuccess(res, data);
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  async getFinancialHistory(req: Request, res: Response, next: NextFunction) {
+    try {
+      const parsedRef = orderReferenceSchema.safeParse(String(req.params.id || ''));
+      if (!parsedRef.success) throw new BadRequestError('Order reference is invalid.', 'VALIDATION_ERROR');
+      return sendSuccess(res, await adminOrderService.getFinancialHistory(parsedRef.data));
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  async decideRefund(req: Request, res: Response, next: NextFunction) {
+    try {
+      const body = z.object({
+        decision: z.enum(['APPROVE', 'REJECT']),
+        reason: z.string().trim().min(5).max(500),
+        password: adminCancelOrderSchema.shape.password,
+      }).strict().safeParse(req.body);
+      if (!body.success) throw new BadRequestError(body.error.issues[0]?.message || 'Refund decision is invalid.', 'VALIDATION_ERROR');
+      const refundId = z.string().uuid().safeParse(req.params.refundId);
+      if (!refundId.success) throw new BadRequestError('Refund reference is invalid.', 'VALIDATION_ERROR');
+      const actor = req.adminUser;
+      if (!actor) throw new BadRequestError('Owner authentication is required.', 'UNAUTHORIZED');
+      await adminAuthService.reauthenticateOwner(actor, body.data.password);
+      return sendSuccess(res, await adminOrderService.decideRefund(
+        refundId.data, body.data.decision, body.data.reason, actor,
+        { ipAddress: req.ip, userAgent: req.get('user-agent') },
+      ));
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  async markRefundPendingSettlement(req: Request, res: Response, next: NextFunction) {
+    try {
+      const body = z.object({
+        reason: z.string().trim().min(5).max(500),
+        password: adminCancelOrderSchema.shape.password,
+      }).strict().safeParse(req.body);
+      if (!body.success) throw new BadRequestError(body.error.issues[0]?.message || 'Settlement request is invalid.', 'VALIDATION_ERROR');
+      const refundId = z.string().uuid().safeParse(req.params.refundId);
+      if (!refundId.success) throw new BadRequestError('Refund reference is invalid.', 'VALIDATION_ERROR');
+      const actor = req.adminUser;
+      if (!actor) throw new BadRequestError('Owner authentication is required.', 'UNAUTHORIZED');
+      await adminAuthService.reauthenticateOwner(actor, body.data.password);
+      return sendSuccess(res, await adminOrderService.markRefundPendingSettlement(
+        refundId.data, body.data.reason, actor,
+        { ipAddress: req.ip, userAgent: req.get('user-agent') },
+      ));
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  async settleRefund(req: Request, res: Response, next: NextFunction) {
+    try {
+      const body = z.object({
+        settlementReference: z.string().trim().min(4).max(200),
+        evidenceReference: z.string().trim().min(4).max(1000),
+        reason: z.string().trim().min(5).max(500),
+        password: adminCancelOrderSchema.shape.password,
+      }).strict().safeParse(req.body);
+      if (!body.success) throw new BadRequestError(body.error.issues[0]?.message || 'Refund settlement is invalid.', 'VALIDATION_ERROR');
+      const refundId = z.string().uuid().safeParse(req.params.refundId);
+      if (!refundId.success) throw new BadRequestError('Refund reference is invalid.', 'VALIDATION_ERROR');
+      const actor = req.adminUser;
+      if (!actor) throw new BadRequestError('Owner authentication is required.', 'UNAUTHORIZED');
+      await adminAuthService.reauthenticateOwner(actor, body.data.password);
+      return sendSuccess(res, await adminOrderService.settleRefund(
+        refundId.data, body.data, actor,
+        { ipAddress: req.ip, userAgent: req.get('user-agent') },
+      ));
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  async failRefund(req: Request, res: Response, next: NextFunction) {
+    try {
+      const body = z.object({
+        reason: z.string().trim().min(5).max(500),
+        evidenceReference: z.string().trim().min(4).max(1000),
+        verifiedNonExecution: z.literal(true),
+        password: adminCancelOrderSchema.shape.password,
+      }).strict().safeParse(req.body);
+      if (!body.success) throw new BadRequestError(body.error.issues[0]?.message || 'Refund failure record is invalid.', 'VALIDATION_ERROR');
+      const refundId = z.string().uuid().safeParse(req.params.refundId);
+      if (!refundId.success) throw new BadRequestError('Refund reference is invalid.', 'VALIDATION_ERROR');
+      const actor = req.adminUser;
+      if (!actor) throw new BadRequestError('Owner authentication is required.', 'UNAUTHORIZED');
+      await adminAuthService.reauthenticateOwner(actor, body.data.password);
+      return sendSuccess(res, await adminOrderService.failRefund(
+        refundId.data, body.data, actor,
+        { ipAddress: req.ip, userAgent: req.get('user-agent') },
+      ));
     } catch (error) {
       next(error);
     }

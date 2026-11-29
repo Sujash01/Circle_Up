@@ -28,6 +28,23 @@ export const adminOverviewService = {
     }
 
     const client = getSupabaseAdminClient();
+    let totalRevenuePaise: number;
+    try {
+      // Revenue comes only from resolved CAPTURED ledger entries less settled refunds.
+      // Order payment_status and order value are not payment evidence.
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const financialRes = await (client as any).rpc('admin_get_financial_overview_metrics');
+      const revenue = Number(financialRes?.data?.totalRevenuePaise);
+      if (financialRes?.error || !Number.isSafeInteger(revenue) || revenue < 0) {
+        throw new Error('Ledger revenue RPC did not return a valid total.');
+      }
+      totalRevenuePaise = revenue;
+    } catch {
+      throw new ServiceUnavailableError(
+        'Revenue metrics require the verified payment and refund ledger. Apply the reviewed financial SQL patch before enabling this dashboard.',
+        'FINANCIAL_LEDGER_UNAVAILABLE',
+      );
+    }
 
     // Prefer the server-side aggregates.
     try {
@@ -38,13 +55,11 @@ export const adminOverviewService = {
           liveProductsCount: Number(rpcRes.data.liveProductsCount || 0),
           lowStockCount: Number(rpcRes.data.lowStockCount || 0),
           activeOrdersCount: Number(rpcRes.data.activeOrdersCount || 0),
-          totalRevenuePaise: Number(rpcRes.data.totalRevenuePaise || 0),
+          totalRevenuePaise,
           totalOrdersCount: Number(rpcRes.data.totalOrdersCount || 0),
         };
       }
-    } catch {
-      // Fall through to query aggregates
-    }
+    } catch { /* Fall through to the non-revenue aggregates. */ }
 
     // 2. Fallback: use targeted count/filtered queries when supported; minimal select fallback for unit mocks
     try {
@@ -52,26 +67,19 @@ export const adminOverviewService = {
         in?: unknown;
       };
       if (typeof probe?.in === 'function') {
-        const [liveRes, lowStockRes, activeOrderRes, totalOrderRes, paidOrdersRes] = await Promise.all([
+        const [liveRes, lowStockRes, activeOrderRes, totalOrderRes] = await Promise.all([
           client.from('products').select('id', { count: 'exact', head: true }).in('status', ['PUBLISHED', 'ACTIVE']),
           client.from('products').select('status, stock, product_type, condition, category, categories')
             .gt('stock', 0).lte('stock', LOW_STOCK_THRESHOLD),
           client.from('orders').select('id', { count: 'exact', head: true }).in('status', ['PENDING', 'CONFIRMED']),
           client.from('orders').select('id', { count: 'exact', head: true }),
-          client.from('orders').select('status, payment_status, total_amount').eq('payment_status', 'PAID'),
         ]);
 
-        if (liveRes.error || lowStockRes.error || activeOrderRes.error || totalOrderRes.error || paidOrdersRes.error) {
+        if (liveRes.error || lowStockRes.error || activeOrderRes.error || totalOrderRes.error) {
           throw new ServiceUnavailableError('Failed to retrieve overview metrics from database.', 'DATABASE_UNAVAILABLE');
         }
 
         const lowStockCount = (Array.isArray(lowStockRes.data) ? lowStockRes.data : []).filter(isLowStockRow).length;
-
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const totalRevenuePaise = (Array.isArray(paidOrdersRes.data) ? paidOrdersRes.data : []).reduce((sum: number, o: any) => {
-          const isCancelledOrRefunded = o.status === 'CANCELLED' || o.status === 'REFUNDED' || o.payment_status === 'REFUNDED';
-          return !isCancelledOrRefunded ? sum + Number(o.total_amount || 0) : sum;
-        }, 0);
 
         return {
           liveProductsCount: Number(liveRes.count || 0),
@@ -84,7 +92,7 @@ export const adminOverviewService = {
 
       const [prodRes, orderRes] = await Promise.all([
         client.from('products').select('status, stock, product_type, condition, category, categories'),
-        client.from('orders').select('status, payment_status, total_amount'),
+        client.from('orders').select('status'),
       ]);
 
       if (prodRes.error || orderRes.error) {
@@ -105,15 +113,6 @@ export const adminOverviewService = {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         (o: any) => o.status === 'PENDING' || o.status === 'CONFIRMED',
       ).length;
-
-      // Realized paid revenue only (excluding unpaid COD, cancelled, and refunded orders)
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const totalRevenuePaise = orders.reduce((sum: number, o: any) => {
-        const isPaid = o.payment_status === 'PAID';
-        const isCancelledOrRefunded =
-          o.status === 'CANCELLED' || o.status === 'REFUNDED' || o.payment_status === 'REFUNDED';
-        return isPaid && !isCancelledOrRefunded ? sum + Number(o.total_amount || 0) : sum;
-      }, 0);
 
       return {
         liveProductsCount,

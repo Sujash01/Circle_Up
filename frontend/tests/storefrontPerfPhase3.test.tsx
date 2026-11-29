@@ -37,6 +37,8 @@ describe('Phase 3 Storefront Performance & Handbags Resilience', () => {
             category: 'accessories',
           },
         ],
+        freshFinds: [],
+        curatedThrifted: [],
         winter: [],
       },
       categoryTiles: [],
@@ -96,7 +98,7 @@ describe('Phase 3 Storefront Performance & Handbags Resilience', () => {
         success: true,
         data: {
           chestPicks: [],
-          collections: { readyToWear: [], handbags: [], winter: [] },
+          collections: { readyToWear: [], handbags: [], freshFinds: [], curatedThrifted: [], winter: [] },
           categoryTiles: [],
           announcementText: '',
           marqueePhrases: [],
@@ -135,7 +137,7 @@ describe('Phase 3 Storefront Performance & Handbags Resilience', () => {
           success: true,
           data: {
             chestPicks: [],
-            collections: { readyToWear: [], handbags: [], winter: [] },
+            collections: { readyToWear: [], handbags: [], freshFinds: [], curatedThrifted: [], winter: [] },
             categoryTiles: [],
             announcementText: 'Recovered',
             marqueePhrases: [],
@@ -163,7 +165,7 @@ describe('Phase 3 Storefront Performance & Handbags Resilience', () => {
         success: true,
         data: {
           chestPicks: [],
-          collections: { readyToWear: [], handbags: [], winter: [] },
+          collections: { readyToWear: [], handbags: [], freshFinds: [], curatedThrifted: [], winter: [] },
           categoryTiles: [],
           announcementText: 'Fresh',
           marqueePhrases: [],

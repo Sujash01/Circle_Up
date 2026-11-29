@@ -28,6 +28,7 @@ export interface ChestProduct {
   name: string;
   price: string;
   tag: string;
+  productType?: 'Pre-Loved';
   bg: [string, string];
   img: string;
   to: string;

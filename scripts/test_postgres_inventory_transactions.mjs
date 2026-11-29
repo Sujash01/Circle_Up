@@ -1,6 +1,7 @@
 /**
  * Run against a disposable local PostgreSQL cluster.
- * CIRCLEUP_TEST_PSQL can point to psql. CIRCLEUP_TEST_PGPORT defaults to 55439.
+ * CIRCLEUP_TEST_PSQL can point to psql. CIRCLEUP_TEST_PGPORT defaults to 55439;
+ * CIRCLEUP_TEST_PGUSER defaults to postgres. Authentication uses libpq settings.
  */
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -11,14 +12,18 @@ import { promisify } from 'node:util';
 const exec = promisify(execFile);
 const psql = process.env.CIRCLEUP_TEST_PSQL || 'psql';
 const port = process.env.CIRCLEUP_TEST_PGPORT || '55439';
+const user = process.env.CIRCLEUP_TEST_PGUSER || 'postgres';
 const db = 'circleup_inventory_test_' + randomUUID().replaceAll('-', '');
-const connection = ['-X', '-w', '-h', '127.0.0.1', '-p', port, '-U', 'postgres', '-v', 'ON_ERROR_STOP=1', '-qAt'];
+const connection = ['-X', '-w', '-h', '127.0.0.1', '-p', port, '-U', user, '-v', 'ON_ERROR_STOP=1', '-qAt'];
 const owner = '10000000-0000-0000-0000-000000000001';
 const historicalOrder = '10000000-0000-0000-0000-000000000002';
 const historicalProduct = '10000000-0000-0000-0000-000000000003';
 const unpurchasedProduct = '10000000-0000-0000-0000-000000000004';
 const rentedProduct = '10000000-0000-0000-0000-000000000005';
+const historicalDiscountOrder = '10000000-0000-0000-0000-000000000006';
+const historicalDiscountReturn = '10000000-0000-0000-0000-000000000007';
 const patch = 'supabase/patches/production_inventory_transaction_integrity.sql';
+const financialPatch = 'supabase/patches/production_payment_refund_integrity.sql';
 const quote = (value) => "'" + String(value).replaceAll("'", "''") + "'";
 const serviceRole = "set request.jwt.claim.role = 'service_role'; set role service_role;";
 
@@ -35,14 +40,16 @@ const line = (serialNumber, variantId, quantity = 1) => ({ serialNumber, variant
 const shipping = { addressLine: '1 Test Street', city: 'Mumbai', state: 'Maharashtra', postalCode: '400001' };
 const customer = { name: 'Test Customer', email: 'customer@example.test', phone: '9000000001' };
 
-function checkoutSql(key, items, method = 'WHATSAPP_UPI', entrypoint = 'inventory_process_checkout') {
-  return 'select public.' + entrypoint + '(' + [
+function checkoutSql(key, items, method = 'WHATSAPP_UPI', entrypoint = 'inventory_process_checkout', promoCode = null) {
+  const args = [
     quote(key), quote(JSON.stringify(items)), 'null', quote(JSON.stringify(customer)),
     quote(JSON.stringify(shipping)), quote(JSON.stringify(items)), quote(method),
-  ].join(', ') + ');';
+  ];
+  if (promoCode !== null) args.push(quote(promoCode));
+  return 'select public.' + entrypoint + '(' + args.join(', ') + ');';
 }
 
-const checkout = (key, items, method) => adminJson(checkoutSql(key, items, method));
+const checkout = (key, items, method, promoCode) => adminJson(checkoutSql(key, items, method, 'inventory_process_checkout', promoCode));
 const cancelSql = (ref) => 'select public.admin_cancel_order(' + quote(ref) + ", 'test cancellation', " + quote(owner) + '::uuid, null);';
 const cancel = (ref) => json(cancelSql(ref));
 const authorizeRelease = (ref) => json('select public.admin_authorize_reservation_release('
@@ -84,7 +91,7 @@ async function runTests() {
   await expectError(rpc("select public.storefront_cancel_pending_order('ORD-HISTORICAL');"), /permission denied/);
   assert.equal(await sql('select count(*) from public.checkout_idempotency_keys'), '0');
   assert.equal(await sql('select count(*) from public.inventory_reservations'), '0');
-  assert.equal(await sql('select count(*) from public.orders'), '1');
+  assert.equal(await sql('select count(*) from public.orders'), '2');
   assert.equal(await stock('RACE'), '3:1,2');
   const race = await Promise.allSettled([
     sql('begin;' + checkoutSql('race-a', [line('RACE', 'RACE-0')]) + 'select pg_sleep(0.35); commit;'),
@@ -247,6 +254,305 @@ async function runTests() {
   await expectError(sql("update public.events set image_urls = array_fill('/extra.webp'::text, array[11])"), /event_image_urls_limit/);
 }
 
+async function runFinancialTests() {
+  await command(db, '-f', financialPatch);
+  const ownerEmail = 'owner@example.test';
+  const rpcArgs = (actorRole = 'owner') => [
+    quote(owner), quote(ownerEmail), quote(actorRole), 'null', 'null',
+  ];
+  const recordPayment = (order, reference, amount) => json(
+    'select public.admin_verify_order_payment('
+    + [quote(order.id), quote(reference), 'null', amount, 'true', quote('Verified bank credit evidence.'), ...rpcArgs()].join(', ')
+    + ');',
+  );
+  const requestRefund = (order, amount, key, sourceReturnId = null) => json(
+    'select public.admin_request_order_refund('
+    + [quote(order.id), amount, quote('Customer refund request'), quote(key),
+      sourceReturnId ? quote(sourceReturnId) + '::uuid' : 'null', ...rpcArgs()].join(', ')
+    + ');',
+  );
+  const decideRefund = (refundId, decision, reason) => json(
+    'select public.admin_decide_order_refund('
+    + [quote(refundId) + '::uuid', quote(decision), quote(reason), ...rpcArgs()].join(', ')
+    + ');',
+  );
+  const markPending = (refundId, reason) => json(
+    'select public.admin_mark_refund_pending_settlement('
+    + [quote(refundId) + '::uuid', quote(reason), ...rpcArgs()].join(', ')
+    + ');',
+  );
+  const settleRefund = (refundId, reference, evidence = { evidenceReference: 'bank-receipt-' + reference, type: 'MANUAL_SETTLEMENT' }) => json(
+    'select public.admin_settle_order_refund('
+    + [quote(refundId) + '::uuid', quote(reference),
+      quote(JSON.stringify(evidence)) + '::jsonb',
+      quote('Manual bank transfer completed'), ...rpcArgs()].join(', ')
+    + ');',
+  );
+  const failRefund = (refundId, reason, evidenceReference) => json(
+    'select public.admin_record_refund_failure('
+    + [quote(refundId) + '::uuid', quote(reason),
+      quote(JSON.stringify({ verified_non_execution: true, evidenceReference })) + '::jsonb',
+      ...rpcArgs()].join(', ')
+    + ');',
+  );
+  const orderTotal = (order) => sql('select total_amount from public.orders where id = ' + orderId(order) + ';')
+    .then(Number);
+  const payInFull = async (order, reference) => recordPayment(order, reference, await orderTotal(order));
+
+  const historicalOrderRef = { id: historicalDiscountOrder };
+  await recordPayment(historicalOrderRef, 'FIN-HISTORICAL-DISCOUNT-01', 180000);
+  assert.equal(await sql('select discount_amount_paise is null from public.order_items where order_id = '
+    + quote(historicalDiscountOrder) + ';'), 't');
+  await expectError(
+    requestRefund(historicalOrderRef, 1000, 'refund-historical-discount-01', historicalDiscountReturn),
+    /MANUAL_RECONCILIATION_REQUIRED/,
+  );
+  const historicalFinancialSummary = await json('select public.admin_get_order_financial_summary('
+    + quote(historicalDiscountOrder) + '::uuid);');
+  assert.equal(historicalFinancialSummary.returns[0].manualReconciliationRequired, true);
+  assert.equal(historicalFinancialSummary.returns[0].eligibleAmountPaise, null);
+
+  await seed('FIN-LEDGER', [4]);
+  const ledgerOrder = await checkout('financial-ledger', [line('FIN-LEDGER', 'FIN-LEDGER-0')]);
+  const total = await orderTotal(ledgerOrder);
+  const firstPayment = await recordPayment(ledgerOrder, 'FIN-UTR-0001', Math.floor(total / 2));
+  assert.equal(firstPayment.idempotent, false);
+  const duplicatePayment = await recordPayment(ledgerOrder, 'FIN-UTR-0001', Math.floor(total / 2));
+  assert.equal(duplicatePayment.idempotent, true);
+  await expectError(recordPayment(ledgerOrder, 'FIN-UTR-0002', total), /PAYMENT_EXCEEDS_OUTSTANDING/);
+
+  const secondPayment = await recordPayment(ledgerOrder, 'FIN-UTR-0002', total - Math.floor(total / 2));
+  assert.equal(secondPayment.order.payment_status, 'PAID');
+  await expectError(sql("update public.payment_records set status = 'FAILED' where order_id = "
+    + orderId(ledgerOrder) + " and payment_id = 'FIN-UTR-0001';"), /PAYMENT_RECORD_STATUS_REGRESSION_FORBIDDEN|INVALID_PAYMENT_TRANSITION/);
+  const requested = await requestRefund(ledgerOrder, 50000, 'refund-ledger-partial-01');
+  const duplicateRequest = await requestRefund(ledgerOrder, 50000, 'refund-ledger-partial-01');
+  assert.equal(duplicateRequest.idempotent, true);
+  assert.equal(duplicateRequest.refund.id, requested.refund.id);
+  await expectError(requestRefund(ledgerOrder, total, 'refund-ledger-over-01'), /REFUND_EXCEEDS_CONFIRMED_PAYMENT/);
+  await decideRefund(requested.refund.id, 'APPROVE', 'Owner approved partial refund.');
+  await markPending(requested.refund.id, 'Prepare manual bank transfer.');
+  for (const invalidEvidence of [{}, [], null, 'unsupported', 1, { receipt: null }]) {
+    await expectError(
+      settleRefund(requested.refund.id, 'FIN-INVALID-EVIDENCE', invalidEvidence),
+      /SETTLEMENT_EVIDENCE_REQUIRED/,
+    );
+  }
+  assert.equal(await sql('select status from public.refunds where id = ' + quote(requested.refund.id) + '::uuid;'), 'PENDING_SETTLEMENT');
+
+  await sql("create function public.fail_refund_settlement_audit() returns trigger language plpgsql as $$begin "
+    + "if new.table_name = 'Refund' and new.after_state->>'event' = 'REFUND_SETTLED' then "
+    + "raise exception 'forced settlement audit failure'; end if; return new; end;$$;"
+    + 'create trigger fail_refund_settlement_audit before insert on public.activity_audit_logs'
+    + ' for each row execute function public.fail_refund_settlement_audit();');
+  await expectError(settleRefund(requested.refund.id, 'FIN-SETTLE-ROLLBACK'), /forced settlement audit failure/);
+  assert.equal(await sql('select status from public.refunds where id = ' + quote(requested.refund.id) + '::uuid;'), 'PENDING_SETTLEMENT');
+  assert.equal(await sql('select payment_status from public.orders where id = ' + orderId(ledgerOrder) + ';'), 'PAID');
+  await sql('drop trigger fail_refund_settlement_audit on public.activity_audit_logs;'
+    + 'drop function public.fail_refund_settlement_audit();');
+  const settled = await settleRefund(requested.refund.id, 'FIN-SETTLE-0001');
+  assert.equal(settled.refund.status, 'COMPLETED');
+  assert.equal(settled.order.payment_status, 'PARTIALLY_REFUNDED');
+  assert.equal((await settleRefund(requested.refund.id, 'FIN-SETTLE-0001')).idempotent, true);
+  const retryRequest = await requestRefund(ledgerOrder, 50000, 'refund-ledger-retry-01');
+  await decideRefund(retryRequest.refund.id, 'APPROVE', 'Owner approved second partial refund.');
+  await markPending(retryRequest.refund.id, 'Prepare second manual transfer.');
+  assert.equal((await failRefund(retryRequest.refund.id, 'Transfer not executed.', 'bank-failure-01')).refund.status, 'FAILED');
+  assert.equal((await markPending(retryRequest.refund.id, 'Retry after verified non-payment.')).refund.status, 'PENDING_SETTLEMENT');
+  assert.equal((await settleRefund(retryRequest.refund.id, 'FIN-SETTLE-0002')).refund.status, 'COMPLETED');
+  const finalRequest = await requestRefund(ledgerOrder, 50000, 'refund-ledger-full-01');
+  await decideRefund(finalRequest.refund.id, 'APPROVE', 'Owner approved final balance refund.');
+  await markPending(finalRequest.refund.id, 'Prepare final manual transfer.');
+  assert.equal((await settleRefund(finalRequest.refund.id, 'FIN-SETTLE-0003')).order.payment_status, 'REFUNDED');
+  await expectError(requestRefund(ledgerOrder, 1, 'refund-ledger-full-over'), /REFUND_EXCEEDS_CONFIRMED_PAYMENT/);
+
+  await seed('FIN-UNRESOLVED', [4]);
+  const unresolvedOrder = await checkout('financial-unresolved', [line('FIN-UNRESOLVED', 'FIN-UNRESOLVED-0')]);
+  const unresolvedTotal = await orderTotal(unresolvedOrder);
+  const firstUnresolvedAmount = Math.floor(unresolvedTotal / 2);
+  const secondUnresolvedAmount = unresolvedTotal - firstUnresolvedAmount;
+  await sql('insert into public.payment_records (order_id,payment_id,payment_method,amount_paise,status,is_unresolved) values ('
+    + orderId(unresolvedOrder) + ',' + quote('FIN-UNRESOLVED-01') + ",'WHATSAPP_UPI',"
+    + firstUnresolvedAmount + ",'CAPTURED',true),("
+    + orderId(unresolvedOrder) + ',' + quote('FIN-UNRESOLVED-02') + ",'WHATSAPP_UPI',"
+    + secondUnresolvedAmount + ",'CAPTURED',true);");
+  assert.equal((await recordPayment(unresolvedOrder, 'FIN-UNRESOLVED-01', firstUnresolvedAmount)).order.is_payment_unresolved, true);
+  assert.equal((await recordPayment(unresolvedOrder, 'FIN-UNRESOLVED-02', secondUnresolvedAmount)).order.is_payment_unresolved, false);
+  assert.equal(await sql('select payment_status from public.orders where id = ' + orderId(unresolvedOrder) + ';'), 'PAID');
+
+  await seed('FIN-UNRESOLVED-OVER', [4]);
+  const unresolvedOverOrder = await checkout('financial-unresolved-over', [line('FIN-UNRESOLVED-OVER', 'FIN-UNRESOLVED-OVER-0')]);
+  const unresolvedOverTotal = await orderTotal(unresolvedOverOrder);
+  await sql('insert into public.payment_records (order_id,payment_id,payment_method,amount_paise,status,is_unresolved) values ('
+    + orderId(unresolvedOverOrder) + ',' + quote('FIN-UNRESOLVED-OVER-01')
+    + ",'WHATSAPP_UPI'," + (unresolvedOverTotal + 1) + ",'CAPTURED',true);"
+    + 'update public.orders set is_payment_unresolved = true where id = ' + orderId(unresolvedOverOrder) + ';');
+  await expectError(recordPayment(unresolvedOverOrder, 'FIN-UNRESOLVED-OVER-01', unresolvedOverTotal + 1), /PAYMENT_EXCEEDS_OUTSTANDING/);
+  assert.equal(await sql('select is_payment_unresolved from public.orders where id = ' + orderId(unresolvedOverOrder) + ';'), 't');
+
+  await seed('FIN-REFUND-STATUS', [4]);
+  const refundStatusOrder = await checkout('financial-refund-status', [line('FIN-REFUND-STATUS', 'FIN-REFUND-STATUS-0')]);
+  const refundStatusTotal = await orderTotal(refundStatusOrder);
+  const firstInstallment = Math.floor(refundStatusTotal / 2);
+  await recordPayment(refundStatusOrder, 'FIN-REFUND-STATUS-01', firstInstallment);
+  const earlyRefund = await requestRefund(refundStatusOrder, Math.max(1, Math.floor(firstInstallment / 4)), 'refund-status-partial-01');
+  await decideRefund(earlyRefund.refund.id, 'APPROVE', 'Owner approved first installment refund.');
+  await markPending(earlyRefund.refund.id, 'Prepare first installment refund.');
+  await settleRefund(earlyRefund.refund.id, 'FIN-REFUND-STATUS-SETTLE-01');
+  const topUp = await recordPayment(refundStatusOrder, 'FIN-REFUND-STATUS-02', refundStatusTotal - firstInstallment);
+  assert.equal(topUp.order.payment_status, 'PARTIALLY_REFUNDED');
+
+  await seed('FIN-SETTLE-RACE', [4]);
+  const settleRaceOrderA = await checkout('financial-settlement-race-a', [line('FIN-SETTLE-RACE', 'FIN-SETTLE-RACE-0')]);
+  const settleRaceOrderB = await checkout('financial-settlement-race-b', [line('FIN-SETTLE-RACE', 'FIN-SETTLE-RACE-0')]);
+  await payInFull(settleRaceOrderA, 'FIN-SETTLE-RACE-UTR-A');
+  await payInFull(settleRaceOrderB, 'FIN-SETTLE-RACE-UTR-B');
+  const settlementRaceRefundA = await requestRefund(settleRaceOrderA, 10000, 'refund-settle-race-a-01');
+  const settlementRaceRefundB = await requestRefund(settleRaceOrderB, 10000, 'refund-settle-race-b-01');
+  await decideRefund(settlementRaceRefundA.refund.id, 'APPROVE', 'Owner approved settlement race refund A.');
+  await decideRefund(settlementRaceRefundB.refund.id, 'APPROVE', 'Owner approved settlement race refund B.');
+  await markPending(settlementRaceRefundA.refund.id, 'Prepare settlement race refund A.');
+  await markPending(settlementRaceRefundB.refund.id, 'Prepare settlement race refund B.');
+  const settlementRace = await Promise.allSettled([
+    settleRefund(settlementRaceRefundA.refund.id, 'GLOBAL-BANK-REF-01'),
+    settleRefund(settlementRaceRefundB.refund.id, ' global-bank-ref-01 '),
+  ]);
+  assert.equal(settlementRace.filter((result) => result.status === 'fulfilled').length, 1);
+  assert.equal(settlementRace.filter((result) => result.status === 'rejected').length, 1);
+  assert.match(settlementRace.find((result) => result.status === 'rejected').reason.stderr, /SETTLEMENT_REFERENCE_ALREADY_USED/);
+  assert.equal(await sql("select count(*) from public.refunds where settlement_reference = 'GLOBAL-BANK-REF-01';"), '1');
+
+  await expectError(sql('set role authenticated; select public.admin_request_order_refund('
+    + [quote(ledgerOrder.id), '1', quote('Unauthorized'), quote('refund-unauthorized-01'), 'null',
+      ...rpcArgs()].join(', ') + ');'), /permission denied/);
+
+  await seed('FIN-RACE', [4]);
+  const raceOrder = await checkout('financial-race', [line('FIN-RACE', 'FIN-RACE-0')]);
+  await expectError(recordPayment(raceOrder, 'FIN-UTR-0001', 10000), /PAYMENT_REFERENCE_COLLISION/);
+  await payInFull(raceOrder, 'FIN-RACE-UTR-01');
+  const refundRace = await Promise.allSettled([
+    requestRefund(raceOrder, 100000, 'refund-race-request-01'),
+    requestRefund(raceOrder, 100000, 'refund-race-request-02'),
+  ]);
+  assert.equal(refundRace.filter((result) => result.status === 'fulfilled').length, 1);
+  assert.equal(refundRace.filter((result) => result.status === 'rejected').length, 1);
+  assert.match(refundRace.find((result) => result.status === 'rejected').reason.stderr, /REFUND_EXCEEDS_CONFIRMED_PAYMENT/);
+
+  await seed('FIN-CANCEL', [4]);
+  const cancelOrder = await checkout('financial-cancel', [line('FIN-CANCEL', 'FIN-CANCEL-0')]);
+  await payInFull(cancelOrder, 'FIN-CANCEL-UTR-01');
+  const cancelled = await cancel(cancelOrder.id);
+  assert.equal(cancelled.outcome, 'CANCELLED');
+  await cancel(cancelOrder.id);
+  assert.equal(await sql('select count(*) from public.refunds where order_id = ' + orderId(cancelOrder)
+    + " and idempotency_key = 'cancel:' || " + orderId(cancelOrder) + ';'), '1');
+  const cancellationRefund = await json('select to_jsonb(r) from public.refunds r where order_id = '
+    + orderId(cancelOrder) + " and idempotency_key = 'cancel:' || " + orderId(cancelOrder) + ';');
+  await decideRefund(cancellationRefund.id, 'REJECT', 'Owner rejected the original cancellation refund.');
+  await cancel(cancelOrder.id);
+  assert.equal(await sql("select count(*) from public.refunds where order_id = " + orderId(cancelOrder)
+    + " and idempotency_key like 'cancel:' || " + orderId(cancelOrder) + " || '%' and status <> 'REJECTED';"), '1');
+  assert.equal(await sql('select count(*) from public.refunds where order_id = ' + orderId(cancelOrder) + ';'), '2');
+  assert.equal(await sql("select count(*) from public.inventory_movements where order_id = "
+    + orderId(cancelOrder) + " and movement_type = 'RELEASE';"), '1');
+
+  await seed('FIN-RETURN', [4]);
+  await seed('FIN-RETURN-OTHER', [4]);
+  const eligibleProductId = await sql("select id from public.products where serial_number = 'FIN-RETURN';");
+  await sql('insert into public.coupons (code,description,discount_type,discount_value,applies_to,applicable_product_ids) values ('
+    + "'RETURN-SPECIFIC','Specific item return test','PERCENTAGE',50,'SPECIFIC_PRODUCTS',array["
+    + quote(eligibleProductId) + ']);');
+  const returnOrder = await checkout('financial-return', [
+    line('FIN-RETURN', 'FIN-RETURN-0', 2),
+    line('FIN-RETURN-OTHER', 'FIN-RETURN-OTHER-0'),
+  ], 'WHATSAPP_UPI', 'RETURN-SPECIFIC');
+  assert.equal(await sql("select string_agg(serial_number || ':' || discount_amount_paise, ',' order by serial_number) "
+    + 'from public.order_items where order_id = ' + orderId(returnOrder) + ';'),
+  'FIN-RETURN:150000,FIN-RETURN-OTHER:0');
+  await sql("update public.coupons set applicable_product_ids = '{}' where code = 'RETURN-SPECIFIC';");
+  assert.equal(await sql("select string_agg(serial_number || ':' || discount_amount_paise, ',' order by serial_number) "
+    + 'from public.order_items where order_id = ' + orderId(returnOrder) + ';'),
+  'FIN-RETURN:150000,FIN-RETURN-OTHER:0');
+  await expectError(sql('update public.order_items set discount_amount_paise = 1 where order_id = '
+    + orderId(returnOrder) + " and serial_number = 'FIN-RETURN';"), /ORDER_ITEM_DISCOUNT_EVIDENCE_IMMUTABLE/);
+  await expectError(sql('update public.orders set discount_amount = discount_amount + 1 where id = '
+    + orderId(returnOrder) + ';'), /ORDER_DISCOUNT_EVIDENCE_IMMUTABLE/);
+  await payInFull(returnOrder, 'FIN-RETURN-UTR-01');
+  const itemId = await sql('select id from public.order_items where order_id = ' + orderId(returnOrder)
+    + " and serial_number = 'FIN-RETURN';");
+  const otherItemId = await sql('select id from public.order_items where order_id = ' + orderId(returnOrder)
+    + " and serial_number = 'FIN-RETURN-OTHER';");
+  await sql("insert into public.fulfillments (order_id,status,shipped_at) values ("
+    + orderId(returnOrder) + ",'SHIPPED',now());");
+  await json('select public.admin_update_order_status(' + [
+    orderId(returnOrder), quote('SHIPPED'), quote(owner), quote(ownerEmail), quote('owner'),
+  ].join(', ') + ');');
+  const physicalReturn = await json('select public.admin_record_physical_return_inspection('
+    + [quote(returnOrder.id), quote(JSON.stringify([
+      { orderItemId: itemId, quantity: 1, routingAction: 'RESTOCK' },
+      { orderItemId: otherItemId, quantity: 1, routingAction: 'RESTOCK' },
+    ])) + '::jsonb',
+      quote('TRACK-RETURN-01'), quote('PASSED'), quote('Returned item inspected and passed.'),
+      quote('return-financial-01'), quote('return-fingerprint-01'), ...rpcArgs()].join(', ') + ');');
+  const eligibleReturn = physicalReturn.return.id;
+  const eligibleAmount = Number(await sql('select sum(round((oi.price::numeric * oi.quantity'
+    + ' - oi.discount_amount_paise)::numeric * ri.quantity / oi.quantity))::bigint'
+    + ' from public.order_return_items ri join public.order_items oi on oi.id = ri.order_item_id'
+    + ' where ri.return_id = ' + quote(eligibleReturn) + '::uuid;'));
+  assert.equal(eligibleAmount, 225000);
+  const linkedRequest = await requestRefund(returnOrder, eligibleAmount, 'refund-return-eligible-01', eligibleReturn);
+  assert.equal(linkedRequest.refund.source_return_id, eligibleReturn);
+  await expectError(requestRefund(returnOrder, 1, 'refund-return-over-01', eligibleReturn), /REFUND_EXCEEDS_RETURN_VALUE/);
+  assert.equal(await sql('select restocked_quantity from public.order_items where id = ' + quote(itemId) + '::uuid;'), '1');
+  assert.equal(await sql('select status from public.refunds where id = ' + quote(linkedRequest.refund.id) + '::uuid;'), 'REQUESTED');
+
+  await seed('FIN-ROUNDING', [4]);
+  await seed('FIN-ROUNDING-OTHER', [4]);
+  const roundingProductId = await sql("select id from public.products where serial_number = 'FIN-ROUNDING';");
+  await sql('insert into public.coupons (code,description,discount_type,discount_value,applies_to,applicable_product_ids) values ('
+    + "'RETURN-ROUNDING','Paise remainder return test','FIXED',1,'SPECIFIC_PRODUCTS',array["
+    + quote(roundingProductId) + ']);');
+  const roundingOrder = await checkout('financial-return-rounding', [
+    line('FIN-ROUNDING', 'FIN-ROUNDING-0', 3),
+    line('FIN-ROUNDING-OTHER', 'FIN-ROUNDING-OTHER-0'),
+  ], 'WHATSAPP_UPI', 'RETURN-ROUNDING');
+  const roundingItemId = await sql('select id from public.order_items where order_id = '
+    + orderId(roundingOrder) + ' and product_id = ' + quote(roundingProductId) + '::uuid;');
+  assert.equal(await sql('select discount_amount_paise from public.order_items where id = '
+    + quote(roundingItemId) + '::uuid;'), '1');
+  await payInFull(roundingOrder, 'FIN-RETURN-ROUNDING-UTR');
+
+  const roundingReturnIds = [];
+  for (let index = 0; index < 3; index++) {
+    const second = String(index + 1).padStart(2, '0');
+    const returnId = await sql('insert into public.order_returns (order_id,inspection_status,inspector_id,'
+      + 'inspector_email,inspection_notes,idempotency_key,fingerprint,created_at) values ('
+      + orderId(roundingOrder) + ",'PASSED'," + quote(owner) + ",'owner@example.test','Rounding inspection',"
+      + quote('rounding-return-' + index) + ',' + quote('rounding-return-fingerprint-' + index)
+      + ",'2030-01-01 00:00:" + second + "+00') returning id;");
+    await sql('insert into public.order_return_items (return_id,order_item_id,product_id,quantity,routing_action) '
+      + 'select ' + quote(returnId) + '::uuid,id,product_id,1,\'RESTOCK\' from public.order_items where id = '
+      + quote(roundingItemId) + '::uuid;');
+    roundingReturnIds.push(returnId);
+  }
+  const firstUnitEligibility = await adminJson('select public.fn_order_return_discount_eligibility('
+    + quote(roundingReturnIds[0]) + '::uuid);');
+  const secondUnitEligibility = await adminJson('select public.fn_order_return_discount_eligibility('
+    + quote(roundingReturnIds[1]) + '::uuid);');
+  const thirdUnitEligibility = await adminJson('select public.fn_order_return_discount_eligibility('
+    + quote(roundingReturnIds[2]) + '::uuid);');
+  assert.equal(firstUnitEligibility.eligibleAmountPaise, 150000);
+  assert.equal(secondUnitEligibility.eligibleAmountPaise, 150000);
+  assert.equal(thirdUnitEligibility.eligibleAmountPaise, 149999);
+  await requestRefund(roundingOrder, 150000, 'refund-rounding-unit-01', roundingReturnIds[0]);
+  await requestRefund(roundingOrder, 150000, 'refund-rounding-unit-02', roundingReturnIds[1]);
+  await requestRefund(roundingOrder, 149999, 'refund-rounding-unit-03', roundingReturnIds[2]);
+  await expectError(
+    requestRefund(roundingOrder, 150000, 'refund-rounding-unit-over', roundingReturnIds[2]),
+    /REFUND_EXCEEDS_RETURN_VALUE/,
+  );
+}
+
 async function loadProductionFunctions() {
   const migrations = 'supabase/migrations/';
   const stage4b = 'supabase/patches/production_admin_crm_stage4b.sql';
@@ -316,6 +622,12 @@ async function seedProductionHistory() {
     + ",'ORD-HISTORICAL','Historical Buyer','history@example.test',200000,200000,'PAID','WHATSAPP_UPI','existing-utr');"
     + "insert into public.order_items (order_id, product_id, serial_number, name, price) values ("
     + quote(historicalOrder) + ",null,'HISTORICAL','Historical',200000);"
+    + 'insert into public.orders (id,order_number,customer_name,customer_email,total_amount,subtotal,discount_amount,'
+    + 'status,payment_status,payment_method) values (' + quote(historicalDiscountOrder)
+    + ",'ORD-HISTORICAL-DISCOUNT','Historical Buyer','discount-history@example.test',180000,200000,20000,"
+    + "'SHIPPED','PENDING','WHATSAPP_UPI');"
+    + 'insert into public.order_items (order_id,product_id,serial_number,name,price,quantity) values ('
+    + quote(historicalDiscountOrder) + ',' + quote(historicalProduct) + ",'HISTORICAL','Historical',200000,1);"
     + "insert into public.refunds (order_id,amount_paise,reason,status) values ("
     + quote(historicalOrder) + ",10000,'Existing refund row','PROCESSED');"
     + 'insert into public.inventory_movements (product_id,movement_type,quantity_delta,stock_before,stock_after,idempotency_key,reason)'
@@ -350,15 +662,31 @@ async function rehearseProductionSchema() {
   assert.equal(await sql("select count(*) from public.payment_records"), '0');
   assert.equal(await sql("select count(*) from public.inventory_reservations"), '0');
   assert.equal(await sql("select count(*) from public.order_returns"), '0');
-  assert.equal(await sql("select returned_quantity || ':' || restocked_quantity from public.order_items"), '0:0');
-  assert.equal(await sql("select is_reservation_held::text || ':' || amount_paid_paise from public.orders"), 'false:0');
+  assert.equal(await sql("select string_agg(returned_quantity || ':' || restocked_quantity, ',' order by id) "
+    + 'from public.order_items'), '0:0,0:0');
+  assert.equal(await sql('select count(*) from public.orders where is_reservation_held or amount_paid_paise <> 0'), '0');
   assert.equal(await sql("select count(*) from pg_class where relnamespace = 'public'::regnamespace and relrowsecurity and relname in "
     + "('payment_records','order_returns','order_return_items','inventory_reservations','inventory_movements')"), '5');
   assert.equal(await sql("select has_table_privilege('anon','public.payment_records','SELECT')"), 'f');
   assert.equal(await sql("select has_table_privilege('authenticated','public.order_returns','SELECT')"), 'f');
   assert.equal(await sql("select has_table_privilege('service_role','public.payment_records','INSERT')"), 'f');
   assert.equal(await sql("select has_table_privilege('service_role','public.payment_records','SELECT')"), 't');
+  await sql('insert into public.order_returns (id,order_id,tracking_number,inspection_status,inspector_id,inspector_email,'
+    + 'inspection_notes,idempotency_key,fingerprint) values ('
+    + quote(historicalDiscountReturn) + ',' + quote(historicalDiscountOrder)
+    + ",'TRACK-HISTORICAL','PASSED'," + quote(owner) + ",'owner@example.test','Historical inspection',"
+    + "'historical-discount-return','historical-discount-return-fingerprint');"
+    + 'insert into public.order_return_items (return_id,order_item_id,product_id,quantity,routing_action) select '
+    + quote(historicalDiscountReturn) + ',oi.id,oi.product_id,1,\'RESTOCK\' from public.order_items oi'
+    + ' where oi.order_id = ' + quote(historicalDiscountOrder) + ';');
   assert.equal(await sql("select has_function_privilege('service_role','public.admin_process_order_refund(text,bigint,text,text,text,text,text,text,text)','EXECUTE')"), 'f');
+  assert.equal(await sql("select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace "
+    + "where n.nspname = 'public' and p.proname in ('admin_process_order_refund',"
+    + "'admin_mark_order_payment_received','storefront_finalize_order_refund','storefront_verify_razorpay_payment',"
+    + "'admin_verify_order_payment') and not (p.proname = 'admin_verify_order_payment' and p.oid = "
+    + "to_regprocedure('public.admin_verify_order_payment(text,text,text,bigint,boolean,text,text,text,text,text,text)')) "
+    + "and (has_function_privilege('anon',p.oid,'EXECUTE') or has_function_privilege('authenticated',p.oid,'EXECUTE') "
+    + "or has_function_privilege('service_role',p.oid,'EXECUTE'));"), '0');
 
   assert.equal((await cancel(historicalOrder)).outcome, 'INVENTORY_REVIEW');
   assert.equal(await historicPayment(), 'CONFIRMED:PAID:existing-utr');
@@ -377,7 +705,8 @@ await command('postgres', '-c', 'create database ' + db);
 try {
   await rehearseProductionSchema();
   await runTests();
-  console.log('PostgreSQL production-contract rehearsal and inventory regressions passed.');
+  await runFinancialTests();
+  console.log('PostgreSQL production-contract, inventory, and payment/refund regressions passed.');
 } catch (error) {
   if (error.stderr) console.error(error.stderr.trim());
   throw error;

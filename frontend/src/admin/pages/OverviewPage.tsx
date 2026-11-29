@@ -48,9 +48,10 @@ export function OverviewPage() {
           liveProductsCount: (prodData.data || []).filter((p) => p.status === 'PUBLISHED' || p.status === 'ACTIVE').length,
           lowStockCount: (prodData.data || []).filter(isBrandNewLowStock).length,
           activeOrdersCount: (orderData.data || []).filter((o) => o.status === 'PENDING' || o.status === 'CONFIRMED').length,
-          totalRevenuePaise: (orderData.data || []).reduce((sum, o) => sum + (o.paymentStatus === 'PAID' && o.status !== 'CANCELLED' && o.status !== 'REFUNDED' ? o.totalAmount : 0), 0),
+          totalRevenuePaise: 0,
           totalOrdersCount: orderData.meta?.total || orderData.data?.length || 0,
         });
+        setLoadError('Revenue is unavailable because the verified payment and refund ledger could not be loaded.');
       } catch (fallbackErr: unknown) {
         setLoadError(fallbackErr instanceof Error ? fallbackErr.message : 'Unable to load dashboard overview.');
       }

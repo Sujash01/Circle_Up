@@ -29,4 +29,8 @@ export const productRepository = {
   findCollectionRow(category: string, limit = 4): Promise<IProductItem[]> {
     return supabaseCatalogService.findCollectionRow(category, limit);
   },
+
+  findHomepageProductsByType(productType: 'Fresh Find' | 'Pre-Loved', limit = 4): Promise<IProductItem[]> {
+    return supabaseCatalogService.findHomepageProductsByType(productType, limit);
+  },
 };

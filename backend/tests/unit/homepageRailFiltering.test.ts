@@ -15,6 +15,30 @@ function createMockSupabaseForCollection(rows: Array<Record<string, unknown>>) {
   };
 }
 
+function createMockSupabaseForProductType(rows: Array<Record<string, unknown>>) {
+  let selectedType = '';
+  let statuses: string[] = [];
+  const chain: Record<string, unknown> = {
+    select: () => chain,
+    eq: (column: string, value: string) => {
+      if (column === 'product_type') selectedType = value;
+      return chain;
+    },
+    in: (column: string, values: string[]) => {
+      if (column === 'status') statuses = values;
+      return chain;
+    },
+    order: () => chain,
+    limit: async (limit: number) => ({
+      data: rows
+        .filter((row) => row.product_type === selectedType && statuses.includes(String(row.status)))
+        .slice(0, limit),
+      error: null,
+    }),
+  };
+  return { from: () => chain };
+}
+
 describe('Backend Homepage Rail Filtering', () => {
   it('productMatchesHomepageRail excludes books and ties from handbags rail and honors multi-category bags', () => {
     expect(
@@ -167,5 +191,122 @@ describe('Backend Homepage Rail Filtering', () => {
       'Y2K Yellow shoulder bag (Tango bag)',
       'Grey Tote Bag (Mighty Atom)',
     ]);
+  });
+
+  it('homepage classified rows use product_type and exclude rentals despite misleading condition and category', async () => {
+    const mockClient = createMockSupabaseForProductType([
+      {
+        id: 'fresh-1',
+        serial_number: 'CU-FRESH-1',
+        name: 'Fresh classified item',
+        slug: 'fresh-classified-item',
+        product_type: 'Fresh Find',
+        condition: 'Gently Used',
+        category: 'thrifted-treasure',
+        price: 250000,
+        images: ['/fresh.webp'],
+        stock: 3,
+        status: 'ACTIVE',
+        created_at: '2026-11-20T00:00:00Z',
+      },
+      {
+        id: 'pre-loved-1',
+        serial_number: 'CU-THRIFT-1',
+        name: 'Pre-loved classified item',
+        slug: 'pre-loved-classified-item',
+        product_type: 'Pre-Loved',
+        condition: 'Brand New',
+        category: 'womens-upperwear',
+        price: 250000,
+        images: ['/pre-loved.webp'],
+        stock: 3,
+        status: 'ACTIVE',
+        created_at: '2026-11-19T00:00:00Z',
+      },
+      {
+        id: 'rental-1',
+        serial_number: 'CU-RENTAL-1',
+        name: 'Rental item',
+        slug: 'rental-item',
+        product_type: 'Rental',
+        condition: 'Brand New',
+        category: 'womens-upperwear',
+        price: 250000,
+        images: ['/rental.webp'],
+        stock: 3,
+        status: 'ACTIVE',
+        created_at: '2026-11-18T00:00:00Z',
+      },
+    ]);
+
+    const freshFinds = await supabaseCatalogService.findHomepageProductsByType('Fresh Find', 4, mockClient as never);
+    const curatedThrifted = await supabaseCatalogService.findHomepageProductsByType('Pre-Loved', 4, mockClient as never);
+
+    expect(freshFinds.map((product) => product.id)).toEqual(['fresh-1']);
+    expect(curatedThrifted.map((product) => product.id)).toEqual(['pre-loved-1']);
+  });
+
+  it('curated homepage chest picks only return persisted Pre-Loved products', async () => {
+    const rows = [
+      {
+        id: 'pre-loved',
+        serial_number: 'CU-THRIFT-1',
+        name: 'Pre-loved chest pick',
+        slug: 'pre-loved-chest-pick',
+        product_type: 'Pre-Loved',
+        condition: 'Brand New',
+        category: 'womens-upperwear',
+        price: 250000,
+        images: ['/pre-loved.webp'],
+        stock: 3,
+        chest_pick: true,
+        status: 'ACTIVE',
+      },
+      {
+        id: 'fresh',
+        serial_number: 'CU-FRESH-1',
+        name: 'Fresh chest pick',
+        slug: 'fresh-chest-pick',
+        product_type: 'Fresh Find',
+        condition: 'Gently Used',
+        category: 'thrifted-treasure',
+        price: 250000,
+        images: ['/fresh.webp'],
+        stock: 3,
+        chest_pick: true,
+        status: 'ACTIVE',
+      },
+      {
+        id: 'rental',
+        serial_number: 'CU-RENTAL-1',
+        name: 'Rental chest pick',
+        slug: 'rental-chest-pick',
+        product_type: 'Rental',
+        condition: 'Brand New',
+        category: 'womens-upperwear',
+        price: 250000,
+        images: ['/rental.webp'],
+        stock: 3,
+        chest_pick: true,
+        status: 'ACTIVE',
+      },
+    ];
+    const mockClient = {
+      from: () => {
+        const chain: Record<string, unknown> = {
+          select: () => chain,
+          eq: () => chain,
+          in: () => chain,
+          order: () => chain,
+          limit: async () => ({ data: rows, error: null }),
+        };
+        return chain;
+      },
+    };
+
+    const result = await supabaseCatalogService.findChestPicks(mockClient as never);
+
+    expect(result.map((product) => product.productType)).toEqual(['Pre-Loved']);
+    expect(result.map((product) => product.id)).toEqual(['pre-loved']);
   });
 });

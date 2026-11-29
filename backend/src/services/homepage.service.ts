@@ -25,34 +25,47 @@ export const homepageService = {
   },
 
   async buildPayload() {
-    const [chestProducts, readyToWearProducts, handbagProducts, settings] = await Promise.all([
+    const [
+      chestProducts,
+      readyToWearProducts,
+      handbagProducts,
+      freshFindProducts,
+      curatedThriftedProducts,
+      settings,
+    ] = await Promise.all([
       productRepository.findChestPicks(),
       productRepository.findCollectionRow('readyToWear', 4),
       productRepository.findCollectionRow('handbags', 4),
+      productRepository.findHomepageProductsByType('Fresh Find', 4),
+      productRepository.findHomepageProductsByType('Pre-Loved', 4),
       settingsRepository.getSettings(),
     ]);
 
     // Format 4-6 chest picks for 3D treasure chest
-    const chestPicks = chestProducts.slice(0, 6).map((p, idx) => {
-      const bgs: Array<[string, string]> = [
-        ['#c9d3b0', '#9fae80'],
-        ['#e7e1ce', '#c8d3b0'],
-        ['#bfd0dc', '#8aa6bc'],
-        ['#e7e1ce', '#c8d3b0'],
-        ['#d9cdb5', '#a89572'],
-        ['#d4e2c8', '#a4ba94'],
-      ];
-      return {
-        id: p.id || String((p as unknown as { _id: string })._id),
-        name: p.name,
-        price: formatPrice(p.price),
-        rawPrice: p.price,
-        tag: p.badge || (p.sizes?.[0] ? `Size ${p.sizes[0]}` : 'Vintage find'),
-        bg: bgs[idx % bgs.length] || ['#c9d3b0', '#9fae80'],
-        img: p.images[0] || '',
-        to: `/product/${p.slug}`,
-      };
-    });
+    const chestPicks = chestProducts
+      .filter((product) => product.productType === 'Pre-Loved')
+      .slice(0, 6)
+      .map((p, idx) => {
+        const bgs: Array<[string, string]> = [
+          ['#c9d3b0', '#9fae80'],
+          ['#e7e1ce', '#c8d3b0'],
+          ['#bfd0dc', '#8aa6bc'],
+          ['#e7e1ce', '#c8d3b0'],
+          ['#d9cdb5', '#a89572'],
+          ['#d4e2c8', '#a4ba94'],
+        ];
+        return {
+          id: p.id || String((p as unknown as { _id: string })._id),
+          name: p.name,
+          price: formatPrice(p.price),
+          rawPrice: p.price,
+          tag: p.badge || (p.sizes?.[0] ? `Size ${p.sizes[0]}` : 'Vintage find'),
+          productType: 'Pre-Loved' as const,
+          bg: bgs[idx % bgs.length] || ['#c9d3b0', '#9fae80'],
+          img: p.images[0] || '',
+          to: `/product/${p.slug}`,
+        };
+      });
 
     // 4 Category World Tiles
     const defaultCategoryTiles = [
@@ -118,6 +131,28 @@ export const homepageService = {
         to: `/product/${p.slug}`,
         category: p.category,
       })),
+      freshFinds: freshFindProducts
+        .filter((product) => product.productType === 'Fresh Find')
+        .map((p) => ({
+          id: p.id || String((p as unknown as { _id: string })._id),
+          img: p.images[0] || '',
+          name: p.name,
+          price: formatPrice(p.price),
+          rawPrice: p.price,
+          to: `/product/${p.slug}`,
+          productType: p.productType,
+        })),
+      curatedThrifted: curatedThriftedProducts
+        .filter((product) => product.productType === 'Pre-Loved')
+        .map((p) => ({
+          id: p.id || String((p as unknown as { _id: string })._id),
+          img: p.images[0] || '',
+          name: p.name,
+          price: formatPrice(p.price),
+          rawPrice: p.price,
+          to: `/product/${p.slug}`,
+          productType: p.productType,
+        })),
       winter: winterLooks,
     };
 

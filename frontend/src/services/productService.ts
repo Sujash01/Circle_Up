@@ -563,6 +563,10 @@ export const productService = {
     return this.queryProducts({ ...params, brandNewOnly: true });
   },
 
+  getFreshFindProducts(params: Omit<ProductQueryParams, 'brandNewOnly' | 'thriftedOnly'> = {}): Product[] {
+    return this.queryProducts(params).filter((product) => product.productType === 'Fresh Find');
+  },
+
   getThriftedProducts(params: Omit<ProductQueryParams, 'brandNewOnly' | 'thriftedOnly'> = {}): Product[] {
     return this.queryProducts({ ...params, thriftedOnly: true });
   },

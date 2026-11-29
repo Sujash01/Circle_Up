@@ -7,6 +7,7 @@ import { productService } from '../src/services/productService';
 import { storefrontApi } from '../src/services/storefrontApi';
 import { HomePage } from '../src/features/public/HomePage';
 import { CategoryListingPage } from '../src/features/public/CategoryListingPage';
+import { NewArrivalsPage } from '../src/features/public/NewArrivalsPage';
 import { CATEGORIES } from '../src/data/categories';
 import { validateHomepageRailConfigs } from '@circleup/shared';
 import type { Product } from '../src/types/storefront';
@@ -329,6 +330,142 @@ describe('Homepage Rail Filtering & Collection Integrity', () => {
 
     await act(async () => root.unmount());
     container.remove();
+  });
+
+  it('homepage Fresh Finds and Curated Thrifted use persisted classification and link to their catalogs', async () => {
+    vi.spyOn(storefrontApi, 'getHomepage').mockRejectedValue(new Error('offline'));
+
+    productService.setProducts([
+      makeProduct({
+        id: 'fresh-find',
+        name: 'Fresh classified product',
+        slug: 'fresh-classified-product',
+        productType: 'Fresh Find',
+        condition: 'Gently Used',
+        category: 'thrifted-treasure',
+        categories: ['thrifted-treasure'],
+        tags: ['pre-loved'],
+      }),
+      makeProduct({
+        id: 'pre-loved',
+        name: 'Pre-loved classified product',
+        slug: 'pre-loved-classified-product',
+        productType: 'Pre-Loved',
+        condition: 'Brand New',
+        category: 'womens-upperwear',
+        categories: ['womens-upperwear'],
+        tags: ['fresh find'],
+      }),
+      makeProduct({
+        id: 'rental',
+        name: 'Brand new rental product',
+        slug: 'brand-new-rental-product',
+        productType: 'Rental',
+        condition: 'Brand New',
+      }),
+    ]);
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <HomePage />
+        </MemoryRouter>,
+      );
+    });
+
+    const freshFinds = container.querySelector('#fresh-finds');
+    const curatedThrifted = container.querySelector('#curated-thrifted');
+    expect(freshFinds).not.toBeNull();
+    expect(curatedThrifted).not.toBeNull();
+    expect(freshFinds!.textContent).toContain('Fresh classified product');
+    expect(freshFinds!.textContent).toContain('Brand New');
+    expect(freshFinds!.textContent).not.toContain('Pre-loved classified product');
+    expect(freshFinds!.textContent).not.toContain('Brand new rental product');
+    expect(freshFinds!.querySelector('a[href="/new-arrivals"]')).not.toBeNull();
+    expect(curatedThrifted!.textContent).toContain('Pre-loved classified product');
+    expect(curatedThrifted!.textContent).not.toContain('Fresh classified product');
+    expect(curatedThrifted!.textContent).not.toContain('Brand new rental product');
+    expect(curatedThrifted!.querySelector('a[href="/thrifted"]')).not.toBeNull();
+    expect(productService.getFreshFindProducts().map((product) => product.id)).toEqual(['fresh-find']);
+
+    await act(async () => root.unmount());
+    container.remove();
+  });
+
+  it('homepage validates classified API rows before rendering either section', async () => {
+    productService.setProducts([]);
+    vi.spyOn(storefrontApi, 'getHomepage').mockResolvedValue({
+      chestPicks: [],
+      collections: {
+        readyToWear: [],
+        handbags: [],
+        freshFinds: [
+          { id: 'api-fresh', name: 'API Fresh Find', img: '/fresh.webp', price: '₹1,500', rawPrice: 150000, to: '/product/api-fresh', productType: 'Fresh Find' },
+          { id: 'wrong-fresh', name: 'Misclassified thrift', img: '/wrong.webp', price: '₹1,500', rawPrice: 150000, to: '/product/wrong', productType: 'Pre-Loved' },
+        ],
+        curatedThrifted: [
+          { id: 'api-thrift', name: 'API Pre-Loved', img: '/thrift.webp', price: '₹1,500', rawPrice: 150000, to: '/product/api-thrift', productType: 'Pre-Loved' },
+          { id: 'wrong-thrift', name: 'Misclassified fresh', img: '/wrong.webp', price: '₹1,500', rawPrice: 150000, to: '/product/wrong', productType: 'Fresh Find' },
+        ],
+        winter: [],
+      },
+      categoryTiles: [],
+      announcementText: '',
+      marqueePhrases: [],
+      siteSettings: {
+        storeAddress: '',
+        contactEmail: '',
+        contactPhone: '',
+        whatsappNumber: '',
+        contentVersion: 1,
+      },
+    } as never);
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <HomePage />
+        </MemoryRouter>,
+      );
+      await Promise.resolve();
+    });
+
+    const freshFinds = container.querySelector('#fresh-finds')!;
+    const curatedThrifted = container.querySelector('#curated-thrifted')!;
+    expect(freshFinds.textContent).toContain('API Fresh Find');
+    expect(freshFinds.textContent).not.toContain('Misclassified thrift');
+    expect(curatedThrifted.textContent).toContain('API Pre-Loved');
+    expect(curatedThrifted.textContent).not.toContain('Misclassified fresh');
+
+    await act(async () => root.unmount());
+    container.remove();
+  });
+
+  it('Fresh Finds catalog only lists Fresh Find products and retains the Brand New card badge', () => {
+    productService.setProducts([
+      makeProduct({ id: 'fresh', name: 'Fresh classified product', productType: 'Fresh Find' }),
+      makeProduct({ id: 'thrift', name: 'Pre-loved product', productType: 'Pre-Loved' }),
+      makeProduct({ id: 'rental', name: 'Rental product', productType: 'Rental' }),
+    ]);
+
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <NewArrivalsPage />
+      </MemoryRouter>,
+    );
+
+    expect(html).toContain('Fresh classified product');
+    expect(html).toContain('Brand New');
+    expect(html).not.toContain('Pre-loved product');
+    expect(html).not.toContain('Rental product');
   });
 
   it('CategoryListingPage renders empty state for an unknown category slug instead of full catalog', () => {

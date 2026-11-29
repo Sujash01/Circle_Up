@@ -31,7 +31,9 @@ describe('Follow-up Fixes: Low-Stock New Items Only & Rentals RBAC', () => {
     ];
 
     mockGetSupabaseAdminClient.mockReturnValue({
-      rpc: vi.fn().mockResolvedValue({ data: null, error: { message: 'rpc missing' } }),
+      rpc: vi.fn((name: string) => Promise.resolve(name === 'admin_get_financial_overview_metrics'
+        ? { data: { totalRevenuePaise: 0 }, error: null }
+        : { data: null, error: { message: 'rpc missing' } })),
       from: vi.fn((table: string) => ({
         select: vi.fn().mockResolvedValue({
           data: table === 'products' ? productRows : [],
@@ -49,16 +51,17 @@ describe('Follow-up Fixes: Low-Stock New Items Only & Rentals RBAC', () => {
     const mockFrom = vi.fn();
 
     mockGetSupabaseAdminClient.mockReturnValue({
-      rpc: vi.fn().mockResolvedValue({
-        data: {
-          liveProductsCount: 10,
-          lowStockCount: 1,
-          activeOrdersCount: 3,
-          totalRevenuePaise: 500000,
-          totalOrdersCount: 12,
-        },
-        error: null,
-      }),
+      rpc: vi.fn((name: string) => Promise.resolve(name === 'admin_get_financial_overview_metrics'
+        ? { data: { totalRevenuePaise: 500000 }, error: null }
+        : {
+          data: {
+            liveProductsCount: 10,
+            lowStockCount: 1,
+            activeOrdersCount: 3,
+            totalOrdersCount: 12,
+          },
+          error: null,
+        })),
       from: mockFrom,
     });
 

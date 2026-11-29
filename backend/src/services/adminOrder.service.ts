@@ -20,6 +20,10 @@ function normalizeOrderRef(value: string): string {
   return isUuid ? reference : reference.toUpperCase();
 }
 
+function normalizeSettlementReference(value: string): string {
+  return value.trim().replace(/\s+/gu, '').toUpperCase();
+}
+
 function mapOrder(row: OrderRow) {
   const rawItems = Array.isArray(row.order_items) ? row.order_items as OrderRow[] : [];
   return {
@@ -105,11 +109,33 @@ function raiseRpcError(error: { message?: string; code?: string; details?: strin
     'INVALID_RETURN_QUANTITY',
     'INVALID_ROUTING_ACTION',
     'ORDER_ITEM_NOT_FOUND',
+    'INVALID_PAYMENT_TRANSITION',
+    'PAYMENT_EVIDENCE_INSUFFICIENT',
+    'PAYMENT_REFERENCE_COLLISION',
+    'PAYMENT_EXCEEDS_OUTSTANDING',
+    'PAYMENT_RECONCILIATION_REQUIRED',
+    'REFUND_EXCEEDS_CONFIRMED_PAYMENT',
+    'REFUND_EXCEEDS_RETURN_VALUE',
+    'RETURN_NOT_FINANCIALLY_ELIGIBLE',
+    'REFUND_NOT_FOUND',
+    'REFUND_ALREADY_DECIDED',
+    'INVALID_REFUND_STATE',
+    'REFUND_EXCEEDS_CONFIRMED_PAYMENT',
+    'REFUND_ALREADY_SETTLED',
+    'SETTLEMENT_EVIDENCE_REQUIRED',
+    'REFUND_FAILURE_EVIDENCE_REQUIRED',
+    'CANCELLATION_REFUND_RECONCILIATION_REQUIRED',
   ]);
   if (badRequestCodes.has(code)) {
     throw new BadRequestError(message, code);
   }
-  if (['ORDER_CONFLICT', 'ORDER_INVENTORY_UNAVAILABLE', '23514'].includes(code)) {
+  if ([
+    'ORDER_CONFLICT',
+    'ORDER_INVENTORY_UNAVAILABLE',
+    'SETTLEMENT_REFERENCE_ALREADY_USED',
+    'MANUAL_RECONCILIATION_REQUIRED',
+    '23514',
+  ].includes(code)) {
     throw new ConflictError(
       code === '23514'
         ? 'Inventory integrity constraints prevented cancellation. No order or stock changes were committed; manual inventory review is required.'
@@ -120,7 +146,7 @@ function raiseRpcError(error: { message?: string; code?: string; details?: strin
   throw unavailable(message);
 }
 
-async function callOrderRpc(name: string, params: Record<string, unknown>): Promise<OrderRow> {
+async function callAdminRpc(name: string, params: Record<string, unknown>): Promise<unknown> {
   if (!isSupabaseConfigured()) throw unavailable('Supabase order storage is not configured.');
   let result;
   try {
@@ -134,9 +160,17 @@ async function callOrderRpc(name: string, params: Record<string, unknown>): Prom
     }
     raiseRpcError(result.error);
   }
-  const data = result.data as OrderRow | null;
+  const data: unknown = result.data;
   if (!data || typeof data !== 'object') throw unavailable('Supabase did not confirm the order operation.');
   return data;
+}
+
+async function callOrderRpc(name: string, params: Record<string, unknown>): Promise<OrderRow> {
+  const data = await callAdminRpc(name, params);
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    throw unavailable('Supabase did not return the expected order operation result.');
+  }
+  return data as OrderRow;
 }
 
 function auditArgs(actor: AdminSessionData, context: { ipAddress?: string; userAgent?: string }) {
@@ -277,7 +311,13 @@ export const adminOrderService = {
     orderRef: string,
     actor: AdminSessionData,
     auditContext: { ipAddress?: string; userAgent?: string },
-    options?: { utrNumber?: string; paymentProofUrl?: string; confirmedAmountPaise?: number },
+    options?: {
+      utrNumber?: string;
+      paymentProofUrl?: string;
+      confirmedAmountPaise?: number;
+      bankStatementConfirmed?: boolean;
+      verificationReason?: string;
+    },
   ) {
     const confirmedAmount = options?.confirmedAmountPaise;
     if (!confirmedAmount || !Number.isInteger(confirmedAmount) || confirmedAmount <= 0) {
@@ -288,12 +328,17 @@ export const adminOrderService = {
     if (!utr || utr.length < 6) {
       throw new BadRequestError('External bank transaction reference (UTR >= 6 chars) is mandatory for offline payment attestation.', 'VALIDATION_ERROR');
     }
+    if (options?.bankStatementConfirmed !== true || (options.verificationReason || '').trim().length < 10) {
+      throw new BadRequestError('Confirm the bank statement or cash receipt independently and provide a verification reason.', 'PAYMENT_EVIDENCE_INSUFFICIENT');
+    }
 
     const result = await callOrderRpc('admin_verify_order_payment', {
       p_order_ref: normalizeOrderRef(orderRef),
       p_utr_number: utr,
       p_payment_proof_url: options?.paymentProofUrl || null,
       p_confirmed_amount_paise: confirmedAmount,
+      p_bank_statement_confirmed: true,
+      p_verification_reason: options.verificationReason?.trim(),
       ...auditArgs(actor, auditContext),
     });
     const order = result.order as OrderRow | undefined;
@@ -301,46 +346,115 @@ export const adminOrderService = {
     return mapOrder({ ...order, order_items: result.order_items });
   },
 
-  async processRefund(
+  async requestRefund(
     orderRef: string,
     amountPaise: number,
     reason: string,
-    _routingAction?: 'RESTOCK' | 'DRY_CLEAN' | 'ALTERATION' | 'DISCARD',
-    actor?: AdminSessionData,
-    auditContext?: { ipAddress?: string; userAgent?: string },
-    options?: { idempotencyKey?: string; settlementReference?: string },
+    actor: AdminSessionData,
+    auditContext: { ipAddress?: string; userAgent?: string },
+    options: { idempotencyKey: string; sourceReturnId?: string },
   ) {
-    if (!actor) {
-      throw new BadRequestError('Admin authentication is required.', 'UNAUTHORIZED');
-    }
-    const idempotencyKey =
-      options?.idempotencyKey?.trim() ||
-      `ref_${normalizeOrderRef(orderRef)}_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
-
-    const result = await callOrderRpc('admin_process_order_refund', {
+    const result = await callOrderRpc('admin_request_order_refund', {
       p_order_ref: normalizeOrderRef(orderRef),
       p_amount_paise: amountPaise,
       p_reason: reason,
-      p_idempotency_key: idempotencyKey,
-      p_settlement_reference: options?.settlementReference?.trim() || null,
-      ...auditArgs(actor, auditContext || {}),
+      p_idempotency_key: options.idempotencyKey.trim(),
+      p_source_return_id: options.sourceReturnId || null,
+      ...auditArgs(actor, auditContext),
     });
-    const order = result.order as OrderRow | undefined;
-    if (!order) throw unavailable('Supabase did not return the refund result.');
-    const mapped = mapOrder({ ...order, order_items: result.order_items });
+    if (!result.refund) throw unavailable('Supabase did not return the refund request.');
+    return { refund: result.refund, idempotent: result.idempotent === true };
+  },
 
-    const cust = mapped.customer as unknown as { email?: string; name?: string };
-    void emailService.sendRefundConfirmation(
-      {
-        orderNumber: mapped.orderNumber,
-        customerEmail: cust?.email,
-        customerName: cust?.name,
+  async listFinancialOrders(search?: string) {
+    const data = await callAdminRpc('admin_list_financial_orders', {
+      p_search: search?.trim() || null,
+      p_limit: 100,
+    });
+    if (!Array.isArray(data)) throw unavailable('Supabase did not return financial order records.');
+    return data;
+  },
+
+  async getFinancialHistory(orderRef: string) {
+    return callOrderRpc('admin_get_order_financial_history', {
+      p_order_ref: normalizeOrderRef(orderRef),
+    });
+  },
+
+  async decideRefund(
+    refundId: string,
+    decision: 'APPROVE' | 'REJECT',
+    reason: string,
+    actor: AdminSessionData,
+    auditContext: { ipAddress?: string; userAgent?: string },
+  ) {
+    return callOrderRpc('admin_decide_order_refund', {
+      p_refund_id: refundId,
+      p_decision: decision,
+      p_reason: reason.trim(),
+      ...auditArgs(actor, auditContext),
+    });
+  },
+
+  async markRefundPendingSettlement(
+    refundId: string,
+    reason: string,
+    actor: AdminSessionData,
+    auditContext: { ipAddress?: string; userAgent?: string },
+  ) {
+    return callOrderRpc('admin_mark_refund_pending_settlement', {
+      p_refund_id: refundId,
+      p_reason: reason.trim(),
+      ...auditArgs(actor, auditContext),
+    });
+  },
+
+  async settleRefund(
+    refundId: string,
+    settlement: { settlementReference: string; evidenceReference: string; reason: string },
+    actor: AdminSessionData,
+    auditContext: { ipAddress?: string; userAgent?: string },
+  ) {
+    const result = await callOrderRpc('admin_settle_order_refund', {
+      p_refund_id: refundId,
+      p_settlement_reference: normalizeSettlementReference(settlement.settlementReference),
+      p_settlement_evidence: { evidenceReference: settlement.evidenceReference.trim(), type: 'MANUAL_SETTLEMENT' },
+      p_reason: settlement.reason.trim(),
+      ...auditArgs(actor, auditContext),
+    });
+    if (result.refund && result.idempotent !== true && result.order) {
+      const refund = result.refund as OrderRow;
+      const amount = Number(refund.amount_paise || 0);
+      const order = mapOrder(result.order as OrderRow);
+      void emailService.sendRefundConfirmation(
+        {
+          orderNumber: order.orderNumber,
+          customerEmail: typeof order.customer.email === 'string' ? order.customer.email : undefined,
+          customerName: typeof order.customer.name === 'string' ? order.customer.name : undefined,
+        },
+        amount,
+        settlement.reason.trim(),
+      ).catch(() => {});
+    }
+    return result;
+  },
+
+  async failRefund(
+    refundId: string,
+    failure: { reason: string; evidenceReference: string; verifiedNonExecution: true },
+    actor: AdminSessionData,
+    auditContext: { ipAddress?: string; userAgent?: string },
+  ) {
+    return callOrderRpc('admin_record_refund_failure', {
+      p_refund_id: refundId,
+      p_reason: failure.reason.trim(),
+      p_failure_evidence: {
+        evidenceReference: failure.evidenceReference.trim(),
+        verified_non_execution: failure.verifiedNonExecution,
+        type: 'MANUAL_SETTLEMENT_FAILURE',
       },
-      amountPaise,
-      reason
-    ).catch(() => { });
-
-    return { order: mapped, refund: result.refund };
+      ...auditArgs(actor, auditContext),
+    });
   },
 
   async recordReturnInspection(

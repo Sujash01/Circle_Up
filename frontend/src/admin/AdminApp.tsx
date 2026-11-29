@@ -13,6 +13,7 @@ const ProductsPage = lazy(() => import('./pages/ProductsPage'));
 const ProductFormPage = lazy(() => import('./pages/ProductFormPage'));
 const CollectionsPage = lazy(() => import('./pages/CollectionsPage'));
 const OrdersPage = lazy(() => import('./pages/OrdersPage'));
+const PaymentsPage = lazy(() => import('./pages/PaymentsPage'));
 const CustomersPage = lazy(() => import('./pages/CustomersPage'));
 const RentalsEventsPage = lazy(() => import('./pages/RentalsEventsPage'));
 const CouponsPage = lazy(() => import('./pages/CouponsPage'));
@@ -79,6 +80,7 @@ function ProtectedAdminRoutes() {
           <Route path="products/edit/:id" element={<RequirePermission permission="products:edit"><ProductFormPage /></RequirePermission>} />
           <Route path="collections" element={<RequirePermission permission="products:view"><CollectionsPage /></RequirePermission>} />
           <Route path="orders" element={<RequirePermission permission="orders:view"><OrdersPage /></RequirePermission>} />
+          <Route path="payments" element={<RequirePermission ownerOnly><PaymentsPage /></RequirePermission>} />
           <Route path="customers" element={<RequirePermission permission="customers:view"><CustomersPage /></RequirePermission>} />
           <Route path="rentals" element={<RequirePermission permission="rentals_events:view"><RentalsEventsPage /></RequirePermission>} />
           <Route path="rentals-events" element={<RequirePermission permission="rentals_events:view"><RentalsEventsPage /></RequirePermission>} />

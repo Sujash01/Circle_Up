@@ -14,6 +14,7 @@ export interface HomepagePayload {
     price: string;
     rawPrice: number;
     tag: string;
+    productType: 'Pre-Loved';
     bg: [string, string];
     img: string;
     to: string;
@@ -36,6 +37,24 @@ export interface HomepagePayload {
       rawPrice: number;
       to: string;
       category: string;
+    }>;
+    freshFinds: Array<{
+      id: string;
+      img: string;
+      name: string;
+      price: string;
+      rawPrice: number;
+      to: string;
+      productType: 'Fresh Find';
+    }>;
+    curatedThrifted: Array<{
+      id: string;
+      img: string;
+      name: string;
+      price: string;
+      rawPrice: number;
+      to: string;
+      productType: 'Pre-Loved';
     }>;
     winter: Array<{
       img: string;

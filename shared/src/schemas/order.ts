@@ -109,6 +109,7 @@ export const paymentMethodSchema = z.enum([
 
 export const paymentStatusSchema = z.enum([
   'PENDING',
+  'PARTIALLY_PAID',
   'PAID',
   'PARTIALLY_REFUNDED',
   'REFUNDED',

@@ -22,6 +22,62 @@ import type {
   StoreEvent,
 } from '@circleup/shared';
 
+export interface AdminFinancialOrder {
+  orderId: string;
+  orderNumber: string;
+  orderStatus: string;
+  paymentStatus: string;
+  paymentMethod: string;
+  orderValuePaise: number;
+  confirmedPaymentPaise: number;
+  outstandingAmountPaise: number;
+  unresolvedPaymentPaise: number;
+  refundObligationPaise: number;
+  settledRefundPaise: number;
+  netCollectedPaise: number;
+  manualReconciliationRequired: boolean;
+  customerName: string;
+  customerEmail: string;
+  payments: Array<{
+    id: string;
+    paymentId: string;
+    paymentMethod: string;
+    amountPaise: number;
+    status: string;
+    evidenceClass: string;
+    isUnresolved: boolean;
+    capturedAt: string | null;
+    verifiedAt: string | null;
+    evidence: Record<string, unknown> | null;
+    createdAt: string;
+  }>;
+  refunds: Array<{
+    id: string;
+    amountPaise: number;
+    reason: string;
+    status: string;
+    requestedBy: string | null;
+    requestedAt: string | null;
+    approvedBy: string | null;
+    approvalReason: string | null;
+    rejectedBy: string | null;
+    rejectionReason: string | null;
+    settledBy: string | null;
+    settlementReference: string | null;
+    settlementReason: string | null;
+    settlementEvidence: Record<string, unknown> | null;
+    settledAt: string | null;
+    sourceReturnId: string | null;
+    createdAt: string;
+  }>;
+  returns: Array<{
+    id: string;
+    inspectionStatus: string;
+    createdAt: string;
+    eligibleAmountPaise: number;
+  }>;
+}
+
 const CSRF_TOKEN_KEY = 'circleup_admin_csrf_token';
 const SETTINGS_OVERRIDES_KEY = 'circleup_site_settings_override';
 
@@ -386,13 +442,22 @@ export const adminApi = {
     }
   },
 
-  async markOrderPaymentReceived(id: string, options: { utrNumber?: string; paymentProofUrl?: string; confirmedAmountPaise: number }) {
+  async markOrderPaymentReceived(id: string, options: {
+    utrNumber: string;
+    paymentProofUrl?: string;
+    confirmedAmountPaise: number;
+    bankStatementConfirmed: true;
+    verificationReason: string;
+    password: string;
+  }) {
     try {
       const res = await adminClient.put<{ data: Order }>(`/orders/${id}/payment-status`, {
-        paymentStatus: 'PAID',
-        utrNumber: options?.utrNumber,
-        paymentProofUrl: options?.paymentProofUrl,
+        utrNumber: options.utrNumber,
+        paymentProofUrl: options.paymentProofUrl,
         confirmedAmountPaise: options.confirmedAmountPaise,
+        bankStatementConfirmed: options.bankStatementConfirmed,
+        verificationReason: options.verificationReason,
+        password: options.password,
       });
       return res.data.data;
     } catch (err) {
@@ -400,9 +465,81 @@ export const adminApi = {
     }
   },
 
-  async processOrderRefund(id: string, payload: { amountPaise: number; reason: string; routingAction?: string }) {
+  async getFinancialOrders(search?: string) {
     try {
-      const res = await adminClient.post<{ data: { order: Order; refund: unknown } }>(`/orders/${id}/refunds`, payload);
+      const res = await adminClient.get<{ data: AdminFinancialOrder[] }>('/financials', {
+        params: search?.trim() ? { search: search.trim() } : undefined,
+      });
+      return res.data.data;
+    } catch (err) {
+      throw normalizeApiError(err);
+    }
+  },
+
+  async getOrderFinancialHistory(id: string) {
+    try {
+      const res = await adminClient.get<{ data: AdminFinancialOrder }>(`/orders/${id}/financial-history`);
+      return res.data.data;
+    } catch (err) {
+      throw normalizeApiError(err);
+    }
+  },
+
+  async requestOrderRefund(id: string, payload: {
+    amountPaise: number;
+    reason: string;
+    idempotencyKey: string;
+    password: string;
+    sourceReturnId?: string;
+  }) {
+    try {
+      const res = await adminClient.post<{ data: { refund: unknown; idempotent: boolean } }>(`/orders/${id}/refunds`, payload);
+      return res.data.data;
+    } catch (err) {
+      throw normalizeApiError(err);
+    }
+  },
+
+  async decideRefund(id: string, payload: { decision: 'APPROVE' | 'REJECT'; reason: string; password: string }) {
+    try {
+      const res = await adminClient.post<{ data: unknown }>(`/refunds/${id}/decision`, payload);
+      return res.data.data;
+    } catch (err) {
+      throw normalizeApiError(err);
+    }
+  },
+
+  async markRefundPendingSettlement(id: string, payload: { reason: string; password: string }) {
+    try {
+      const res = await adminClient.post<{ data: unknown }>(`/refunds/${id}/settlement-pending`, payload);
+      return res.data.data;
+    } catch (err) {
+      throw normalizeApiError(err);
+    }
+  },
+
+  async settleRefund(id: string, payload: {
+    settlementReference: string;
+    evidenceReference: string;
+    reason: string;
+    password: string;
+  }) {
+    try {
+      const res = await adminClient.post<{ data: unknown }>(`/refunds/${id}/settlement`, payload);
+      return res.data.data;
+    } catch (err) {
+      throw normalizeApiError(err);
+    }
+  },
+
+  async failRefund(id: string, payload: {
+    reason: string;
+    evidenceReference: string;
+    verifiedNonExecution: true;
+    password: string;
+  }) {
+    try {
+      const res = await adminClient.post<{ data: unknown }>(`/refunds/${id}/failure`, payload);
       return res.data.data;
     } catch (err) {
       throw normalizeApiError(err);

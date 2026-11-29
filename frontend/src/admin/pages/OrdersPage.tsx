@@ -20,6 +20,7 @@ import { useAdminToast } from '../context/AdminToastContext';
 import { useAdminAuth } from '../context/AdminAuthContext';
 import { AdminTableSkeleton } from '../components/AdminSkeleton';
 import { PackingSlipModal } from '../components/PackingSlipModal';
+import type { AdminFinancialOrder } from '../services/adminApi';
 import type { Order, OrderStatus } from '@circleup/shared';
 import { adminCancelOrderSchema, formatPrice, ORDER_STATUS_TRANSITIONS } from '@circleup/shared';
 
@@ -109,7 +110,12 @@ export default function OrdersPage() {
   const [utrInput, setUtrInput] = useState('');
   const [paymentProofInput, setPaymentProofInput] = useState('');
   const [paymentAmountInput, setPaymentAmountInput] = useState('');
+  const [paymentVerificationReason, setPaymentVerificationReason] = useState('');
+  const [paymentVerificationPassword, setPaymentVerificationPassword] = useState('');
+  const [bankStatementConfirmed, setBankStatementConfirmed] = useState(false);
   const [verifyingPayment, setVerifyingPayment] = useState(false);
+  const [financialHistory, setFinancialHistory] = useState<AdminFinancialOrder | null>(null);
+  const [financialHistoryError, setFinancialHistoryError] = useState('');
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [cancelError, setCancelError] = useState('');
@@ -136,6 +142,21 @@ export default function OrdersPage() {
     }, 300);
     return () => clearTimeout(timer);
   }, [search]);
+
+  useEffect(() => {
+    let active = true;
+    setFinancialHistory(null);
+    setFinancialHistoryError('');
+    if (!selectedOrder?.id) return;
+    void adminApi.getOrderFinancialHistory(selectedOrder.id)
+      .then((history) => {
+        if (active) setFinancialHistory(history);
+      })
+      .catch((error: unknown) => {
+        if (active) setFinancialHistoryError(error instanceof Error ? error.message : 'Financial history is unavailable.');
+      });
+    return () => { active = false; };
+  }, [selectedOrder?.id]);
 
   const fetchOrders = useCallback(async () => {
     const requestId = ++fetchRequestRef.current;
@@ -188,30 +209,46 @@ export default function OrdersPage() {
     }
   };
 
-  const handleConfirmPaymentVerification = async (e: React.FormEvent) => {
+  const handleConfirmPaymentVerification = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!verifyPaymentOrder) return;
     const amount = Number(paymentAmountInput);
-    if (!Number.isSafeInteger(amount) || amount <= 0 || amount !== verifyPaymentOrder.totalAmount) {
-      showToast('error', 'Enter the received amount in paise. It must match the order total.');
+    if (!Number.isSafeInteger(amount) || amount <= 0) {
+      showToast('error', 'Enter the amount actually received as a positive integer in paise.');
+      return;
+    }
+    const formData = new FormData(e.currentTarget);
+    const password = String(formData.get('password') || '');
+    if (!bankStatementConfirmed || paymentVerificationReason.trim().length < 10 || !password) {
+      showToast('error', 'Confirm independent bank or cash verification, provide a reason, and re-enter your password.');
       return;
     }
     setVerifyingPayment(true);
     try {
       const updated = await adminApi.markOrderPaymentReceived(verifyPaymentOrder.id || '', {
-        utrNumber: utrInput.trim() || undefined,
+        utrNumber: utrInput.trim(),
         paymentProofUrl: paymentProofInput.trim() || undefined,
         confirmedAmountPaise: amount,
+        bankStatementConfirmed: true,
+        verificationReason: paymentVerificationReason.trim(),
+        password,
       });
       showToast('success', `Payment verified and recorded for ${updated.orderNumber}`);
       setOrders((prev) => prev.map((o) => (o.id === updated.id ? updated : o)));
       if (selectedOrder?.id === updated.id) {
         setSelectedOrder(updated);
       }
+      setPaymentVerificationPassword('');
+      setBankStatementConfirmed(false);
+      setPaymentVerificationReason('');
       setVerifyPaymentOrder(null);
+      void adminApi.getOrderFinancialHistory(updated.id || '')
+        .then(setFinancialHistory)
+        .catch(() => setFinancialHistoryError('Payment was recorded, but ledger history could not be refreshed.'));
     } catch (err: unknown) {
       showToast('error', err instanceof Error ? err.message : 'Failed to record payment verification.');
     } finally {
+      setPaymentVerificationPassword('');
       setVerifyingPayment(false);
     }
   };
@@ -238,9 +275,9 @@ export default function OrdersPage() {
       cancelDialog.current?.close();
       setCancelOpen(false);
       const message = {
-        CANCELLED: result.refundRequired ? 'Order cancelled. A refund still requires processing.' : 'Order cancelled.',
+        CANCELLED: result.refundRequired ? 'Order cancelled. A durable refund obligation is awaiting review in Payments & Refunds.' : 'Order cancelled.',
         RETURN_REVIEW: 'Return review recorded in Activity Log. Arrange the return before restocking or refunding.',
-        PAYMENT_REVIEW: 'Payment review recorded in Activity Log. Reconcile the payment before releasing stock.',
+        PAYMENT_REVIEW: 'Manual payment reconciliation is required. The order and inventory were not changed; review the Activity Log and ledger before retrying.',
         INVENTORY_REVIEW: 'Manual inventory review required: reservation evidence is incomplete. The order and stock were not changed; review the Activity Log before retrying.',
       }[result.outcome];
       showToast('success', message);
@@ -506,6 +543,16 @@ export default function OrdersPage() {
                   <span className="text-xs text-cocoa/70 font-medium">({selectedOrder.paymentMethod})</span>
                 </div>
                 {hasOutstandingRefund && <p className="text-xs font-semibold text-terracotta">Refund outstanding</p>}
+                {financialHistory && (
+                  <p className="text-xs text-cocoa/70">
+                    Confirmed {formatPrice(financialHistory.confirmedPaymentPaise)} · Outstanding {formatPrice(financialHistory.outstandingAmountPaise)}
+                  </p>
+                )}
+                {financialHistory?.manualReconciliationRequired && (
+                  <p role="status" className="text-xs font-semibold text-amber-800">
+                    Payment evidence requires manual reconciliation; unverified references are not counted as paid.
+                  </p>
+                )}
                 {selectedOrder.utrNumber && (
                   <p className="text-xs text-cocoa/80 font-mono">
                     <span className="text-cocoa/60 font-sans">UTR / Ref:</span> {selectedOrder.utrNumber}
@@ -520,7 +567,7 @@ export default function OrdersPage() {
                 )}
               </div>
 
-              {isOwner && selectedOrder.status !== 'CANCELLED' && selectedOrder.paymentStatus === 'PENDING' && ['WHATSAPP_UPI', 'CASH_ON_DELIVERY'].includes(selectedOrder.paymentMethod) && (
+              {isOwner && selectedOrder.status !== 'CANCELLED' && ['PENDING', 'PARTIALLY_PAID'].includes(selectedOrder.paymentStatus) && ['WHATSAPP_UPI', 'WHATSAPP_BANK_TRANSFER', 'CASH_ON_DELIVERY'].includes(selectedOrder.paymentMethod) && (
                 <button
                   type="button"
                   onClick={() => {
@@ -528,6 +575,9 @@ export default function OrdersPage() {
                     setUtrInput(selectedOrder.utrNumber || '');
                     setPaymentProofInput(selectedOrder.paymentProofUrl || '');
                     setPaymentAmountInput('');
+                    setPaymentVerificationReason('');
+                    setPaymentVerificationPassword('');
+                    setBankStatementConfirmed(false);
                   }}
                   className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-bold hover:bg-emerald-800 transition-colors shadow-sm"
                 >
@@ -535,6 +585,40 @@ export default function OrdersPage() {
                 </button>
               )}
             </div>
+
+            <section className="rounded-xl border border-border/80 bg-background p-4 space-y-3">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-cocoa">Payment & Refund History</h3>
+              {financialHistoryError && <p role="alert" className="text-xs text-destructive">{financialHistoryError}</p>}
+              {!financialHistory && !financialHistoryError && <p className="text-xs text-cocoa/60">Loading verified financial ledger…</p>}
+              {financialHistory && (
+                <>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[0.7rem]">
+                    <p>Order value: <strong>{formatPrice(financialHistory.orderValuePaise)}</strong></p>
+                    <p>Confirmed: <strong>{formatPrice(financialHistory.confirmedPaymentPaise)}</strong></p>
+                    <p>Outstanding: <strong>{formatPrice(financialHistory.outstandingAmountPaise)}</strong></p>
+                    <p>Refund obligation: <strong>{formatPrice(financialHistory.refundObligationPaise)}</strong></p>
+                    <p>Settled refunds: <strong>{formatPrice(financialHistory.settledRefundPaise)}</strong></p>
+                    <p>Net collected: <strong>{formatPrice(financialHistory.netCollectedPaise)}</strong></p>
+                  </div>
+                  {financialHistory.payments.map((payment) => (
+                    <div key={payment.id} className="rounded-lg border border-border bg-card p-3 text-xs">
+                      <p className="font-semibold">{payment.status} · {formatPrice(payment.amountPaise)} · {payment.paymentMethod}</p>
+                      <p className="mt-1 break-all text-cocoa/70">Reference: {payment.paymentId} · {payment.evidenceClass}{payment.isUnresolved ? ' · Needs reconciliation' : ''}</p>
+                    </div>
+                  ))}
+                  {financialHistory.refunds.map((refund) => (
+                    <div key={refund.id} className="rounded-lg border border-border bg-card p-3 text-xs">
+                      <p className="font-semibold">{refund.status} · {formatPrice(refund.amountPaise)}</p>
+                      <p className="mt-1 text-cocoa/70">{refund.reason}</p>
+                      {refund.settlementReference && <p className="mt-1 break-all text-cocoa/70">Settlement reference: {refund.settlementReference}</p>}
+                    </div>
+                  ))}
+                  {financialHistory.payments.length === 0 && financialHistory.refunds.length === 0 && (
+                    <p className="text-xs text-cocoa/60">No verified payment or refund ledger entries. Historical evidence may require manual reconciliation.</p>
+                  )}
+                </>
+              )}
+            </section>
 
             {/* Customer & Shipping Information */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -717,8 +801,11 @@ export default function OrdersPage() {
             </div>
 
             <form onSubmit={handleConfirmPaymentVerification} className="space-y-4">
+              <p className="text-xs text-cocoa/70">
+                A UTR or screenshot is not payment confirmation. Reconcile the bank statement or cash receipt independently. Partial payments are supported; the server enforces the remaining balance.
+              </p>
               <label className="block space-y-1 text-xs font-semibold">
-                <span>Confirmed amount received (paise)</span>
+                <span>Amount actually received (integer paise)</span>
                 <input type="number" min={1} step={1} required value={paymentAmountInput}
                   onChange={(event) => setPaymentAmountInput(event.target.value)}
                   className="w-full rounded-lg border border-border bg-background px-3 py-2" />
@@ -729,12 +816,36 @@ export default function OrdersPage() {
                 </label>
                 <input
                   type="text"
+                  required
+                  minLength={6}
                   value={utrInput}
                   onChange={(e) => setUtrInput(e.target.value)}
                   placeholder="e.g. 432819284712 (12-digit UPI UTR)"
                   className="w-full rounded-lg border border-border bg-background px-3 py-2 text-xs font-mono text-cocoa focus:border-primary focus:outline-none"
                 />
               </div>
+
+              <label className="flex items-start gap-2 text-xs">
+                <input type="checkbox" checked={bankStatementConfirmed}
+                  onChange={(event) => setBankStatementConfirmed(event.target.checked)}
+                  className="mt-0.5 accent-primary" />
+                <span>I independently confirmed this credit in the bank statement or confirmed cash receipt.</span>
+              </label>
+              <label className="block space-y-1 text-xs font-semibold">
+                <span>Verification reason</span>
+                <textarea required minLength={10} maxLength={1000} rows={2}
+                  value={paymentVerificationReason}
+                  onChange={(event) => setPaymentVerificationReason(event.target.value)}
+                  className="w-full rounded-lg border border-border bg-background px-3 py-2" />
+              </label>
+              <label className="block space-y-1 text-xs font-semibold">
+                <span>Administrator password</span>
+                <input name="password" type="password" required maxLength={256}
+                  value={paymentVerificationPassword}
+                  onChange={(event) => setPaymentVerificationPassword(event.target.value)}
+                  autoComplete="current-password"
+                  className="w-full rounded-lg border border-border bg-background px-3 py-2" />
+              </label>
 
               <div>
                 <label className="block text-xs font-semibold text-cocoa mb-1">
