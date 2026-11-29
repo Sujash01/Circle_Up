@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { CATEGORIES, CATEGORY_MAP } from '@/data/categories';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 import { apiClient } from '@/services/apiClient';
+import { clearStorefrontCache } from '@/services/storefrontApi';
 import {
   INVENTORY_CATEGORIES,
   extractCategoryCodeFromSerial,
@@ -166,6 +167,7 @@ let productCache: Product[] = [];
 
 // Listeners for catalog state updates
 const listeners = new Set<() => void>();
+let liveSyncPromise: Promise<void> | null = null;
 function notifyListeners() {
   listeners.forEach((fn) => fn());
 }
@@ -323,10 +325,7 @@ export const productService = {
    * so no demo products are displayed.
    */
   async initLiveSync(): Promise<void> {
-    const activeSync = (this as unknown as { _liveSyncPromise?: Promise<void> | null })._liveSyncPromise;
-    if (activeSync) {
-      return activeSync;
-    }
+    if (liveSyncPromise) return liveSyncPromise;
     const syncColumns =
       'id, serial_number, category_code, size_category, name, slug, description, price, original_price, compare_at_price, stock, images, sizes, variants, category, categories, category_label, subcategory, product_type, condition, gender, tags, featured, chest_pick, is_new_arrival, badge, status, created_at, updated_at';
 
@@ -394,12 +393,17 @@ export const productService = {
       } catch {
         // Offline fallback: retains current cache state
       } finally {
-        (this as unknown as { _liveSyncPromise?: Promise<void> | null })._liveSyncPromise = null;
+        liveSyncPromise = null;
       }
     })();
 
-    (this as unknown as { _liveSyncPromise?: Promise<void> | null })._liveSyncPromise = run;
+    liveSyncPromise = run;
     return run;
+  },
+
+  async refreshLiveSync(): Promise<void> {
+    if (liveSyncPromise) await liveSyncPromise;
+    await this.initLiveSync();
   },
 
   clearCatalog(): void {
@@ -495,29 +499,13 @@ export const productService = {
         return false;
       }
       if (brandNewOnly) {
-        const isBrandNew =
-          product.productType === 'Fresh Find' ||
-          product.productType === 'Handcrafted' ||
-          product.condition === 'Brand New' ||
-          product.condition === 'New With Tags' ||
-          product.condition === 'New Without Tags' ||
-          product.condition === 'Artisan Made';
+        const isBrandNew = product.productType === 'Fresh Find' || product.productType === 'Handcrafted';
         if (!isBrandNew) {
           return false;
         }
       }
       if (thriftedOnly) {
-        if (product.productType === 'Fresh Find') return false;
-        const isThrifted =
-          product.productType === 'Pre-Loved' ||
-          product.condition === 'Gently Used' ||
-          product.condition === 'Vintage Wear' ||
-          product.condition === 'Minor Defects' ||
-          product.category === 'thrifted-treasure' ||
-          Boolean(product.categories?.includes('thrifted-treasure')) ||
-          product.tags.some((t) =>
-            ['vintage', 'pre-loved', 'thrift', 'thrifted', 'treasure', 'one-of-a-kind'].includes(t.toLowerCase()),
-          );
+        const isThrifted = product.productType === 'Pre-Loved';
         if (!isThrifted) {
           return false;
         }
@@ -602,6 +590,14 @@ if (typeof window !== 'undefined') {
 
 // Initial live sync deferred after client hydration/idle (skipped during unit tests)
 if (typeof window !== 'undefined' && import.meta.env.MODE !== 'test') {
+  const refreshWhenVisible = () => {
+    if (document.visibilityState !== 'visible') return;
+    clearStorefrontCache();
+    void productService.refreshLiveSync();
+  };
+  window.addEventListener('focus', refreshWhenVisible);
+  document.addEventListener('visibilitychange', refreshWhenVisible);
+
   if ('requestIdleCallback' in window) {
     (window as unknown as { requestIdleCallback: (cb: () => void, opts?: { timeout: number }) => void }).requestIdleCallback(
       () => void productService.initLiveSync(),

@@ -112,13 +112,12 @@ describe('Phase 2 API Endpoints', () => {
     }
   });
   describe('GET /api/homepage & /api/v1/homepage', () => {
-    it('returns unified homepage payload with cache headers', async () => {
+    it('returns unified homepage payload without caching live catalog data', async () => {
       const res = await request(app).get('/api/homepage');
 
       expect(res.status).toBe(200);
       expect(res.body.success).toBe(true);
-      expect(res.headers['cache-control']).toContain('max-age=60');
-      expect(res.headers['cache-control']).toContain('stale-while-revalidate=300');
+      expect(res.headers['cache-control']).toContain('no-store');
 
       const data = res.body.data;
       expect(data).toHaveProperty('chestPicks');

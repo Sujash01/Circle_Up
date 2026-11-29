@@ -31,7 +31,7 @@ export function ThriftedTreasurePage() {
   // Show only non-clothing Thrifted Treasure items (exclude tagged apparel from clothing rails)
   const allTreasures = useMemo(() => {
     void catalogVersion;
-    const base = productService.queryProducts({
+    const base = productService.getThriftedProducts({
       category: 'thrifted-treasure',
       sort,
     });

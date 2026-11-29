@@ -77,10 +77,15 @@ interface CacheEntry<T> {
 
 const swrCache = new Map<string, CacheEntry<unknown>>();
 const inFlightRequests = new Map<string, Promise<unknown>>();
+let cacheGeneration = 0;
 
 export function clearStorefrontCache() {
+  cacheGeneration += 1;
   swrCache.clear();
   inFlightRequests.clear();
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('circleup:storefront-invalidated'));
+  }
 }
 
 function withCallerSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
@@ -129,6 +134,7 @@ async function fetchWithSwr<T>(
   const cacheKey = `${url}?${new URLSearchParams(params as Record<string, string>).toString()}`;
   const now = Date.now();
   const cached = swrCache.get(cacheKey) as CacheEntry<T> | undefined;
+  const requestGeneration = cacheGeneration;
 
   // 1. Return immediate cache if within freshness window
   if (cached && now - cached.timestamp < cached.maxAgeMs) {
@@ -147,12 +153,14 @@ async function fetchWithSwr<T>(
         throw new Error('Invalid JSON API response shape');
       }
       const data = res.data.data;
-      swrCache.set(cacheKey, {
-        data,
-        timestamp: Date.now(),
-        maxAgeMs,
-        staleWhileRevalidateMs: staleMs,
-      });
+      if (requestGeneration === cacheGeneration) {
+        swrCache.set(cacheKey, {
+          data,
+          timestamp: Date.now(),
+          maxAgeMs,
+          staleWhileRevalidateMs: staleMs,
+        });
+      }
       return data;
     } catch (err) {
       if (axios.isCancel(err) || (err as { name?: string }).name === 'CanceledError') {

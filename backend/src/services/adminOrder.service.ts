@@ -60,16 +60,29 @@ function mapOrder(row: OrderRow) {
   };
 }
 
-function raiseRpcError(error: { message?: string; code?: string }): never {
+function raiseRpcError(error: { message?: string; code?: string; details?: string; hint?: string }): never {
   let payload: { code?: string; message?: string } = {};
   try {
-    const start = error.message?.indexOf('{') ?? -1;
-    const end = error.message?.lastIndexOf('}') ?? -1;
-    if (start >= 0 && end > start) payload = JSON.parse(error.message!.slice(start, end + 1)) as typeof payload;
+    const raw = [error.message, error.details].filter(Boolean).join('\n');
+    const start = raw.indexOf('{');
+    const end = raw.lastIndexOf('}');
+    if (start >= 0 && end > start) payload = JSON.parse(raw.slice(start, end + 1)) as typeof payload;
   } catch { /* use the generic storage error below */ }
 
-  const code = payload.code || 'DATABASE_UNAVAILABLE';
+  const code = payload.code || error.code || 'DATABASE_UNAVAILABLE';
   const message = payload.message || 'Order operation could not be completed.';
+  if (['PGRST202', 'PGRST203', '42883'].includes(code)) {
+    throw new ServiceUnavailableError(
+      'The order operation RPC is missing, ambiguous, or stale in Supabase’s schema cache. No order changes were committed. Ask an owner to apply the approved RPC patch and refresh the schema cache.',
+      'ORDER_RPC_UNAVAILABLE',
+    );
+  }
+  if (code === '42501') {
+    throw new ForbiddenError(
+      'Supabase denied the server’s authorized order operation. No order or inventory changes were committed.',
+      'DATABASE_PERMISSION_DENIED',
+    );
+  }
   if (code === 'FORBIDDEN') throw new ForbiddenError(message, code);
   if (code === 'ORDER_NOT_FOUND') throw new NotFoundError(message, code);
   const badRequestCodes = new Set([
@@ -96,7 +109,14 @@ function raiseRpcError(error: { message?: string; code?: string }): never {
   if (badRequestCodes.has(code)) {
     throw new BadRequestError(message, code);
   }
-  if (['ORDER_CONFLICT', 'ORDER_INVENTORY_UNAVAILABLE'].includes(code)) throw new ConflictError(message, code);
+  if (['ORDER_CONFLICT', 'ORDER_INVENTORY_UNAVAILABLE', '23514'].includes(code)) {
+    throw new ConflictError(
+      code === '23514'
+        ? 'Inventory integrity constraints prevented cancellation. No order or stock changes were committed; manual inventory review is required.'
+        : message,
+      code === '23514' ? 'INVENTORY_INTEGRITY_CONFLICT' : code,
+    );
+  }
   throw unavailable(message);
 }
 

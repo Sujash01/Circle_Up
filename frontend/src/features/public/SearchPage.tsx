@@ -11,7 +11,10 @@ export function SearchPage() {
   const catalogVersion = useCatalogVersion();
 
   const results = useMemo(
-    () => productService.queryProducts({ search: query, sort }),
+    () => {
+      void catalogVersion;
+      return productService.queryProducts({ search: query, sort });
+    },
     [query, sort, catalogVersion],
   );
 

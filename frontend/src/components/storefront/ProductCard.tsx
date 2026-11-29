@@ -90,6 +90,12 @@ export function ProductCard({
           />
         )}
 
+        {product.productType === 'Fresh Find' && (
+          <span aria-label="Brand New product" className="absolute left-3 top-3 rounded-full border border-primary/25 bg-primary/10 px-2.5 py-1 text-[0.65rem] font-bold uppercase tracking-wider text-primary shadow-xs">
+            Brand New
+          </span>
+        )}
+
         {statusMeta && statusMeta.code !== 'AVAILABLE' && (
           <span
             style={{

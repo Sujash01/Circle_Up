@@ -97,6 +97,7 @@ describe('ProductDetailPage Image Presentation', () => {
     expect(mainImg?.parentElement?.className).toContain('rounded-2xl');
     expect(container.innerHTML).not.toContain('wavy-oval');
     expect(container.innerHTML).not.toContain('shape-arch');
+    expect(container.querySelector('[aria-label="Brand New product"]')).toBeNull();
 
     const thumb2 = container.querySelector('button[aria-label="View image 2"]') as HTMLButtonElement | null;
     expect(thumb2).not.toBeNull();
@@ -114,6 +115,29 @@ describe('ProductDetailPage Image Presentation', () => {
       root.unmount();
     });
     container.remove();
+  });
+
+  it('shows the Brand New badge on details from the persisted Fresh Find classification', async () => {
+    mockProduct.productType = 'Fresh Find';
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/product/crimson-evening-gown']}>
+          <Routes>
+            <Route path="/product/:slug" element={<ProductDetailPage />} />
+          </Routes>
+        </MemoryRouter>,
+      );
+      await Promise.resolve();
+    });
+
+    expect(container.querySelector('[aria-label="Brand New product"]')?.textContent).toBe('Brand New');
+    act(() => root.unmount());
+    container.remove();
+    mockProduct.productType = 'Pre-Loved';
   });
 
   it('does not crash with React Error #31 when product.measurements is an object ({} or key/value map)', async () => {

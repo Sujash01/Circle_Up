@@ -25,7 +25,15 @@ vi.mock('../src/admin/context/AdminToastContext', () => ({
   }),
 }));
 
+vi.mock('../src/context/StoreContext', () => ({
+  useStore: () => ({
+    isWishlisted: () => false,
+    toggleWishlist: vi.fn(),
+  }),
+}));
+
 import { ProductFormPage } from '../src/admin/pages/ProductFormPage';
+import { ProductCard } from '../src/components/storefront/ProductCard';
 
 const makeProduct = (overrides: Partial<Product> = {}): Product => ({
   id: 'p-1',
@@ -65,6 +73,7 @@ describe('Multi-category storefront & CRM + Brand New condition', () => {
       id: 'unisex-1',
       category: 'mens-upperwear',
       categories: ['mens-upperwear', 'womens-upperwear'],
+      productType: 'Fresh Find',
       condition: 'Brand New',
     });
     const legacySingle = makeProduct({
@@ -142,9 +151,32 @@ describe('Multi-category storefront & CRM + Brand New condition', () => {
   it('keeps freshly created Brand New and Thrifted classifications in their own storefront sections', () => {
     productService.setProducts([
       makeProduct({ id: 'new', productType: 'Fresh Find', condition: 'Brand New' }),
-      makeProduct({ id: 'thrift', productType: 'Pre-Loved', condition: 'Mint', isNewArrival: true }),
+      makeProduct({ id: 'thrift', productType: 'Pre-Loved', condition: 'Brand New', isNewArrival: true }),
     ]);
     expect(productService.getBrandNewProducts().map(({ id }) => id)).toEqual(['new']);
     expect(productService.getThriftedProducts().map(({ id }) => id)).toEqual(['thrift']);
+  });
+
+  it('renders the Brand New card badge only for persisted Fresh Find classification', async () => {
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <ProductCard product={makeProduct({ productType: 'Fresh Find', condition: 'Mint' })} />
+        </MemoryRouter>,
+      );
+    });
+    expect(host.querySelector('[aria-label="Brand New product"]')?.textContent).toBe('Brand New');
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <ProductCard product={makeProduct({ productType: 'Pre-Loved', condition: 'Brand New' })} />
+        </MemoryRouter>,
+      );
+    });
+    expect(host.querySelector('[aria-label="Brand New product"]')).toBeNull();
+    act(() => root.unmount());
   });
 });

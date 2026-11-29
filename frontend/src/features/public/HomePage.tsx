@@ -700,6 +700,12 @@ export function HomePage() {
   const [homepageReloadTick, setHomepageReloadTick] = useState(0);
 
   useEffect(() => {
+    const invalidateHomepage = () => setHomepageReloadTick((tick) => tick + 1);
+    window.addEventListener('circleup:storefront-invalidated', invalidateHomepage);
+    return () => window.removeEventListener('circleup:storefront-invalidated', invalidateHomepage);
+  }, []);
+
+  useEffect(() => {
     let active = true;
     const ac = new AbortController();
     setHomepageError(false);

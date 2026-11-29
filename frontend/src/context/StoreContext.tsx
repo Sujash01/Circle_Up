@@ -67,10 +67,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const totals = useMemo(() => cartService.calculateTotals(cart), [cart]);
 
   const wishlistProducts = useMemo(
-    () =>
-      wishlistIds
+    () => {
+      void catalogVersion;
+      return wishlistIds
         .map((id) => productService.getProductById(id))
-        .filter((item): item is Product => Boolean(item)),
+        .filter((item): item is Product => Boolean(item));
+    },
     [wishlistIds, catalogVersion],
   );
 

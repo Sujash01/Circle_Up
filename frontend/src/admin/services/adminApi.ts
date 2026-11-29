@@ -1,6 +1,7 @@
 import axios, { type AxiosInstance } from 'axios';
 import { normalizeApiError } from '@/services/apiClient';
 import { clearStorefrontCache } from '@/services/storefrontApi';
+import { productService } from '@/services/productService';
 import type {
   AdminUser,
   AdminInquiry,
@@ -23,6 +24,11 @@ import type {
 
 const CSRF_TOKEN_KEY = 'circleup_admin_csrf_token';
 const SETTINGS_OVERRIDES_KEY = 'circleup_site_settings_override';
+
+function refreshCatalogAfterWrite() {
+  clearStorefrontCache();
+  void productService.refreshLiveSync();
+}
 
 let currentCsrfToken = typeof window !== 'undefined' ? (localStorage.getItem(CSRF_TOKEN_KEY) || '') : '';
 
@@ -283,7 +289,7 @@ export const adminApi = {
   async createProduct(data: AdminProductFormValues) {
     try {
       const res = await adminClient.post<{ data: Product }>('/products', data);
-      clearStorefrontCache();
+      refreshCatalogAfterWrite();
       return res.data.data;
     } catch (err) {
       throw normalizeApiError(err);
@@ -293,7 +299,7 @@ export const adminApi = {
   async updateProduct(id: string, data: Partial<AdminProductFormValues>) {
     try {
       const res = await adminClient.put<{ data: Product }>(`/products/${id}`, data);
-      clearStorefrontCache();
+      refreshCatalogAfterWrite();
       return res.data.data;
     } catch (err) {
       throw normalizeApiError(err);
@@ -303,7 +309,7 @@ export const adminApi = {
   async duplicateProduct(id: string) {
     try {
       const res = await adminClient.post<{ data: Product }>(`/products/${id}/duplicate`);
-      clearStorefrontCache();
+      refreshCatalogAfterWrite();
       return res.data.data;
     } catch (err) {
       throw normalizeApiError(err);
@@ -313,7 +319,7 @@ export const adminApi = {
   async bulkAction(action: 'publish' | 'unpublish' | 'archive' | 'changeCategory' | 'delete', ids: string[], payload?: { category?: string }) {
     try {
       const res = await adminClient.post('/products/bulk', { action, ids, payload });
-      clearStorefrontCache();
+      refreshCatalogAfterWrite();
       return res.data;
     } catch (err) {
       throw normalizeApiError(err);
@@ -323,7 +329,7 @@ export const adminApi = {
   async softDeleteProduct(id: string) {
     try {
       const res = await adminClient.delete(`/products/${id}`);
-      clearStorefrontCache();
+      refreshCatalogAfterWrite();
       return res.data;
     } catch (err) {
       throw normalizeApiError(err);
@@ -333,7 +339,7 @@ export const adminApi = {
   async restoreProduct(id: string) {
     try {
       const res = await adminClient.post(`/products/${id}/restore`);
-      clearStorefrontCache();
+      refreshCatalogAfterWrite();
       return res.data;
     } catch (err) {
       throw normalizeApiError(err);
@@ -343,7 +349,7 @@ export const adminApi = {
   async permanentDeleteProduct(id: string) {
     try {
       const res = await adminClient.delete(`/products/${id}/permanent`);
-      clearStorefrontCache();
+      refreshCatalogAfterWrite();
       return res.data;
     } catch (err) {
       throw normalizeApiError(err);
@@ -356,7 +362,6 @@ export const adminApi = {
       const res = await adminClient.post<{ data: {
         order: Order; outcome: AdminCancellationOutcome; refundRequired: boolean;
       } }>(`/orders/${id}/cancel`, input);
-      clearStorefrontCache();
       return res.data.data;
     } catch (err) { throw normalizeApiError(err); }
   },

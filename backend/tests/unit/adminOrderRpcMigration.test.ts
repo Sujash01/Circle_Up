@@ -4,6 +4,8 @@ import { describe, expect, it } from 'vitest';
 
 const migration = readFileSync(resolve(process.cwd(), '../supabase/migrations/20261130_admin_order_operations.sql'), 'utf8');
 const statusPreservationMigration = readFileSync(resolve(process.cwd(), '../supabase/migrations/20261201000000_preserve_catalog_status_on_order_cancel.sql'), 'utf8');
+const productionInventoryPatch = readFileSync(resolve(process.cwd(), '../supabase/patches/production_inventory_transaction_integrity.sql'), 'utf8');
+const cancellationRpcPatch = readFileSync(resolve(process.cwd(), '../supabase/patches/production_order_cancellation_rpc_resolution.sql'), 'utf8');
 const adminOrderService = readFileSync(resolve(process.cwd(), 'src/services/adminOrder.service.ts'), 'utf8');
 const orderService = readFileSync(resolve(process.cwd(), 'src/modules/orders/order.service.ts'), 'utf8');
 
@@ -26,6 +28,17 @@ describe('Supabase admin order operation migration', () => {
   it('restores stock without republishing products that are archived or otherwise unavailable', () => {
     expect(statusPreservationMigration).toContain("status = case when p.status = 'SOLD_OUT' then 'ACTIVE' else p.status end");
     expect(statusPreservationMigration).not.toContain("status = 'ACTIVE'");
+  });
+
+  it('keeps the production cancellation RPC signature, service-role grant, and legacy overload private', () => {
+    expect(productionInventoryPatch).toContain('create or replace function public.admin_cancel_order(');
+    expect(productionInventoryPatch).toContain('p_order_ref text, p_reason text, p_actor_id uuid, p_ip_address text default null');
+    expect(productionInventoryPatch).toContain('grant execute on function public.admin_cancel_order(text,text,uuid,text) to service_role');
+    expect(cancellationRpcPatch).toContain("to_regprocedure('public.admin_cancel_order(text,text,uuid,text)')");
+    expect(cancellationRpcPatch).toContain("drop function public.admin_cancel_order(text,text,text,text)");
+    expect(cancellationRpcPatch).toContain("notify pgrst, 'reload schema'");
+    expect(adminOrderService).toContain("p_actor_id: actor.userId");
+    expect(adminOrderService).toContain("p_ip_address: ipAddress || null");
   });
 
   it('writes required payment audit data in the same RPC transaction', () => {

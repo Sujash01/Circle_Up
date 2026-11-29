@@ -241,7 +241,7 @@ export default function OrdersPage() {
         CANCELLED: result.refundRequired ? 'Order cancelled. A refund still requires processing.' : 'Order cancelled.',
         RETURN_REVIEW: 'Return review recorded in Activity Log. Arrange the return before restocking or refunding.',
         PAYMENT_REVIEW: 'Payment review recorded in Activity Log. Reconcile the payment before releasing stock.',
-        INVENTORY_REVIEW: 'Inventory review recorded in Activity Log. The order and stock await reconciliation.',
+        INVENTORY_REVIEW: 'Manual inventory review required: reservation evidence is incomplete. The order and stock were not changed; review the Activity Log before retrying.',
       }[result.outcome];
       showToast('success', message);
       void fetchOrders();

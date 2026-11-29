@@ -57,6 +57,7 @@ export function ProductDetailPage() {
 
     let active = true;
     const ac = new AbortController();
+    setAsyncProduct(null);
     setIsFetchingProduct(true);
     setFetchError(false);
     storefrontApi
@@ -429,6 +430,11 @@ export function ProductDetailPage() {
 
               {/* Exact spreadsheet inventory status pill */}
               <div className="flex items-center gap-2">
+                {product.productType === 'Fresh Find' && (
+                  <span aria-label="Brand New product" className="rounded-full border border-primary/25 bg-primary/10 px-2.5 py-0.5 text-[0.7rem] font-semibold tracking-wide text-primary">
+                    Brand New
+                  </span>
+                )}
                 <span
                   style={{
                     backgroundColor: invStatus.bgColor,

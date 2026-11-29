@@ -695,7 +695,9 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
       showToast(
         cleanupFailed
           ? `Product ${name} saved. Some unused images could not be removed.`
-          : isEditing ? `Product ${name} updated successfully.` : `Thrift piece ${name} added to catalog.`,
+          : isEditing
+            ? `Product ${name} updated successfully.`
+            : `${creationKind === 'brand-new' ? 'Brand new product' : 'Thrift piece'} ${name} added to catalog.`,
         cleanupFailed ? 'info' : 'success',
       );
       try {
