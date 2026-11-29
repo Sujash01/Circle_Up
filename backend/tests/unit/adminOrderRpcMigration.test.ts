@@ -49,7 +49,9 @@ describe('Supabase admin order operation migration', () => {
     expect(cancellationReconciliationPatch).toContain("grant execute on function public.admin_reconcile_cancellation_inventory(text,text,text,boolean,uuid,text)");
     expect(cancellationReconciliationPatch).toContain("'cancel-reconcile:' || v_order.id::text || ':' || v_item.order_item_id::text");
     expect(cancellationReconciliationPatch).toContain('inventory_cancellation_reconciliation_valid');
-    expect(cancellationReconciliationPatch).toContain('inventory_restore_order_coupon_quota');
+    expect(cancellationReconciliationPatch).toContain('left join public.products p on p.id = oi.product_id');
+    expect(cancellationReconciliationPatch).toMatch(/select oi\.product_id from public\.order_items oi[^;]*for update;\s*v_review := public\.admin_get_cancellation_review/);
+    expect(cancellationReconciliationPatch).not.toMatch(/coupon|quota/i);
     expect(cancellationReconciliationPatch).toContain('CANCELLATION_INVENTORY_REVIEW_NOT_ELIGIBLE');
     expect(cancellationReconciliationPatch).not.toMatch(/insert\s+into\s+public\.inventory_reservations/i);
     expect(adminOrderController).toContain('reauthenticateOwner(actor, parsed.data.password)');
