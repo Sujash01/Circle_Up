@@ -6,7 +6,10 @@ const migration = readFileSync(resolve(process.cwd(), '../supabase/migrations/20
 const statusPreservationMigration = readFileSync(resolve(process.cwd(), '../supabase/migrations/20261201000000_preserve_catalog_status_on_order_cancel.sql'), 'utf8');
 const productionInventoryPatch = readFileSync(resolve(process.cwd(), '../supabase/patches/production_inventory_transaction_integrity.sql'), 'utf8');
 const cancellationRpcPatch = readFileSync(resolve(process.cwd(), '../supabase/patches/production_order_cancellation_rpc_resolution.sql'), 'utf8');
+const cancellationReconciliationPatch = readFileSync(resolve(process.cwd(), '../supabase/patches/production_order_cancellation_reconciliation.sql'), 'utf8');
 const adminOrderService = readFileSync(resolve(process.cwd(), 'src/services/adminOrder.service.ts'), 'utf8');
+const adminOrderController = readFileSync(resolve(process.cwd(), 'src/controllers/admin/adminOrder.controller.ts'), 'utf8');
+const adminRoutes = readFileSync(resolve(process.cwd(), 'src/routes/admin/admin.routes.ts'), 'utf8');
 const orderService = readFileSync(resolve(process.cwd(), 'src/modules/orders/order.service.ts'), 'utf8');
 
 describe('Supabase admin order operation migration', () => {
@@ -39,6 +42,20 @@ describe('Supabase admin order operation migration', () => {
     expect(cancellationRpcPatch).toContain("notify pgrst, 'reload schema'");
     expect(adminOrderService).toContain("p_actor_id: actor.userId");
     expect(adminOrderService).toContain("p_ip_address: ipAddress || null");
+  });
+
+  it('records historical cancellation decisions atomically without inventing reservation evidence', () => {
+    expect(cancellationReconciliationPatch).toContain("create or replace function public.admin_reconcile_cancellation_inventory(");
+    expect(cancellationReconciliationPatch).toContain("grant execute on function public.admin_reconcile_cancellation_inventory(text,text,text,boolean,uuid,text)");
+    expect(cancellationReconciliationPatch).toContain("'cancel-reconcile:' || v_order.id::text || ':' || v_item.order_item_id::text");
+    expect(cancellationReconciliationPatch).toContain('inventory_cancellation_reconciliation_valid');
+    expect(cancellationReconciliationPatch).toContain('inventory_restore_order_coupon_quota');
+    expect(cancellationReconciliationPatch).toContain('CANCELLATION_INVENTORY_REVIEW_NOT_ELIGIBLE');
+    expect(cancellationReconciliationPatch).not.toMatch(/insert\s+into\s+public\.inventory_reservations/i);
+    expect(adminOrderController).toContain('reauthenticateOwner(actor, parsed.data.password)');
+    expect(adminRoutes).toMatch(/orders\/:id\/cancel\/reconcile[\s\S]*requireAdminAuth\('owner'\)[\s\S]*verifyAdminCsrf[\s\S]*adminOrderReauthenticationLimiter/);
+    expect(adminOrderService).toContain("'admin_get_cancellation_review'");
+    expect(adminOrderService).toContain("'admin_reconcile_cancellation_inventory'");
   });
 
   it('writes required payment audit data in the same RPC transaction', () => {

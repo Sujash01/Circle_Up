@@ -84,6 +84,8 @@ adminRouter.get('/orders/reconciliation', requireAdminAuth('owner'), adminOrderC
 adminRouter.get('/orders', requireAdminAuth('orders:view'), adminOrderController.list);
 adminRouter.post('/orders/:id/cancel', requireAdminAuth('owner'), verifyAdminCsrf,
   adminOrderReauthenticationLimiter, adminOrderController.cancel);
+adminRouter.post('/orders/:id/cancel/reconcile', requireAdminAuth('owner'), verifyAdminCsrf,
+  adminOrderReauthenticationLimiter, adminOrderController.reconcileCancellation);
 adminRouter.put(
   '/orders/:id/status',
   requireAdminAuth('orders:manage'),

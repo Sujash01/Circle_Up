@@ -8,6 +8,8 @@ import type {
   AdminInquiryUpdate,
   AdminCancelOrderInput,
   AdminCancellationOutcome,
+  AdminCancellationInventoryReview,
+  AdminCancellationReconciliationInput,
   AdminRentalBooking,
   RentalBookingStatus,
   PaginationMeta,
@@ -416,8 +418,25 @@ export const adminApi = {
   async cancelOrder(id: string, input: AdminCancelOrderInput) {
     try {
       const res = await adminClient.post<{ data: {
-        order: Order; outcome: AdminCancellationOutcome; refundRequired: boolean;
+        order: Order;
+        outcome: AdminCancellationOutcome;
+        refundRequired: boolean;
+        restoredItemsCount: number;
+        inventoryReview: AdminCancellationInventoryReview | null;
       } }>(`/orders/${id}/cancel`, input);
+      return res.data.data;
+    } catch (err) { throw normalizeApiError(err); }
+  },
+  async reconcileCancellation(id: string, input: AdminCancellationReconciliationInput) {
+    try {
+      const res = await adminClient.post<{ data: {
+        order: Order;
+        outcome: AdminCancellationOutcome;
+        refundRequired: boolean;
+        restoredItemsCount: number;
+        inventoryDecision: 'RESTORE_STOCK' | 'NO_STOCK_CHANGE' | null;
+        idempotent: boolean;
+      } }>(`/orders/${id}/cancel/reconcile`, input);
       return res.data.data;
     } catch (err) { throw normalizeApiError(err); }
   },

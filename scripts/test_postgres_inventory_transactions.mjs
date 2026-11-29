@@ -24,6 +24,7 @@ const historicalDiscountOrder = '10000000-0000-0000-0000-000000000006';
 const historicalDiscountReturn = '10000000-0000-0000-0000-000000000007';
 const patch = 'supabase/patches/production_inventory_transaction_integrity.sql';
 const financialPatch = 'supabase/patches/production_payment_refund_integrity.sql';
+const cancellationReconciliationPatch = 'supabase/patches/production_order_cancellation_reconciliation.sql';
 const quote = (value) => "'" + String(value).replaceAll("'", "''") + "'";
 const serviceRole = "set request.jwt.claim.role = 'service_role'; set role service_role;";
 
@@ -256,6 +257,8 @@ async function runTests() {
 
 async function runFinancialTests() {
   await command(db, '-f', financialPatch);
+  await command(db, '-f', cancellationReconciliationPatch);
+  await command(db, '-f', cancellationReconciliationPatch);
   const ownerEmail = 'owner@example.test';
   const rpcArgs = (actorRole = 'owner') => [
     quote(owner), quote(ownerEmail), quote(actorRole), 'null', 'null',
@@ -298,6 +301,12 @@ async function runFinancialTests() {
   const orderTotal = (order) => sql('select total_amount from public.orders where id = ' + orderId(order) + ';')
     .then(Number);
   const payInFull = async (order, reference) => recordPayment(order, reference, await orderTotal(order));
+  const reconcileCancellation = (order, decision, reason, confirmed = true) => json(
+    'select public.admin_reconcile_cancellation_inventory('
+    + [quote(order.id), quote(decision), quote(reason), confirmed ? 'true' : 'false',
+      quote(owner) + '::uuid', 'null'].join(', ')
+    + ');',
+  );
 
   const historicalOrderRef = { id: historicalDiscountOrder };
   await recordPayment(historicalOrderRef, 'FIN-HISTORICAL-DISCOUNT-01', 180000);
@@ -456,6 +465,20 @@ async function runFinancialTests() {
   assert.equal(await sql("select count(*) from public.inventory_movements where order_id = "
     + orderId(cancelOrder) + " and movement_type = 'RELEASE';"), '1');
 
+  await seed('FIN-COUPON-AUTO', [3]);
+  await sql("insert into public.coupons (code,description,discount_type,discount_value,usage_limit) values "
+    + "('CANCEL-AUTO','Automatic cancellation quota restoration','FIXED',1000,5);");
+  const couponAutoOrder = await checkout('financial-coupon-auto-cancel',
+    [line('FIN-COUPON-AUTO', 'FIN-COUPON-AUTO-0')], 'WHATSAPP_UPI', 'CANCEL-AUTO');
+  assert.equal(await sql("select usage_count from public.coupons where code = 'CANCEL-AUTO';"), '1');
+  assert.equal((await cancel(couponAutoOrder.id)).outcome, 'CANCELLED');
+  await cancel(couponAutoOrder.id);
+  assert.equal(await sql("select usage_count from public.coupons where code = 'CANCEL-AUTO';"), '0');
+  assert.equal(await sql("select redemption_status from public.coupon_redemptions where order_id = "
+    + orderId(couponAutoOrder) + ';'), 'RESTORED');
+  assert.equal(await sql("select count(*) from public.inventory_movements where order_id = "
+    + orderId(couponAutoOrder) + " and movement_type = 'RELEASE';"), '1');
+
   await seed('FIN-RETURN', [4]);
   await seed('FIN-RETURN-OTHER', [4]);
   const eligibleProductId = await sql("select id from public.products where serial_number = 'FIN-RETURN';");
@@ -551,6 +574,102 @@ async function runFinancialTests() {
     requestRefund(roundingOrder, 150000, 'refund-rounding-unit-over', roundingReturnIds[2]),
     /REFUND_EXCEEDS_RETURN_VALUE/,
   );
+
+  await seed('FIN-HIST-CANCEL', [4]);
+  await sql("insert into public.coupons (code,description,discount_type,discount_value,usage_limit) values "
+    + "('CANCEL-RESTORE','Cancellation quota restoration','FIXED',1000,5);");
+  const historicalCancelOrder = await checkout('financial-historical-cancel',
+    [line('FIN-HIST-CANCEL', 'FIN-HIST-CANCEL-0')], 'WHATSAPP_UPI', 'CANCEL-RESTORE');
+  await payInFull(historicalCancelOrder, 'FIN-HIST-CANCEL-UTR');
+  assert.equal(await sql("select usage_count from public.coupons where code = 'CANCEL-RESTORE';"), '1');
+  await sql('delete from public.inventory_movements where order_id = ' + orderId(historicalCancelOrder) + ';'
+    + 'delete from public.inventory_reservations where order_id = ' + orderId(historicalCancelOrder) + ';');
+  assert.equal((await cancel(historicalCancelOrder.id)).outcome, 'INVENTORY_REVIEW');
+  const historicalReview = await json('select public.admin_get_cancellation_review('
+    + [quote(historicalCancelOrder.id), quote(owner) + '::uuid'].join(', ') + ');');
+  assert.equal(historicalReview.manualEligible, true);
+  assert.equal(historicalReview.items[0].quantity, 1);
+  assert.equal(historicalReview.items[0].currentStock, 3);
+  await expectError(reconcileCancellation(
+    historicalCancelOrder, 'RESTORE_STOCK', 'Verified stock deduction for historical order.', false,
+  ), /CANCELLATION_CONFIRMATION_REQUIRED/);
+  assert.equal(await stock('FIN-HIST-CANCEL'), '3:3');
+  assert.equal(await sql("select redemption_status from public.coupon_redemptions where order_id = "
+    + orderId(historicalCancelOrder) + ';'), 'ACTIVE');
+  await sql("create function public.fail_cancellation_reconciliation_audit() returns trigger language plpgsql as $$begin "
+    + "if new.after_state->>'event' = 'CANCELLATION_INVENTORY_RECONCILED' then "
+    + "raise exception 'forced reconciliation audit failure'; end if; return new; end;$$;"
+    + 'create trigger fail_cancellation_reconciliation_audit before insert on public.activity_audit_logs'
+    + ' for each row execute function public.fail_cancellation_reconciliation_audit();');
+  const statusBeforeFailedReconciliation = await sql('select status from public.orders where id = '
+    + orderId(historicalCancelOrder) + ';');
+  await expectError(reconcileCancellation(
+    historicalCancelOrder, 'RESTORE_STOCK', 'Verified stock deduction for historical order.',
+  ), /forced reconciliation audit failure/);
+  assert.equal(await stock('FIN-HIST-CANCEL'), '3:3');
+  assert.equal(await sql('select status from public.orders where id = ' + orderId(historicalCancelOrder) + ';'),
+    statusBeforeFailedReconciliation);
+  assert.equal(await sql('select count(*) from public.refunds where order_id = ' + orderId(historicalCancelOrder) + ';'), '0');
+  assert.equal(await sql("select usage_count from public.coupons where code = 'CANCEL-RESTORE';"), '1');
+  await sql('drop trigger fail_cancellation_reconciliation_audit on public.activity_audit_logs;'
+    + 'drop function public.fail_cancellation_reconciliation_audit();');
+
+  const reconciliationRace = await Promise.all([
+    rpc('begin; select public.admin_reconcile_cancellation_inventory('
+      + [quote(historicalCancelOrder.id), quote('RESTORE_STOCK'),
+        quote('Verified stock deduction for historical order.'), 'true', quote(owner) + '::uuid', 'null'].join(', ')
+      + '); select pg_sleep(0.35); commit;').then((output) => JSON.parse(output.split(/\r?\n/, 1)[0])),
+    reconcileCancellation(historicalCancelOrder, 'RESTORE_STOCK', 'Verified stock deduction for historical order.'),
+  ]);
+  assert.ok(reconciliationRace.every((result) => result.outcome === 'CANCELLED'));
+  assert.equal(reconciliationRace.filter((result) => result.idempotent === true).length, 1);
+  assert.equal(await stock('FIN-HIST-CANCEL'), '4:4');
+  assert.equal(await sql('select status from public.orders where id = ' + orderId(historicalCancelOrder) + ';'), 'CANCELLED');
+  assert.equal(await sql('select count(*) from public.inventory_reservations where order_id = '
+    + orderId(historicalCancelOrder) + ';'), '0');
+  assert.equal(await sql("select count(*) from public.inventory_movements where order_id = "
+    + orderId(historicalCancelOrder) + " and movement_type = 'ADJUSTMENT' and quantity_delta = 1;"), '1');
+  assert.equal(await sql("select usage_count from public.coupons where code = 'CANCEL-RESTORE';"), '0');
+  assert.equal(await sql('select redemption_status from public.coupon_redemptions where order_id = '
+    + orderId(historicalCancelOrder) + ';'), 'RESTORED');
+  assert.equal(await sql('select status from public.payment_records where order_id = '
+    + orderId(historicalCancelOrder) + ';'), 'CAPTURED');
+  assert.equal(await sql('select count(*) from public.refunds where order_id = '
+    + orderId(historicalCancelOrder) + " and status <> 'REJECTED';"), '1');
+  assert.equal(await sql("select count(*) from public.activity_audit_logs where table_name = 'Order' and record_id = "
+    + orderId(historicalCancelOrder) + " and after_state->>'event' = 'CANCELLATION_INVENTORY_RECONCILED';"), '1');
+  await expectError(sql('set role authenticated; select public.admin_reconcile_cancellation_inventory('
+    + [quote(historicalCancelOrder.id), quote('RESTORE_STOCK'), quote('Unauthorized inventory choice.'), 'true',
+      quote(owner) + '::uuid', 'null'].join(', ') + ');'), /permission denied/);
+
+  await seed('FIN-HIST-NOSTOCK', [4]);
+  const noStockOrder = await checkout('financial-historical-no-stock',
+    [line('FIN-HIST-NOSTOCK', 'FIN-HIST-NOSTOCK-0')]);
+  await sql('delete from public.inventory_movements where order_id = ' + orderId(noStockOrder) + ';'
+    + 'delete from public.inventory_reservations where order_id = ' + orderId(noStockOrder) + ';'
+    + "update public.products set variants = '[{\"id\":\"FIN-HIST-NOSTOCK-NEW\",\"size\":\"Changed size\",\"stock\":3}]' "
+    + "where serial_number = 'FIN-HIST-NOSTOCK';");
+  assert.equal((await cancel(noStockOrder.id)).outcome, 'INVENTORY_REVIEW');
+  const noStockReview = await json('select public.admin_get_cancellation_review('
+    + [quote(noStockOrder.id), quote(owner) + '::uuid'].join(', ') + ');');
+  assert.equal(noStockReview.items[0].canRestore, false);
+  await expectError(reconcileCancellation(
+    noStockOrder, 'RESTORE_STOCK', 'Cannot infer the historical variant stock.',
+  ), /CANCELLATION_VARIANT_UNRESOLVED/);
+  assert.equal(await stock('FIN-HIST-NOSTOCK'), '3:3');
+  const noStockResult = await reconcileCancellation(
+    noStockOrder, 'NO_STOCK_CHANGE', 'Owner confirmed stock was never deducted.',
+  );
+  assert.equal(noStockResult.outcome, 'CANCELLED');
+  assert.equal(noStockResult.inventory_decision, 'NO_STOCK_CHANGE');
+  assert.equal(await stock('FIN-HIST-NOSTOCK'), '3:3');
+  assert.equal(await sql("select count(*) from public.inventory_movements where order_id = "
+    + orderId(noStockOrder) + " and movement_type = 'ADJUSTMENT' and quantity_delta = 0;"), '1');
+  assert.equal(await sql("select has_table_privilege('service_role','public.order_cancellation_reconciliations','INSERT')"), 'f');
+  assert.equal(await sql("select has_function_privilege('anon','public.admin_get_cancellation_review(text,uuid)','EXECUTE')"), 'f');
+
+  assert.equal((await reconcileCancellation(returnOrder, 'NO_STOCK_CHANGE', 'Shipped order must use returns.')).outcome,
+    'RETURN_REVIEW');
 }
 
 async function loadProductionFunctions() {

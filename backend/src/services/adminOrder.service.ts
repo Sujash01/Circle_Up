@@ -4,7 +4,14 @@ import { parsePagination, buildPaginationMeta } from '../utils/pagination.js';
 import type { AdminSessionData } from './adminAuth.service.js';
 import { emailService } from './email.service.js';
 import { getSupabaseAdminClient, isSupabaseConfigured } from './supabase.service.js';
-import { adminCancellationOutcomeSchema, ORDER_STATUS_TRANSITIONS, type OrderStatus } from '@circleup/shared';
+import {
+  adminCancellationInventoryReviewSchema,
+  adminCancellationOutcomeSchema,
+  ORDER_STATUS_TRANSITIONS,
+  type AdminCancellationInventoryReview,
+  type AdminCancellationReconciliationInput,
+  type OrderStatus,
+} from '@circleup/shared';
 
 type OrderRow = Record<string, unknown>;
 
@@ -125,6 +132,9 @@ function raiseRpcError(error: { message?: string; code?: string; details?: strin
     'SETTLEMENT_EVIDENCE_REQUIRED',
     'REFUND_FAILURE_EVIDENCE_REQUIRED',
     'CANCELLATION_REFUND_RECONCILIATION_REQUIRED',
+    'CANCELLATION_CONFIRMATION_REQUIRED',
+    'CANCELLATION_VARIANT_UNRESOLVED',
+    'CANCELLATION_VARIANT_CHANGED',
   ]);
   if (badRequestCodes.has(code)) {
     throw new BadRequestError(message, code);
@@ -132,6 +142,10 @@ function raiseRpcError(error: { message?: string; code?: string; details?: strin
   if ([
     'ORDER_CONFLICT',
     'ORDER_INVENTORY_UNAVAILABLE',
+    'CANCELLATION_INVENTORY_REVIEW_NOT_ELIGIBLE',
+    'CANCELLATION_RECONCILIATION_INCOMPLETE',
+    'COUPON_QUOTA_INTEGRITY_CONFLICT',
+    'INVENTORY_STOCK_OVERFLOW',
     'SETTLEMENT_REFERENCE_ALREADY_USED',
     'MANUAL_RECONCILIATION_REQUIRED',
     '23514',
@@ -245,10 +259,52 @@ export const adminOrderService = {
     const outcome = adminCancellationOutcomeSchema.safeParse(result.outcome);
     const order = result.order as OrderRow | undefined;
     if (!order || !outcome.success) throw unavailable('Supabase did not confirm the cancellation request.');
+    let inventoryReview: AdminCancellationInventoryReview | null = null;
+    if (outcome.data === 'INVENTORY_REVIEW') {
+      const reviewResult = await callAdminRpc('admin_get_cancellation_review', {
+        p_order_ref: normalizeOrderRef(orderRef),
+        p_actor_id: actor.userId,
+      });
+      const parsedReview = adminCancellationInventoryReviewSchema.safeParse(reviewResult);
+      if (!parsedReview.success) {
+        throw unavailable('Supabase returned invalid inventory reconciliation details. No inventory or order changes were made.');
+      }
+      inventoryReview = parsedReview.data;
+    }
     return {
       order: mapOrder({ ...order, order_items: result.order_items }),
       outcome: outcome.data,
       refundRequired: result.refund_required === true,
+      restoredItemsCount: Number(result.restored_items_count || 0),
+      inventoryReview,
+    };
+  },
+  async reconcileCancellation(
+    orderRef: string,
+    input: Pick<AdminCancellationReconciliationInput, 'inventoryDecision' | 'reason' | 'confirmed'>,
+    actor: AdminSessionData,
+    ipAddress?: string,
+  ) {
+    const result = await callOrderRpc('admin_reconcile_cancellation_inventory', {
+      p_order_ref: normalizeOrderRef(orderRef),
+      p_inventory_decision: input.inventoryDecision,
+      p_reason: input.reason,
+      p_confirmed: input.confirmed,
+      p_actor_id: actor.userId,
+      p_ip_address: ipAddress || null,
+    });
+    const outcome = adminCancellationOutcomeSchema.safeParse(result.outcome);
+    const order = result.order as OrderRow | undefined;
+    if (!order || !outcome.success) throw unavailable('Supabase did not confirm the cancellation reconciliation.');
+    return {
+      order: mapOrder({ ...order, order_items: result.order_items }),
+      outcome: outcome.data,
+      refundRequired: result.refund_required === true,
+      restoredItemsCount: Number(result.restored_items_count || 0),
+      inventoryDecision: result.inventory_decision === 'RESTORE_STOCK' || result.inventory_decision === 'NO_STOCK_CHANGE'
+        ? result.inventory_decision
+        : null,
+      idempotent: result.idempotent === true,
     };
   },
   async listOrders(query: { page?: unknown; limit?: unknown; status?: string; search?: string }) {

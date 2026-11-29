@@ -156,6 +156,37 @@ export const adminCancelOrderSchema = z.object({
 }).strict();
 export type AdminCancelOrderInput = z.infer<typeof adminCancelOrderSchema>;
 
+export const adminCancellationInventoryItemSchema = z.object({
+  orderItemId: z.string().uuid(),
+  productId: z.string().uuid().nullable(),
+  serialNumber: z.string().nullable(),
+  name: z.string(),
+  quantity: z.number().int().positive(),
+  size: z.string().nullable(),
+  productStock: z.number().int().nonnegative().nullable(),
+  variantKey: z.string().nullable(),
+  variantLabel: z.string().nullable(),
+  currentStock: z.number().int().nonnegative().nullable(),
+  canRestore: z.boolean(),
+}).strict();
+export type AdminCancellationInventoryItem = z.infer<typeof adminCancellationInventoryItemSchema>;
+
+export const adminCancellationInventoryReviewSchema = z.object({
+  manualEligible: z.boolean(),
+  reasonCode: z.string(),
+  message: z.string(),
+  items: z.array(adminCancellationInventoryItemSchema),
+}).strict();
+export type AdminCancellationInventoryReview = z.infer<typeof adminCancellationInventoryReviewSchema>;
+
+export const adminCancellationReconciliationSchema = z.object({
+  inventoryDecision: z.enum(['RESTORE_STOCK', 'NO_STOCK_CHANGE']),
+  reason: z.string().trim().min(10, 'Enter a detailed inventory reconciliation reason.').max(1000),
+  confirmed: z.literal(true),
+  password: z.string().min(1, 'Enter your administrator password.').max(256),
+}).strict();
+export type AdminCancellationReconciliationInput = z.infer<typeof adminCancellationReconciliationSchema>;
+
 export const adminCancellationOutcomeSchema = z.enum(['CANCELLED', 'RETURN_REVIEW', 'PAYMENT_REVIEW', 'INVENTORY_REVIEW']);
 export type AdminCancellationOutcome = z.infer<typeof adminCancellationOutcomeSchema>;
 

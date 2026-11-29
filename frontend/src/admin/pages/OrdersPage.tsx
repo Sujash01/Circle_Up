@@ -21,8 +21,13 @@ import { useAdminAuth } from '../context/AdminAuthContext';
 import { AdminTableSkeleton } from '../components/AdminSkeleton';
 import { PackingSlipModal } from '../components/PackingSlipModal';
 import type { AdminFinancialOrder } from '../services/adminApi';
-import type { Order, OrderStatus } from '@circleup/shared';
-import { adminCancelOrderSchema, formatPrice, ORDER_STATUS_TRANSITIONS } from '@circleup/shared';
+import type { AdminCancellationInventoryReview, Order, OrderStatus } from '@circleup/shared';
+import {
+  adminCancelOrderSchema,
+  adminCancellationReconciliationSchema,
+  formatPrice,
+  ORDER_STATUS_TRANSITIONS,
+} from '@circleup/shared';
 
 const STATUS_CONFIG: Record<
   OrderStatus,
@@ -119,12 +124,23 @@ export default function OrdersPage() {
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [cancelError, setCancelError] = useState('');
+  const [inventoryReview, setInventoryReview] = useState<AdminCancellationInventoryReview | null>(null);
+  const [reconcileOpen, setReconcileOpen] = useState(false);
+  const [inventoryDecision, setInventoryDecision] = useState<'RESTORE_STOCK' | 'NO_STOCK_CHANGE' | ''>('');
+  const [reconcileError, setReconcileError] = useState('');
+  const [reconciling, setReconciling] = useState(false);
   const cancelDialog = useRef<HTMLDialogElement>(null);
+  const reconcileDialog = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
     const dialog = cancelDialog.current;
     if (cancelOpen && dialog && !dialog.open) dialog.showModal();
   }, [cancelOpen]);
+
+  useEffect(() => {
+    const dialog = reconcileDialog.current;
+    if (reconcileOpen && dialog && !dialog.open) dialog.showModal();
+  }, [reconcileOpen]);
 
   const cancellationAvailable = selectedOrder && [
     'PENDING', 'CONFIRMED', 'PACKED', 'SHIPPED', 'OUT_FOR_DELIVERY', 'DELIVERED', 'RETURN_REQUESTED',
@@ -274,18 +290,82 @@ export default function OrdersPage() {
       setSelectedOrder(result.order);
       cancelDialog.current?.close();
       setCancelOpen(false);
+      if (result.outcome === 'INVENTORY_REVIEW') {
+        if (result.inventoryReview?.manualEligible) {
+          setInventoryReview(result.inventoryReview);
+          setInventoryDecision('');
+          setReconcileError('');
+          setReconcileOpen(true);
+        } else {
+          showToast('error', result.inventoryReview?.message || 'Inventory evidence is incomplete. No stock or order status was changed.');
+        }
+        void fetchOrders();
+        return;
+      }
       const message = {
         CANCELLED: result.refundRequired ? 'Order cancelled. A durable refund obligation is awaiting review in Payments & Refunds.' : 'Order cancelled.',
         RETURN_REVIEW: 'Return review recorded in Activity Log. Arrange the return before restocking or refunding.',
         PAYMENT_REVIEW: 'Manual payment reconciliation is required. The order and inventory were not changed; review the Activity Log and ledger before retrying.',
-        INVENTORY_REVIEW: 'Manual inventory review required: reservation evidence is incomplete. The order and stock were not changed; review the Activity Log before retrying.',
       }[result.outcome];
-      showToast('success', message);
+      showToast(result.outcome === 'PAYMENT_REVIEW' ? 'error' : 'success', message);
       void fetchOrders();
     } catch (error) {
       setCancelError(error instanceof Error ? error.message : 'Order cancellation could not be recorded.');
     } finally {
       setCancelling(false);
+    }
+  };
+
+  const handleInventoryReconciliation = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!selectedOrder || !inventoryReview || reconciling) return;
+    const form = event.currentTarget;
+    const formData = new FormData(form);
+    const input = adminCancellationReconciliationSchema.safeParse({
+      inventoryDecision: formData.get('inventoryDecision'),
+      reason: formData.get('reason'),
+      confirmed: formData.get('confirmed') === 'on',
+      password: formData.get('password'),
+    });
+    if (!input.success) {
+      setReconcileError(input.error.issues[0]?.message || 'Review the inventory reconciliation fields.');
+      return;
+    }
+
+    setReconcileError('');
+    setReconciling(true);
+    const passwordField = form.elements.namedItem('password') as HTMLInputElement;
+    passwordField.value = '';
+    try {
+      const result = await adminApi.reconcileCancellation(
+        selectedOrder.id || selectedOrder.orderNumber,
+        input.data,
+      );
+      setSelectedOrder(result.order);
+      reconcileDialog.current?.close();
+      setReconcileOpen(false);
+      setInventoryReview(null);
+      if (result.outcome === 'CANCELLED') {
+        const stockMessage = result.inventoryDecision === 'RESTORE_STOCK'
+          ? ` ${result.restoredItemsCount} units were restored.`
+          : ' Inventory was left unchanged as recorded.';
+        const refundMessage = result.refundRequired
+          ? ' A durable refund obligation is awaiting review in Payments & Refunds.'
+          : '';
+        showToast('success', `Order cancelled.${stockMessage}${refundMessage}`);
+      } else {
+        const reviewMessages = {
+          RETURN_REVIEW: 'Shipment evidence now requires the return workflow. No inventory reconciliation was committed.',
+          PAYMENT_REVIEW: 'Payment reconciliation is required. No inventory reconciliation was committed.',
+          INVENTORY_REVIEW: 'Inventory evidence changed and requires a fresh review. No stock changes were committed.',
+        };
+        showToast('error', reviewMessages[result.outcome]);
+      }
+      void fetchOrders();
+    } catch (error) {
+      setReconcileError(error instanceof Error ? error.message : 'Inventory reconciliation could not be completed.');
+    } finally {
+      setReconciling(false);
     }
   };
 
@@ -429,6 +509,115 @@ export default function OrdersPage() {
         </div>
       )}
 
+      {reconcileOpen && selectedOrder && inventoryReview && (
+        <dialog ref={reconcileDialog} aria-labelledby="reconcile-cancellation-title"
+          className="m-auto max-h-[92vh] w-11/12 max-w-2xl overflow-y-auto rounded-2xl border border-border bg-card p-5 text-cocoa shadow-xl backdrop:bg-foreground/50 sm:p-6"
+          onCancel={(event) => {
+            event.preventDefault();
+            if (!reconciling) {
+              event.currentTarget.close();
+              setReconcileOpen(false);
+              setInventoryReview(null);
+            }
+          }}>
+          <form onSubmit={handleInventoryReconciliation} className="space-y-4">
+            <div className="space-y-1">
+              <h2 id="reconcile-cancellation-title" className="font-display text-lg font-bold">
+                Review historical inventory
+              </h2>
+              <p className="text-sm">{selectedOrder.orderNumber} · {selectedOrder.customer.name}</p>
+              <p className="text-xs text-cocoa/70">{inventoryReview.message}</p>
+            </div>
+
+            <ul className="max-h-56 space-y-2 overflow-y-auto rounded-xl border border-border p-3">
+              {inventoryReview.items.map((item) => (
+                <li key={item.orderItemId} className="rounded-lg border border-border bg-background p-3">
+                  <p className="text-sm font-semibold">{item.name} × {item.quantity}</p>
+                  <p className="text-xs text-cocoa/70">
+                    {item.serialNumber ? `${item.serialNumber} · ` : ''}
+                    {item.size ? `Selection: ${item.size} · ` : ''}
+                    {item.currentStock === null
+                      ? `Variant stock unavailable${item.productStock !== null ? ` · Product stock: ${item.productStock}` : ''}`
+                      : `Current stock: ${item.currentStock}`}
+                  </p>
+                </li>
+              ))}
+            </ul>
+
+            <fieldset className="space-y-2" disabled={reconciling}>
+              <legend className="text-sm font-semibold">Inventory decision</legend>
+              <label className="flex items-start gap-2 rounded-lg border border-border p-3 text-sm">
+                <input
+                  type="radio"
+                  name="inventoryDecision"
+                  value="RESTORE_STOCK"
+                  required
+                  checked={inventoryDecision === 'RESTORE_STOCK'}
+                  disabled={!inventoryReview.items.every((item) => item.canRestore)}
+                  onChange={() => setInventoryDecision('RESTORE_STOCK')}
+                  className="mt-0.5 accent-primary"
+                />
+                <span>
+                  <span className="block font-semibold">Stock was previously deducted; restore it</span>
+                  <span className="text-xs text-cocoa/70">A single audited inventory adjustment will be recorded for each item.</span>
+                </span>
+              </label>
+              <label className="flex items-start gap-2 rounded-lg border border-border p-3 text-sm">
+                <input
+                  type="radio"
+                  name="inventoryDecision"
+                  value="NO_STOCK_CHANGE"
+                  required
+                  checked={inventoryDecision === 'NO_STOCK_CHANGE'}
+                  onChange={() => setInventoryDecision('NO_STOCK_CHANGE')}
+                  className="mt-0.5 accent-primary"
+                />
+                <span>
+                  <span className="block font-semibold">Stock was not deducted; leave inventory unchanged</span>
+                  <span className="text-xs text-cocoa/70">The decision is still recorded in the inventory ledger and activity log.</span>
+                </span>
+              </label>
+            </fieldset>
+
+            {!inventoryReview.items.every((item) => item.canRestore) && (
+              <p className="text-xs text-cocoa/70">
+                Stock restoration is disabled because at least one ordered variant cannot be matched safely. You may cancel without changing stock.
+              </p>
+            )}
+
+            <label className="block space-y-1 text-sm">
+              <span>Reconciliation reason</span>
+              <textarea name="reason" required minLength={10} maxLength={1000} rows={3} disabled={reconciling}
+                className="w-full rounded-lg border border-border bg-background p-2" />
+            </label>
+            <label className="flex items-start gap-2 text-xs">
+              <input name="confirmed" type="checkbox" required disabled={reconciling} className="mt-0.5 accent-primary" />
+              <span>I confirm this inventory decision is accurate. Cancellation will preserve payment history and create any required refund obligation.</span>
+            </label>
+            <label className="block space-y-1 text-sm">
+              <span>Owner password</span>
+              <input name="password" type="password" autoComplete="current-password" required maxLength={256} disabled={reconciling}
+                className="w-full rounded-lg border border-border bg-background p-2" />
+            </label>
+            {reconcileError && <p role="alert" className="text-sm text-destructive">{reconcileError}</p>}
+            <div className="flex flex-wrap justify-end gap-2">
+              <button type="button" disabled={reconciling} className="rounded-lg border border-border px-3 py-2 text-xs font-bold"
+                onClick={() => {
+                  reconcileDialog.current?.close();
+                  setReconcileOpen(false);
+                  setInventoryReview(null);
+                }}>
+                Back
+              </button>
+              <button type="submit" disabled={reconciling || !inventoryReview.manualEligible}
+                className="rounded-lg border border-destructive px-3 py-2 text-xs font-bold text-destructive">
+                {reconciling ? 'Reconciling…' : 'Reconcile and cancel'}
+              </button>
+            </div>
+          </form>
+        </dialog>
+      )}
+
       {totalPages > 1 && (
         <div className="flex items-center justify-between pt-2 text-xs text-cocoa">
           <span className="font-medium opacity-75">
@@ -518,7 +707,7 @@ export default function OrdersPage() {
                   <p className="text-xs text-cocoa/70">
                     {requiresReturnReview ? 'This order requires a return review.' : requiresPaymentReview
                       ? 'This order requires payment reconciliation before stock can be released.'
-                      : 'Cancellation restores stock when the order has a verified reservation.'}
+                        : 'Verified reservations restore automatically. Historical orders without reservation evidence require an Owner inventory decision.'}
                   </p>
                   <button type="button" disabled={updatingStatus} onClick={() => { setCancelError(''); setCancelOpen(true); }}
                     className="rounded-lg border border-destructive px-3 py-1.5 text-xs font-bold text-destructive">
@@ -747,7 +936,7 @@ export default function OrdersPage() {
             <p className="text-xs text-cocoa/70">
               {requiresReturnReview ? 'This records a return review and preserves fulfilment and stock.'
                 : requiresPaymentReview ? 'This records a payment review and preserves stock.'
-                  : 'Orders with verified reservations are cancelled and restocked. Other orders go to inventory review.'}
+            : 'Orders with verified reservations are cancelled and restocked. Historical orders without reservation evidence open an Owner reconciliation step.'}
             </p>
             <label className="block space-y-1 text-sm">
               <span>{requiresReturnReview || requiresPaymentReview ? 'Review reason' : 'Cancellation reason'}</span>

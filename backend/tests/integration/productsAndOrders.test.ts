@@ -89,6 +89,16 @@ const checkoutState = vi.hoisted(() => {
           adminAuditRecords.push({ action: 'ORDER_STATUS_UPDATE', orderNumber: order.order_number, actor: params.p_actor_id, outcome });
         }
         return { data: { order, order_items: order.order_items, outcome, refund_required: order.payment_status === 'PAID' }, error: null };
+      } else if (name === 'admin_get_cancellation_review') {
+        return {
+          data: {
+            manualEligible: false,
+            reasonCode: 'TEST_FIXTURE_NO_INVENTORY_MAPPING',
+            message: 'Inventory evidence is incomplete in this RPC fixture.',
+            items: [],
+          },
+          error: null,
+        };
       } else if (name === 'admin_update_order_status') {
         const transitions: Record<string, string[]> = { PENDING: ['CONFIRMED'], CONFIRMED: ['SHIPPED'], SHIPPED: ['DELIVERED'], DELIVERED: [], CANCELLED: [] };
         if (!transitions[String(order.status)]?.includes(String(params.p_new_status))) return failure('INVALID_STATUS_TRANSITION', 'This order status transition is not allowed.');

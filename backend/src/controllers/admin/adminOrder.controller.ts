@@ -3,7 +3,11 @@ import { adminOrderService } from '../../services/adminOrder.service.js';
 import { sendSuccess } from '../../utils/apiResponse.js';
 import { BadRequestError } from '../../errors/AppError.js';
 import { z } from 'zod';
-import { adminCancelOrderSchema, orderStatusSchema } from '@circleup/shared';
+import {
+  adminCancelOrderSchema,
+  adminCancellationReconciliationSchema,
+  orderStatusSchema,
+} from '@circleup/shared';
 import { adminAuthService } from '../../services/adminAuth.service.js';
 
 const orderReferenceSchema = z.string().trim().min(8).max(100).regex(/^(?:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|ORD-[A-Z0-9-]{8,80})$/i);
@@ -26,6 +30,29 @@ export const adminOrderController = {
       if (!actor) throw new BadRequestError('Owner authentication is required.', 'UNAUTHORIZED');
       await adminAuthService.reauthenticateOwner(actor, parsed.data.password);
       return sendSuccess(res, await adminOrderService.cancelOrder(reference.data, parsed.data.reason, actor, req.ip));
+    } catch (error) {
+      next(error);
+    }
+  },
+  async reconcileCancellation(req: Request, res: Response, next: NextFunction) {
+    try {
+      const reference = orderReferenceSchema.safeParse(req.params.id);
+      const parsed = adminCancellationReconciliationSchema.safeParse(req.body);
+      if (!reference.success) throw new BadRequestError('Order reference is invalid.', 'VALIDATION_ERROR');
+      if (!parsed.success) throw new BadRequestError(parsed.error.issues[0]?.message || 'Reconciliation request is invalid.', 'VALIDATION_ERROR');
+      const actor = req.adminUser;
+      if (!actor) throw new BadRequestError('Owner authentication is required.', 'UNAUTHORIZED');
+      await adminAuthService.reauthenticateOwner(actor, parsed.data.password);
+      return sendSuccess(res, await adminOrderService.reconcileCancellation(
+        reference.data,
+        {
+          inventoryDecision: parsed.data.inventoryDecision,
+          reason: parsed.data.reason,
+          confirmed: parsed.data.confirmed,
+        },
+        actor,
+        req.ip,
+      ));
     } catch (error) {
       next(error);
     }
