@@ -53,16 +53,16 @@ describe('Canonical Order Status Transitions (P0-3 Hardening)', () => {
     expect(canTransitionOrderStatus('RETURN_REQUESTED', 'REFUNDED')).toBe(true);
   });
 
-  it('Allows cancellation from active pre-delivery states', () => {
+  it('Allows cancellation before shipment', () => {
     expect(canTransitionOrderStatus('PENDING', 'CANCELLED')).toBe(true);
     expect(canTransitionOrderStatus('CONFIRMED', 'CANCELLED')).toBe(true);
     expect(canTransitionOrderStatus('PACKED', 'CANCELLED')).toBe(true);
-    expect(canTransitionOrderStatus('SHIPPED', 'CANCELLED')).toBe(true);
-    expect(canTransitionOrderStatus('OUT_FOR_DELIVERY', 'CANCELLED')).toBe(true);
   });
 
   it('Rejects invalid transitions', () => {
-    // Cannot cancel after delivery (must use return workflow)
+    // Shipped orders use the return workflow.
+    expect(canTransitionOrderStatus('SHIPPED', 'CANCELLED')).toBe(false);
+    expect(canTransitionOrderStatus('OUT_FOR_DELIVERY', 'CANCELLED')).toBe(false);
     expect(canTransitionOrderStatus('DELIVERED', 'CANCELLED')).toBe(false);
     // Terminal states cannot transition to other states
     expect(canTransitionOrderStatus('CANCELLED', 'CONFIRMED')).toBe(false);

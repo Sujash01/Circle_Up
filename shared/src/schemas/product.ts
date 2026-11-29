@@ -66,6 +66,27 @@ export const productConditionSchema = z.enum([
   'Minor Defects',
   'Artisan Made',
 ]);
+
+export const LOW_STOCK_THRESHOLD = 2;
+
+export function isBrandNewLowStock(product: {
+  productType?: string | null;
+  condition?: string | null;
+  category?: string | null;
+  categories?: readonly string[] | null;
+  status?: string | null;
+  stock: number;
+}): boolean {
+  const excludedCategories = ['thrifted-treasure', 'rentals'];
+  const excludedStatuses = ['ARCHIVED', 'DRAFT', 'RENT', 'SOLD', 'SOLD_OUT'];
+  if (!(product.stock > 0 && product.stock <= LOW_STOCK_THRESHOLD) ||
+    excludedStatuses.some((status) => status === product.status) ||
+    excludedCategories.some((category) => category === product.category || product.categories?.includes(category))) {
+    return false;
+  }
+  return product.productType === 'Fresh Find' ||
+    (!product.productType && ['Brand New', 'New With Tags', 'New Without Tags'].some((condition) => condition === product.condition));
+}
 export const productGenderSchema = z.enum(['Women', 'Men', 'Unisex']);
 
 export const productSchema = z.object({

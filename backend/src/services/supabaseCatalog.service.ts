@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { getSupabaseAdminClient } from './supabase.service.js';
 import { logger } from '../config/logger.js';
-import { NotFoundError, ServiceUnavailableError, BadRequestError } from '../errors/AppError.js';
+import { NotFoundError, ServiceUnavailableError, BadRequestError, ConflictError } from '../errors/AppError.js';
 
 function catalogDbError(
   safeMessage: string,
@@ -161,7 +161,7 @@ function buildProductRow(
     sizes: Array.isArray(data.sizes) ? data.sizes : [],
     variants: Array.isArray(data.variants) ? data.variants : [],
     ...normalizeProductCategories(data.category, data.categories),
-    category_label: data.categoryLabel || 'Thrifted Treasure',
+    category_label: data.categoryLabel || (data.productType === 'Fresh Find' ? 'Brand New' : 'Thrifted Treasure'),
     subcategory: data.subcategory || '',
     product_type: data.productType || 'Pre-Loved',
     condition: data.condition || 'Gently Used',
@@ -250,26 +250,30 @@ export function mapSupabaseRowToProductItem(row: Record<string, unknown>): IProd
   };
 }
 
-async function getAnyProductByIdentifier(
+async function getAnyProductRowByIdentifier(
   identifier: string,
   client: SupabaseClient,
-): Promise<IProductItem> {
+): Promise<Record<string, unknown>> {
   const trimmed = identifier.trim();
   if (!trimmed) throw new NotFoundError('Product identifier is required.', 'PRODUCT_NOT_FOUND');
   if (UUID_REGEX.test(trimmed)) {
     const { data, error } = await client.from('products').select('*').eq('id', trimmed).maybeSingle();
     if (error) throw catalogDbError('Failed to retrieve product from catalog database.', error, 'DATABASE_UNAVAILABLE');
-    if (data) return mapSupabaseRowToProductItem(data);
+    if (data) return data;
   }
   const { data: bySerial, error: serialError } = await client
     .from('products').select('*').eq('serial_number', trimmed.toUpperCase()).maybeSingle();
   if (serialError) throw new ServiceUnavailableError(`Failed to retrieve product: ${serialError.message}`, 'DATABASE_UNAVAILABLE');
-  if (bySerial) return mapSupabaseRowToProductItem(bySerial);
+  if (bySerial) return bySerial;
   const { data: bySlug, error: slugError } = await client
     .from('products').select('*').eq('slug', trimmed.toLowerCase()).maybeSingle();
   if (slugError) throw new ServiceUnavailableError(`Failed to retrieve product: ${slugError.message}`, 'DATABASE_UNAVAILABLE');
   if (!bySlug) throw new NotFoundError(`Product not found for identifier "${identifier}".`, 'PRODUCT_NOT_FOUND');
-  return mapSupabaseRowToProductItem(bySlug);
+  return bySlug;
+}
+
+async function getAnyProductByIdentifier(identifier: string, client: SupabaseClient): Promise<IProductItem> {
+  return mapSupabaseRowToProductItem(await getAnyProductRowByIdentifier(identifier, client));
 }
 
 export const supabaseCatalogService = {
@@ -796,29 +800,36 @@ export const supabaseCatalogService = {
       }
     }
 
-    const existing = await getAnyProductByIdentifier(trimmed, client);
+    const existingRow = await getAnyProductRowByIdentifier(trimmed, client);
+    const existing = mapSupabaseRowToProductItem(existingRow);
     if (updates.variants !== undefined && updates.stock === undefined) {
       rowUpdates.stock = updates.variants.reduce((sum, v) => sum + Math.max(0, Number(v.stock ?? 0)), 0);
     }
     const effectiveStock = rowUpdates.stock !== undefined ? Number(rowUpdates.stock) : updates.stock;
     if (effectiveStock !== undefined) {
       rowUpdates.stock = effectiveStock;
-      if (effectiveStock === 0 && updates.status === undefined) {
+      if (effectiveStock === 0 && updates.status === undefined && ['ACTIVE', 'AVAILABLE', 'PUBLISHED'].includes(existing.status)) {
         rowUpdates.status = 'SOLD_OUT';
       } else if (effectiveStock > 0 && updates.status === undefined && existing.status === 'SOLD_OUT') {
         rowUpdates.status = 'ACTIVE';
       }
     }
-    const { data: updated, error } = await client
-      .from('products')
-      .update(rowUpdates)
-      .eq('id', existing.id)
-      .select('*')
-      .maybeSingle();
+    const query = client.from('products').update(rowUpdates).eq('id', existing.id);
+    const changesStock = updates.stock !== undefined || updates.variants !== undefined;
+    if (changesStock && typeof existingRow.updated_at === 'string') {
+      query.eq('updated_at', existingRow.updated_at);
+    }
+    const { data: updated, error } = await query.select('*').maybeSingle();
 
     if (error) {
       if (error.code === '23505') throw new BadRequestError('Serial number or slug already in use.', 'DUPLICATE_PRODUCT');
+      if (error.code === '23514' && /variant stock|active reservation|product stock/i.test(error.message)) {
+        throw new ConflictError(error.message, 'INVENTORY_CONFLICT');
+      }
       throw new ServiceUnavailableError('Failed to update product in catalog database.', 'DATABASE_ERROR');
+    }
+    if (!updated && changesStock) {
+      throw new ConflictError('Stock changed while saving this product. Reload it and retry.', 'INVENTORY_CONFLICT');
     }
     if (!updated) throw new NotFoundError(`Product "${id}" not found.`, 'PRODUCT_NOT_FOUND');
     return mapSupabaseRowToProductItem(updated);

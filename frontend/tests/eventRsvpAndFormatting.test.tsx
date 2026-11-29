@@ -22,6 +22,7 @@ describe('EventDetailPage RSVP Hardening & Formatting', () => {
       time: '2 PM',
       location: 'CircleUp Courtyard',
       image: '/test.webp',
+      photoUrls: ['/test-2.webp', '/test.webp', '/test-3.webp'],
       spotsLabel: '20 spots remaining',
       highlights: ['Swap 5 items'],
     });
@@ -44,6 +45,8 @@ describe('EventDetailPage RSVP Hardening & Formatting', () => {
     expect(submitBtn).not.toBeNull();
     expect(submitBtn.textContent).toContain('RSVP for Event');
     expect(submitBtn.disabled).toBe(false);
+    expect([...host.querySelectorAll('img')].map((img) => img.getAttribute('src')))
+      .toEqual(['/test.webp', '/test-2.webp', '/test-3.webp']);
 
     await act(async () => {
       root.unmount();

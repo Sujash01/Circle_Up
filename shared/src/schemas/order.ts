@@ -82,8 +82,8 @@ export const ORDER_STATUS_TRANSITIONS: Record<OrderStatus, readonly OrderStatus[
   PENDING: ['CONFIRMED', 'CANCELLED'],
   CONFIRMED: ['PACKED', 'SHIPPED', 'CANCELLED'],
   PACKED: ['SHIPPED', 'CANCELLED'],
-  SHIPPED: ['OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED'],
-  OUT_FOR_DELIVERY: ['DELIVERED', 'CANCELLED'],
+  SHIPPED: ['OUT_FOR_DELIVERY', 'DELIVERED'],
+  OUT_FOR_DELIVERY: ['DELIVERED'],
   DELIVERED: ['RETURN_REQUESTED'],
   RETURN_REQUESTED: ['RETURNED', 'REFUNDED'],
   RETURNED: ['REFUNDED'],
@@ -164,6 +164,7 @@ export const createOrderPayloadSchema = z.object({
   items: z.array(
     z.object({
       serialNumber: z.string().trim().min(1).max(64).regex(/^[A-Za-z0-9_-]+$/),
+      variantId: z.string().trim().min(1).max(128).optional(),
       quantity: z.number().int().min(1).max(10),
       size: z.string().optional(),
     }).strict(),

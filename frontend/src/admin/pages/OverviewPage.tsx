@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { adminApi } from '../services/adminApi';
 import { AdminCardSkeleton, AdminTableSkeleton } from '../components/AdminSkeleton';
-import { formatPrice, type Order } from '@circleup/shared';
+import { formatPrice, isBrandNewLowStock, type Order } from '@circleup/shared';
+import { useAdminAuth } from '../context/AdminAuthContext';
 import {
   Package,
   AlertTriangle,
@@ -15,6 +16,7 @@ import {
 } from 'lucide-react';
 
 export function OverviewPage() {
+  const { hasPermission } = useAdminAuth();
   const [orders, setOrders] = useState<Order[]>([]);
   const [metrics, setMetrics] = useState({
     liveProductsCount: 0,
@@ -44,14 +46,7 @@ export function OverviewPage() {
         setOrders(orderData.data || []);
         setMetrics({
           liveProductsCount: (prodData.data || []).filter((p) => p.status === 'PUBLISHED' || p.status === 'ACTIVE').length,
-          lowStockCount: (prodData.data || []).filter(
-            (p) =>
-              p.stock > 0 &&
-              p.stock <= 2 &&
-              p.status !== 'ARCHIVED' &&
-              p.status !== 'DRAFT' &&
-              (p.productType === 'Fresh Find' || p.condition === 'New With Tags'),
-          ).length,
+          lowStockCount: (prodData.data || []).filter(isBrandNewLowStock).length,
           activeOrdersCount: (orderData.data || []).filter((o) => o.status === 'PENDING' || o.status === 'CONFIRMED').length,
           totalRevenuePaise: (orderData.data || []).reduce((sum, o) => sum + (o.paymentStatus === 'PAID' && o.status !== 'CANCELLED' && o.status !== 'REFUNDED' ? o.totalAmount : 0), 0),
           totalOrdersCount: orderData.meta?.total || orderData.data?.length || 0,
@@ -179,13 +174,20 @@ export function OverviewPage() {
           <p className="text-xs text-[#1e2a1c]/70">Add a freshly measured piece or curate the homepage rails.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
-          <Link
-            to="/admin/products/new"
+          {hasPermission('products:create') && <><Link
+            to="/admin/products/new/brand-new"
             className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#1e2a1c] text-[#f8f4e2] text-xs font-semibold hover:bg-[#1e2a1c]/90 transition-all shadow-sm"
           >
             <Plus className="size-4" />
-            Add Thrift Product
+            Add Brand New Product
           </Link>
+          <Link
+            to="/admin/products/new/thrifted"
+            className="flex items-center gap-1.5 rounded-xl border border-border bg-card px-4 py-2.5 text-xs font-semibold text-cocoa hover:bg-muted transition-colors"
+          >
+            <Plus className="size-4" />
+            Add Thrifted Product
+          </Link></>}
           <Link
             to="/admin/collections"
             className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-[#1e2a1c]/20 bg-white/80 text-[#1e2a1c] text-xs font-semibold hover:bg-white transition-all shadow-xs"

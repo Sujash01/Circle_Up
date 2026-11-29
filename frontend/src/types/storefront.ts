@@ -160,6 +160,7 @@ export interface EventItem {
   time: string;
   location: string;
   image: string;
+  photoUrls?: string[];
   spotsLabel: string;
   highlights: string[];
 }

@@ -125,6 +125,8 @@ export default function OrdersPage() {
   ].includes(selectedOrder.status);
   const requiresReturnReview = selectedOrder && ['SHIPPED', 'OUT_FOR_DELIVERY', 'DELIVERED', 'RETURN_REQUESTED'].includes(selectedOrder.status);
   const requiresPaymentReview = selectedOrder && ['RAZORPAY', 'ONLINE_UPI'].includes(selectedOrder.paymentMethod);
+  const hasOutstandingRefund = selectedOrder?.status === 'CANCELLED' &&
+    ['PAID', 'PARTIALLY_REFUNDED'].includes(selectedOrder.paymentStatus);
   const transitions = selectedOrder ? (ALLOWED_TRANSITIONS[selectedOrder.status] || [])
     .filter((status) => !['CANCELLED', 'RETURNED', 'REFUNDED'].includes(status)) : [];
 
@@ -236,7 +238,7 @@ export default function OrdersPage() {
       cancelDialog.current?.close();
       setCancelOpen(false);
       const message = {
-        CANCELLED: result.refundRequired ? 'This order was already cancelled. Review the payment separately.' : 'This order was already cancelled.',
+        CANCELLED: result.refundRequired ? 'Order cancelled. A refund still requires processing.' : 'Order cancelled.',
         RETURN_REVIEW: 'Return review recorded in Activity Log. Arrange the return before restocking or refunding.',
         PAYMENT_REVIEW: 'Payment review recorded in Activity Log. Reconcile the payment before releasing stock.',
         INVENTORY_REVIEW: 'Inventory review recorded in Activity Log. The order and stock await reconciliation.',
@@ -479,11 +481,11 @@ export default function OrdersPage() {
                   <p className="text-xs text-cocoa/70">
                     {requiresReturnReview ? 'This order requires a return review.' : requiresPaymentReview
                       ? 'This order requires payment reconciliation before stock can be released.'
-                      : 'This order requires inventory review before cancellation.'}
+                      : 'Cancellation restores stock when the order has a verified reservation.'}
                   </p>
                   <button type="button" disabled={updatingStatus} onClick={() => { setCancelError(''); setCancelOpen(true); }}
                     className="rounded-lg border border-destructive px-3 py-1.5 text-xs font-bold text-destructive">
-                    Request Cancellation Review
+                    {requiresReturnReview ? 'Request Return Review' : requiresPaymentReview ? 'Request Payment Review' : 'Cancel Order'}
                   </button>
                 </div>
               ) : <p className="text-xs text-cocoa/70">{isOwner ? 'Cancellation is unavailable for this status.' : 'Cancellation requires the Owner account.'}</p>}
@@ -503,6 +505,7 @@ export default function OrdersPage() {
                   </span>
                   <span className="text-xs text-cocoa/70 font-medium">({selectedOrder.paymentMethod})</span>
                 </div>
+                {hasOutstandingRefund && <p className="text-xs font-semibold text-terracotta">Refund outstanding</p>}
                 {selectedOrder.utrNumber && (
                   <p className="text-xs text-cocoa/80 font-mono">
                     <span className="text-cocoa/60 font-sans">UTR / Ref:</span> {selectedOrder.utrNumber}
@@ -652,16 +655,18 @@ export default function OrdersPage() {
             if (!cancelling) { event.currentTarget.close(); setCancelOpen(false); }
           }}>
           <form onSubmit={handleCancel} className="space-y-4">
-          <h2 id="cancel-order-title" className="font-display text-lg font-bold">Confirm cancellation review</h2>
+          <h2 id="cancel-order-title" className="font-display text-lg font-bold">
+            {requiresReturnReview ? 'Confirm return review' : requiresPaymentReview ? 'Confirm payment review' : 'Confirm cancellation'}
+          </h2>
             <p className="text-sm">{selectedOrder.orderNumber} · {selectedOrder.customer.name} · {formatPrice(selectedOrder.totalAmount)}</p>
             <p className="text-xs text-cocoa/70">{selectedOrder.status} · Payment {selectedOrder.paymentStatus}</p>
             <p className="text-xs text-cocoa/70">
               {requiresReturnReview ? 'This records a return review and preserves fulfilment and stock.'
                 : requiresPaymentReview ? 'This records a payment review and preserves stock.'
-                  : 'This records an inventory review. Order status and stock stay as recorded until reconciliation.'}
+                  : 'Orders with verified reservations are cancelled and restocked. Other orders go to inventory review.'}
             </p>
             <label className="block space-y-1 text-sm">
-              <span>Cancellation reason</span>
+              <span>{requiresReturnReview || requiresPaymentReview ? 'Review reason' : 'Cancellation reason'}</span>
               <textarea name="reason" required maxLength={1000} rows={3} disabled={cancelling}
                 className="w-full rounded-lg border border-border bg-background p-2" />
             </label>
@@ -675,7 +680,7 @@ export default function OrdersPage() {
               <button type="button" disabled={cancelling} className="rounded-lg border border-border px-3 py-2 text-xs font-bold"
                 onClick={() => { cancelDialog.current?.close(); setCancelOpen(false); }}>Back</button>
               <button type="submit" disabled={cancelling} className="rounded-lg border border-destructive px-3 py-2 text-xs font-bold text-destructive">
-                {cancelling ? 'Submitting…' : 'Confirm request'}
+                {cancelling ? 'Submitting…' : requiresReturnReview || requiresPaymentReview ? 'Confirm review' : 'Confirm cancellation'}
               </button>
             </div>
           </form>

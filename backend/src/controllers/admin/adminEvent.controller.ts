@@ -1,25 +1,13 @@
 import type { Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
+import { adminEventInputSchema } from '@circleup/shared';
 import { BadRequestError } from '../../errors/AppError.js';
 import { eventRepository } from '../../repositories/event.repository.js';
 import { auditService } from '../../services/audit.service.js';
 import { sendSuccess } from '../../utils/apiResponse.js';
 
-const eventSchema = z.object({
-  id: z.string().optional(),
-  title: z.string().trim().min(1).max(200),
-  date: z.string().trim().min(1).max(200),
-  location: z.string().trim().min(1).max(300),
-  description: z.string().max(10000),
-  image: z.string().max(2048).optional().default(''),
-  type: z.enum(['POP_UP', 'COMMUNITY', 'OFFLINE_SALE']).default('POP_UP'),
-  capacity: z.number().int().positive().optional().nullable(),
-  registeredCount: z.number().int().nonnegative().optional(),
-  isRegistrationOpen: z.boolean().default(true),
-}).strict();
-
 function parseInput(body: unknown) {
-  const parsed = eventSchema.safeParse(body);
+  const parsed = adminEventInputSchema.safeParse(body);
   if (!parsed.success) throw new BadRequestError('Event fields are invalid.', 'VALIDATION_ERROR', parsed.error.issues.map((issue) => ({ field: issue.path.join('.'), issue: issue.message })));
   return parsed.data;
 }

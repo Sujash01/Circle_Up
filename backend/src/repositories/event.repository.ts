@@ -1,21 +1,14 @@
 import { getSupabaseServiceClient } from '../services/supabase.service.js';
 import { ServiceUnavailableError, NotFoundError, ConflictError } from '../errors/AppError.js';
+import type { StoreEvent } from '@circleup/shared';
 
-export interface EventRecord {
+export type EventRecord = Omit<StoreEvent, 'id' | 'capacity'> & {
   id?: string;
-  title: string;
   slug?: string;
-  date: string;
-  location: string;
-  description: string;
-  image?: string;
-  type: 'POP_UP' | 'COMMUNITY' | 'OFFLINE_SALE';
   capacity?: number | null;
-  registeredCount: number;
-  isRegistrationOpen: boolean;
   createdAt?: string;
   updatedAt?: string;
-}
+};
 
 const slugify = (value: string) => value.trim().toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
@@ -32,11 +25,18 @@ function toTimestamp(label: string): string {
 }
 
 export function mapEvent(row: Record<string, unknown>): EventRecord {
+  const cover = String(row.image_url || '');
+  const gallery = Array.isArray(row.image_urls)
+    ? row.image_urls.filter((url): url is string => typeof url === 'string' && url.length > 0)
+    : [];
+  const photoUrls = gallery.length ? gallery : cover ? [cover] : [];
   return {
     id: typeof row.id === 'string' ? row.id : undefined,
     title: String(row.title || ''), slug: typeof row.slug === 'string' ? row.slug : undefined,
     date: String(row.date_label || row.date || ''),
-    location: String(row.location || ''), description: String(row.description || ''), image: String(row.image_url || ''),
+    location: String(row.location || ''), description: String(row.description || ''),
+    image: photoUrls.includes(cover) ? cover : photoUrls[0] || '',
+    photoUrls,
     type: row.type as EventRecord['type'], capacity: typeof row.capacity === 'number' ? row.capacity : undefined,
     registeredCount: typeof row.registered_count === 'number' ? row.registered_count : 0,
     isRegistrationOpen: typeof row.is_registration_open === 'boolean' ? row.is_registration_open : true,
@@ -54,7 +54,9 @@ export function toEventRow(input: Partial<EventRecord>) {
     ...(dateLabel !== undefined ? { date: date || null, date_label: dateLabel } : {}),
     ...(input.location !== undefined ? { location: input.location.trim() } : {}),
     ...(input.description !== undefined ? { description: input.description } : {}),
-    ...(input.image !== undefined ? { image_url: input.image } : {}),
+    ...(input.photoUrls !== undefined
+      ? { image_urls: input.photoUrls, image_url: input.image || input.photoUrls[0] || '' }
+      : input.image !== undefined ? { image_url: input.image } : {}),
     ...(input.type !== undefined ? { type: input.type } : {}),
     ...(input.capacity !== undefined ? { capacity: input.capacity } : {}),
     ...(input.registeredCount !== undefined ? { registered_count: input.registeredCount } : {}),

@@ -84,9 +84,10 @@ interface ImageItem {
   isCover: boolean;
 }
 
-export function ProductFormPage() {
+export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' | 'thrifted' } = {}) {
   const { id } = useParams<{ id?: string }>();
   const isEditing = Boolean(id);
+  const creationType = isEditing ? undefined : creationKind === 'brand-new' ? 'Fresh Find' : creationKind === 'thrifted' ? 'Pre-Loved' : undefined;
   const navigate = useNavigate();
   const { showToast } = useAdminToast();
 
@@ -95,7 +96,7 @@ export function ProductFormPage() {
   const [isDirty, setIsDirty] = useState(false);
   const [stockError, setStockError] = useState('');
   const [pendingDraft, setPendingDraft] = useState<ProductDraftSnapshot | null>(null);
-  const draftStorageKey = `circleup_admin_product_draft:${isEditing && id ? `edit:${id}` : 'new'}`;
+  const draftStorageKey = `circleup_admin_product_draft:${isEditing && id ? `edit:${id}` : creationKind ? `new:${creationKind}` : 'new'}`;
 
   // Form Fields
   const [name, setName] = useState('');
@@ -113,11 +114,11 @@ export function ProductFormPage() {
   const [category, setCategory] = useState('womens-one-piece');
   const [categories, setCategories] = useState<string[]>(['womens-one-piece']);
   const [subcategory, setSubcategory] = useState('Co-ords');
-  const [condition, setCondition] = useState('Mint');
+  const [condition, setCondition] = useState(creationType === 'Fresh Find' ? 'Brand New' : 'Mint');
   const [makerNote, setMakerNote] = useState('');
   const [gender, setGender] = useState('Women');
   const [badge, setBadge] = useState('');
-  const [tagsStr, setTagsStr] = useState('thrift, vintage');
+  const [tagsStr, setTagsStr] = useState(creationType === 'Fresh Find' ? '' : 'thrift, vintage');
   const [featured, setFeatured] = useState(false);
   const [chestPick, setChestPick] = useState(false);
   const [status, setStatus] = useState<string>('AVAILABLE');
@@ -318,7 +319,20 @@ export function ProductFormPage() {
   useEffect(() => {
     if (isLoading || isDirty) return;
     try {
-      const raw = localStorage.getItem(draftStorageKey);
+      let raw = localStorage.getItem(draftStorageKey);
+      if (!raw && creationKind && !isEditing) {
+        const legacyKey = 'circleup_admin_product_draft:new';
+        const legacy = localStorage.getItem(legacyKey);
+        if (legacy) {
+          const saved = JSON.parse(legacy) as ProductDraftSnapshot;
+          const kind = ['Brand New', 'New With Tags', 'New Without Tags'].includes(saved.condition) ? 'brand-new' : 'thrifted';
+          if (saved.savedAt && creationKind === kind) {
+            localStorage.setItem(draftStorageKey, legacy);
+            localStorage.removeItem(legacyKey);
+            raw = legacy;
+          }
+        }
+      }
       if (!raw) return;
       const parsed = JSON.parse(raw) as ProductDraftSnapshot;
       if (parsed && typeof parsed === 'object' && typeof parsed.savedAt === 'string') {
@@ -327,7 +341,7 @@ export function ProductFormPage() {
     } catch {
       // Ignore corrupt draft storage
     }
-  }, [draftStorageKey, isLoading, isDirty]);
+  }, [creationKind, draftStorageKey, isDirty, isEditing, isLoading]);
 
   // Auto-save form draft (strictly form fields, never auth tokens) when dirty
   useEffect(() => {
@@ -427,7 +441,7 @@ export function ProductFormPage() {
     setCategory(restoredCats.category);
     setCategories(restoredCats.categories);
     setSubcategory(pendingDraft.subcategory ?? '');
-    setCondition(pendingDraft.condition ?? 'Mint');
+    setCondition(pendingDraft.condition ?? (creationType === 'Fresh Find' ? 'Brand New' : 'Mint'));
     setMakerNote(pendingDraft.makerNote ?? '');
     setGender(pendingDraft.gender ?? 'Women');
     setBadge(pendingDraft.badge ?? '');
@@ -570,7 +584,7 @@ export function ProductFormPage() {
       ? selectedSizes.reduce((sum, s) => sum + Math.max(0, Number(sizeStocks[s] ?? 0)), 0)
       : Math.max(0, Number.isFinite(parsedManualStock) ? parsedManualStock : 0);
 
-    if (!isEditing && requiresNewProductMinStock({ category, condition }) && totalVariantStock < NEW_PRODUCT_MIN_STOCK) {
+    if (!isEditing && requiresNewProductMinStock({ category, condition, productType: creationType }) && totalVariantStock < NEW_PRODUCT_MIN_STOCK) {
       setStockError(NEW_PRODUCT_MIN_STOCK_MESSAGE);
       showToast(NEW_PRODUCT_MIN_STOCK_MESSAGE, 'error');
       return;
@@ -637,6 +651,7 @@ export function ProductFormPage() {
       category: normalizedCats.category,
       categories: normalizedCats.categories,
       subcategory: subcategory.trim(),
+      ...(creationType ? { productType: creationType } : {}),
       condition,
       ...(makerNote.trim() ? { makerNote: makerNote.trim() } : {}),
       gender,
@@ -729,7 +744,7 @@ export function ProductFormPage() {
           <span>Back to Products</span>
         </button>
         <span className="text-xs uppercase tracking-wider font-bold text-[#1e2a1c]/60">
-          {isEditing ? `Editing: ${serialNumber}` : 'New Piece'}
+          {isEditing ? `Editing: ${serialNumber}` : creationKind === 'brand-new' ? 'Add Brand New Product' : creationKind === 'thrifted' ? 'Add Thrifted Product' : 'New Piece'}
         </span>
       </div>
 
@@ -935,7 +950,7 @@ export function ProductFormPage() {
                   Auto-summed from per-size stock below.
                 </p>
               )}
-              {!isEditing && requiresNewProductMinStock({ category, condition }) && (
+              {!isEditing && requiresNewProductMinStock({ category, condition, productType: creationType }) && (
                 <p className="text-[0.65rem] text-[#8b5a3e] font-semibold mt-1">
                   New products require a minimum total stock of {NEW_PRODUCT_MIN_STOCK}.
                 </p>
@@ -1327,14 +1342,18 @@ export function ProductFormPage() {
                 onChange={(e) => setCondition(e.target.value)}
                 className="w-full px-3 py-2 rounded-xl border border-[#1e2a1c]/20 bg-white text-xs font-semibold focus:outline-none"
               >
-                <option value="Brand New">Brand New</option>
-                <option value="New With Tags">New With Tags</option>
-                <option value="New Without Tags">New Without Tags</option>
-                <option value="Mint">Mint (Like New)</option>
-                <option value="Gently Used">Gently Used</option>
-                <option value="Vintage Wear">Vintage Wear (Character)</option>
-                <option value="Minor Defects">Minor Defects (Minor Imperfections)</option>
-                <option value="Artisan Made">Artisan Made</option>
+                {creationType !== 'Pre-Loved' && <>
+                  <option value="Brand New">Brand New</option>
+                  <option value="New With Tags">New With Tags</option>
+                  <option value="New Without Tags">New Without Tags</option>
+                </>}
+                {creationType !== 'Fresh Find' && <>
+                  <option value="Mint">Mint (Like New)</option>
+                  <option value="Gently Used">Gently Used</option>
+                  <option value="Vintage Wear">Vintage Wear (Character)</option>
+                  <option value="Minor Defects">Minor Defects (Minor Imperfections)</option>
+                  {creationType === undefined && <option value="Artisan Made">Artisan Made</option>}
+                </>}
               </select>
               {condition === 'Minor Defects' && (
                 <div className="mt-2">

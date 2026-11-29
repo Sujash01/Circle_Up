@@ -410,6 +410,7 @@ export function CartPage() {
         ...delivery,
         items: cart.items.map((item) => ({
           serialNumber: getCartItemSerialNumber(item),
+          variantId: item.key.slice(item.productId.length + 2) || undefined,
           name: item.name,
           price: item.unitPrice,
           quantity: item.quantity,

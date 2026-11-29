@@ -138,4 +138,13 @@ describe('Multi-category storefront & CRM + Brand New condition', () => {
 
     root.unmount();
   });
+
+  it('keeps freshly created Brand New and Thrifted classifications in their own storefront sections', () => {
+    productService.setProducts([
+      makeProduct({ id: 'new', productType: 'Fresh Find', condition: 'Brand New' }),
+      makeProduct({ id: 'thrift', productType: 'Pre-Loved', condition: 'Mint', isNewArrival: true }),
+    ]);
+    expect(productService.getBrandNewProducts().map(({ id }) => id)).toEqual(['new']);
+    expect(productService.getThriftedProducts().map(({ id }) => id)).toEqual(['thrift']);
+  });
 });

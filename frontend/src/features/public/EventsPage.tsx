@@ -36,13 +36,16 @@ export function EventsPage() {
           >
             <Link
               to={`/events/${evt.id}`}
-              className={idx % 2 === 1 ? 'lg:order-2 block overflow-hidden bg-[#ece6d2]' : 'block overflow-hidden bg-[#ece6d2]'}
+              className={idx % 2 === 1 ? 'lg:order-2 block overflow-hidden bg-muted' : 'block overflow-hidden bg-muted'}
             >
-              <img
+              {evt.image ? <img
                 src={evt.image}
                 alt={evt.title}
+                loading="lazy"
                 className="aspect-[16/11] w-full object-cover hover:scale-[1.02] transition-transform duration-700"
-              />
+              /> : <div className="flex aspect-[16/11] items-center justify-center" aria-label={evt.title}>
+                <Calendar aria-hidden="true" className="size-8 text-primary" />
+              </div>}
             </Link>
 
             <div className={idx % 2 === 1 ? 'lg:order-1 space-y-4 lg:pr-6' : 'space-y-4 lg:pl-6'}>

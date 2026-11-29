@@ -54,6 +54,7 @@ describe('Batch 3: Backend Product Catalog Variants, Status & Duplication', () =
   it('updateProduct preserves DRAFT/ARCHIVED status when stock > 0 and syncs stock from variants', async () => {
     const existingRow = createBaseRow({ status: 'DRAFT', stock: 0 });
     let capturedUpdate: Record<string, unknown> | undefined;
+    const updateFilter = vi.fn().mockReturnThis();
 
     const mockClient = {
       from: vi.fn(() => {
@@ -65,17 +66,12 @@ describe('Batch 3: Backend Product Catalog Variants, Status & Duplication', () =
           update: vi.fn((payload: Record<string, unknown>) => {
             capturedUpdate = payload;
             return {
-              eq: vi.fn(() => ({
-                select: vi.fn(() => ({
-                  maybeSingle: vi.fn().mockResolvedValue({
-                    data: { ...existingRow, ...payload },
-                    error: null,
-                  }),
-                  single: vi.fn().mockResolvedValue({
-                    data: { ...existingRow, ...payload },
-                    error: null,
-                  }),
-                })),
+              eq: updateFilter,
+              select: vi.fn(() => ({
+                maybeSingle: vi.fn().mockResolvedValue({
+                  data: { ...existingRow, ...payload },
+                  error: null,
+                }),
               })),
             };
           }),
@@ -96,6 +92,7 @@ describe('Batch 3: Backend Product Catalog Variants, Status & Duplication', () =
     );
 
     expect(capturedUpdate?.stock).toBe(3);
+    expect(updateFilter).toHaveBeenCalledWith('updated_at', existingRow.updated_at);
     expect(capturedUpdate?.status).toBeUndefined();
     expect(updated.status).toBe('DRAFT');
   });
@@ -113,17 +110,12 @@ describe('Batch 3: Backend Product Catalog Variants, Status & Duplication', () =
         update: vi.fn((payload: Record<string, unknown>) => {
           capturedUpdate = payload;
           return {
-            eq: vi.fn(() => ({
-              select: vi.fn(() => ({
-                maybeSingle: vi.fn().mockResolvedValue({
-                  data: { ...existingRow, ...payload },
-                  error: null,
-                }),
-                single: vi.fn().mockResolvedValue({
-                  data: { ...existingRow, ...payload },
-                  error: null,
-                }),
-              })),
+            eq: vi.fn().mockReturnThis(),
+            select: vi.fn(() => ({
+              maybeSingle: vi.fn().mockResolvedValue({
+                data: { ...existingRow, ...payload },
+                error: null,
+              }),
             })),
           };
         }),

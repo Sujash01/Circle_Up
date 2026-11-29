@@ -8,6 +8,7 @@ import {
   normalizePriceToPaise,
   cleanSizeLabel,
   formatDisplaySerial,
+  isBrandNewLowStock,
 } from '@circleup/shared';
 import type {
   CategoryMeta,
@@ -219,6 +220,12 @@ export function mapRawProductToStorefront(row: Record<string, unknown>): Product
       ? row.measurements.trim()
       : formattedObjectMeasurements || undefined;
 
+  const category = normalizeCategorySlug((row.category as string) || '', rawSerial);
+  const rawCategories = Array.isArray(row.categories) ? (row.categories as string[]) : [];
+  const categories = Array.from(new Set([category, ...rawCategories.map((value) => normalizeCategorySlug(String(value || ''), rawSerial))]));
+  const productType = (row.product_type || row.productType) as Product['productType'] | undefined;
+  const condition = (row.condition as ProductCondition) || 'Gently Used';
+
   return {
     id: (row.id as string) || (row.serial_number as string) || (row.serialNumber as string) || 'cu-unknown',
     serialNumber: rawSerial,
@@ -237,19 +244,12 @@ export function mapRawProductToStorefront(row: Record<string, unknown>): Product
     images,
     sizes: sizes.length > 0 ? sizes : ['One Size'],
     variants: resolvedVariants,
-    category: normalizeCategorySlug((row.category as string) || '', rawSerial),
-    categories: (() => {
-      const primary = normalizeCategorySlug((row.category as string) || '', rawSerial);
-      const rawList = Array.isArray(row.categories) ? (row.categories as string[]) : [];
-      const normalized = rawList
-        .map((c) => normalizeCategorySlug(String(c || ''), rawSerial))
-        .filter(Boolean);
-      return Array.from(new Set([primary, ...normalized]));
-    })(),
+    category,
+    categories,
     categoryLabel: (row.category_label as string) || (row.categoryLabel as string) || (row.category as string) || 'Curated Piece',
     subcategory: (row.subcategory as string) || '',
-    productType: (row.product_type as Product['productType']) || (row.productType as Product['productType']) || 'Pre-Loved',
-    condition: (row.condition as ProductCondition) || 'Gently Used',
+    productType: productType || 'Pre-Loved',
+    condition,
     gender: (row.gender as GenderTag) || 'Unisex',
     measurements: cleanMeasurementsText,
     makerNote: (row.maker_note as string) || (row.makerNote as string) || undefined,
@@ -257,7 +257,10 @@ export function mapRawProductToStorefront(row: Record<string, unknown>): Product
     featured: Boolean(row.featured),
     chestPick: Boolean(row.chest_pick ?? row.chestPick),
     isNewArrival: Boolean(row.is_new_arrival ?? row.isNewArrival),
-    availability: stock > 0 ? (stock <= 2 ? 'Low Stock' : 'In Stock') : 'Sold Out',
+    availability: stock <= 0 ? 'Sold Out' : isBrandNewLowStock({
+      productType, condition, category: typeof row.category === 'string' ? row.category : category,
+      categories: rawCategories, stock, status: rawStatus,
+    }) ? 'Low Stock' : 'In Stock',
     status: rawStatus,
     createdAt: (row.created_at as string) || (row.createdAt as string) || new Date().toISOString(),
   };
@@ -488,6 +491,9 @@ export const productService = {
       if (newArrivalsOnly && !product.isNewArrival) {
         return false;
       }
+      if ((brandNewOnly || thriftedOnly) && product.productType === 'Rental') {
+        return false;
+      }
       if (brandNewOnly) {
         const isBrandNew =
           product.productType === 'Fresh Find' ||
@@ -495,14 +501,13 @@ export const productService = {
           product.condition === 'Brand New' ||
           product.condition === 'New With Tags' ||
           product.condition === 'New Without Tags' ||
-          product.condition === 'Mint' ||
-          product.condition === 'Artisan Made' ||
-          product.isNewArrival;
+          product.condition === 'Artisan Made';
         if (!isBrandNew) {
           return false;
         }
       }
       if (thriftedOnly) {
+        if (product.productType === 'Fresh Find') return false;
         const isThrifted =
           product.productType === 'Pre-Loved' ||
           product.condition === 'Gently Used' ||

@@ -9,32 +9,36 @@ import {
   Clock,
   MapPin,
   Users,
+  ArrowLeft,
+  ArrowRight,
 } from 'lucide-react';
 import { adminApi } from '../services/adminApi';
 import { useAdminToast } from '../context/AdminToastContext';
 import { AdminCardSkeleton } from '../components/AdminSkeleton';
-import { formatPrice, rentalCatalogItemSchema, RENTAL_BOOKING_TRANSITIONS, type AdminRentalBooking, type RentalBookingStatus, type RentalCatalogItem } from '@circleup/shared';
+import { formatPrice, rentalCatalogItemSchema, RENTAL_BOOKING_TRANSITIONS, MAX_EVENT_PHOTOS, type StoreEvent, type AdminRentalBooking, type RentalBookingStatus, type RentalCatalogItem } from '@circleup/shared';
 import { useAdminAuth } from '../context/AdminAuthContext';
 
 type RentalItem = RentalCatalogItem & { _id?: string; createdAt?: string; updatedAt?: string };
 
-interface EventItem {
+type EventItem = Omit<StoreEvent, 'id'> & {
   id?: string;
   _id?: string;
-  title: string;
-  date: string;
-  location: string;
-  description: string;
-  image?: string;
-  type: 'POP_UP' | 'COMMUNITY' | 'OFFLINE_SALE';
-  capacity?: number;
-  registeredCount: number;
-  isRegistrationOpen: boolean;
+};
+
+function getEventPhotos(event: Partial<EventItem>) {
+  return event.photoUrls?.length ? event.photoUrls : event.image ? [event.image] : [];
+}
+
+function removeUnreferencedEventPhotos(urls: string[]) {
+  return Promise.allSettled([...new Set(urls)]
+    .filter((url) => url.includes('/storage/v1/object/public/product-images/events/'))
+    .map((url) => adminApi.deleteMedia(url, 'events')));
 }
 
 export default function RentalsEventsPage() {
   const { showToast } = useAdminToast();
-  const { isOwner } = useAdminAuth();
+  const { isOwner, hasPermission } = useAdminAuth();
+  const canManageEvents = isOwner || hasPermission('rentals_events:manage');
   const [tab, setTab] = useState<'rentals' | 'bookings' | 'events'>('rentals');
   const [loading, setLoading] = useState(true);
   const [rentals, setRentals] = useState<RentalItem[]>([]);
@@ -49,6 +53,8 @@ export default function RentalsEventsPage() {
   // Modal form states
   const [editingRental, setEditingRental] = useState<Partial<RentalItem> | null>(null);
   const [editingEvent, setEditingEvent] = useState<Partial<EventItem> | null>(null);
+  const [eventUploadedPhotos, setEventUploadedPhotos] = useState<string[]>([]);
+  const [uploadingEventPhotos, setUploadingEventPhotos] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const fetchData = useCallback(async () => {
@@ -61,7 +67,7 @@ export default function RentalsEventsPage() {
           setRentals((await adminApi.getRentals()) as unknown as RentalItem[]);
           break;
         case 'events':
-          setEvents((await adminApi.getEvents()) as unknown as EventItem[]);
+          setEvents(await adminApi.getEvents());
           break;
         case 'bookings': {
           const result = await adminApi.getRentalBookings(bookingPage);
@@ -161,8 +167,59 @@ export default function RentalsEventsPage() {
     }
   };
 
+  const openEventEditor = (event: Partial<EventItem>) => {
+    const photoUrls = getEventPhotos(event);
+    setEventUploadedPhotos([]);
+    setEditingEvent({ ...event, photoUrls, image: event.image || photoUrls[0] || '' });
+  };
+
+  const closeEventEditor = () => {
+    setEditingEvent(null);
+    void removeUnreferencedEventPhotos(eventUploadedPhotos);
+  };
+
+  const uploadEventPhotos = async (files: File[]) => {
+    if (!editingEvent || uploadingEventPhotos || saving || files.length === 0) return;
+    if (getEventPhotos(editingEvent).length + files.length > MAX_EVENT_PHOTOS) {
+      showToast('error', `An event can have up to ${MAX_EVENT_PHOTOS} photos.`);
+      return;
+    }
+    setUploadingEventPhotos(true);
+    try {
+      const urls = (await adminApi.uploadMedia(files, 'events')).map(({ w800 }) => w800);
+      setEventUploadedPhotos((previous) => [...previous, ...urls]);
+      setEditingEvent((event) => event && ({
+        ...event,
+        photoUrls: [...getEventPhotos(event), ...urls],
+        image: event.image || urls[0],
+      }));
+    } catch (error) {
+      showToast('error', error instanceof Error ? error.message : 'Failed to upload event photos.');
+    } finally {
+      setUploadingEventPhotos(false);
+    }
+  };
+
+  const updateEventPhotos = (photoUrls: string[]) => {
+    setEditingEvent((event) => event && ({
+      ...event, photoUrls,
+      image: event.image && photoUrls.includes(event.image) ? event.image : photoUrls[0] || '',
+    }));
+  };
+
+  const moveEventPhoto = (index: number, delta: number) => {
+    if (!editingEvent) return;
+    const photoUrls = [...getEventPhotos(editingEvent)];
+    const nextIndex = index + delta;
+    if (nextIndex < 0 || nextIndex >= photoUrls.length) return;
+    const [photo] = photoUrls.splice(index, 1);
+    photoUrls.splice(nextIndex, 0, photo!);
+    updateEventPhotos(photoUrls);
+  };
+
   const handleSaveEvent = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving || uploadingEventPhotos) return;
     if (!editingEvent || !editingEvent.title || !editingEvent.date || !editingEvent.location) {
       showToast('error', 'Please provide title, date, and location');
       return;
@@ -171,17 +228,19 @@ export default function RentalsEventsPage() {
     try {
       const eventId = editingEvent.id || editingEvent._id;
       const { title, date, location, description, image, type, capacity, isRegistrationOpen } = editingEvent;
-      const payload = { title, date, location, description, image, type, capacity, isRegistrationOpen };
+      const photoUrls = getEventPhotos(editingEvent);
+      const payload = { title, date, location, description: description || '', image, photoUrls, type, capacity, isRegistrationOpen };
       if (eventId && eventId !== 'new') {
-        const updated = (await adminApi.updateEvent(eventId, payload)) as unknown as EventItem;
+        const updated = await adminApi.updateEvent(eventId, payload);
         showToast('success', 'Event updated');
         setEvents((prev) => prev.map((ev) => (ev.id === eventId || ev._id === eventId ? updated : ev)));
       } else {
-        const created = (await adminApi.createEvent(payload)) as unknown as EventItem;
+        const created = await adminApi.createEvent(payload);
         showToast('success', 'New community event published');
         setEvents((prev) => [created, ...prev]);
       }
       setEditingEvent(null);
+      void removeUnreferencedEventPhotos(eventUploadedPhotos.filter((url) => !photoUrls.includes(url)));
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to save event';
       showToast('error', msg);
@@ -242,10 +301,10 @@ export default function RentalsEventsPage() {
               <Plus className="size-4" />
               Add Rental Piece
             </button>
-          ) : tab === 'events' && (
+          ) : tab === 'events' && canManageEvents && (
             <button
               onClick={() =>
-                setEditingEvent({
+                openEventEditor({
                   id: 'new',
                   title: '',
                   date: 'Saturday, 11:00 AM - 6:00 PM',
@@ -453,7 +512,8 @@ export default function RentalsEventsPage() {
 
                 <div className="flex items-center gap-2">
                   <button
-                    onClick={() => setEditingEvent(ev)}
+                    onClick={() => openEventEditor(ev)}
+                    disabled={!canManageEvents}
                     className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded-md border border-border text-cocoa/70 hover:text-primary transition-colors"
                   >
                     <Edit2 className="size-3.5" />
@@ -646,7 +706,8 @@ export default function RentalsEventsPage() {
               </h2>
               <button
                 type="button"
-                onClick={() => setEditingEvent(null)}
+                onClick={closeEventEditor}
+                disabled={saving || uploadingEventPhotos}
                 className="text-cocoa/60 hover:text-cocoa font-bold text-sm"
               >
                 ✕
@@ -731,6 +792,48 @@ export default function RentalsEventsPage() {
                 />
               </div>
 
+              <fieldset disabled={saving || uploadingEventPhotos} className="space-y-3 border-t border-border pt-3">
+                <legend className="font-semibold text-cocoa">Event photos</legend>
+                <input
+                  aria-label="Upload event photos"
+                  type="file"
+                  multiple
+                  accept="image/jpeg,image/png,image/webp"
+                  disabled={getEventPhotos(editingEvent).length >= MAX_EVENT_PHOTOS}
+                  onChange={(e) => {
+                    const files = Array.from(e.currentTarget.files || []);
+                    e.currentTarget.value = '';
+                    void uploadEventPhotos(files);
+                  }}
+                  className="w-full text-cocoa file:mr-2 file:rounded-md file:border file:border-border file:bg-background file:px-3 file:py-1.5"
+                />
+                {uploadingEventPhotos && <p role="status" className="text-cocoa/70">Uploading photos…</p>}
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                  {getEventPhotos(editingEvent).map((url, index, photos) => (
+                    <div key={url} className="space-y-2 rounded-md border border-border p-2">
+                      <img src={url} alt={`Event photo ${index + 1}`} className="aspect-square w-full rounded-sm object-cover" />
+                      <label className="flex items-center gap-1.5 text-cocoa">
+                        <input type="radio" name="event-cover" className="accent-primary"
+                          aria-label={`Use photo ${index + 1} as cover`} checked={editingEvent.image === url}
+                          onChange={() => setEditingEvent({ ...editingEvent, image: url })} />
+                        Cover
+                      </label>
+                      <div className="flex items-center justify-between gap-1">
+                        <button type="button" aria-label={`Move photo ${index + 1} earlier`}
+                          disabled={index === 0} onClick={() => moveEventPhoto(index, -1)}
+                          className="rounded-sm p-1 hover:bg-muted disabled:opacity-40"><ArrowLeft className="size-4" /></button>
+                        <button type="button" aria-label={`Move photo ${index + 1} later`}
+                          disabled={index === photos.length - 1} onClick={() => moveEventPhoto(index, 1)}
+                          className="rounded-sm p-1 hover:bg-muted disabled:opacity-40"><ArrowRight className="size-4" /></button>
+                        <button type="button" aria-label={`Remove photo ${index + 1}`}
+                          onClick={() => updateEventPhotos(photos.filter((photo) => photo !== url))}
+                          className="rounded-sm p-1 hover:bg-muted"><Trash2 className="size-4" /></button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </fieldset>
+
               <div className="flex items-center gap-2 pt-1">
                 <input
                   type="checkbox"
@@ -750,14 +853,15 @@ export default function RentalsEventsPage() {
             <div className="flex justify-end gap-2 pt-4 border-t border-border">
               <button
                 type="button"
-                onClick={() => setEditingEvent(null)}
+                onClick={closeEventEditor}
+                disabled={saving || uploadingEventPhotos}
                 className="px-4 py-2 rounded-lg border border-border text-xs font-semibold text-cocoa hover:bg-muted/20"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                disabled={saving}
+                disabled={saving || uploadingEventPhotos}
                 className="px-4 py-2 rounded-lg bg-primary text-xs font-bold text-primary-foreground hover:bg-forest-deep disabled:opacity-50"
               >
                 {saving ? 'Saving...' : 'Save Community Event'}

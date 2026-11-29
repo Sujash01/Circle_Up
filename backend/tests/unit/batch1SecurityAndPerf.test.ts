@@ -119,7 +119,7 @@ describe('Batch 1: Backend Product Validation, Route Security & Migration Integr
     expect(sql).toContain('IDEMPOTENCY_KEY_IN_PROGRESS');
     expect(sql).toContain('IDEMPOTENCY_KEY_CLAIM_FAILED');
     expect(sql).toContain('while v_idem_attempt < 3 loop');
-    expect(sql).toContain('if not found then\n      -- Concurrent holder rolled back');
+    expect(sql).toMatch(/if not found then\r?\n {6}-- Concurrent holder rolled back/);
     expect(sql).toContain('group by upper(trim(value->>\'serialNumber\'))');
     expect(sql).toContain('v_coupon.starts_at > pg_catalog.now()');
     expect(sql).toContain('v_coupon.per_customer_limit is not null');

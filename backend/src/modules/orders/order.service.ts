@@ -324,6 +324,7 @@ export const orderService = {
       p_shipping_address: shippingAddress,
       p_items: items.map((it) => ({
         serialNumber: it.serialNumber.trim().toUpperCase(),
+        variantId: it.variantId,
         quantity: it.quantity,
         size: it.size,
       })),
@@ -619,6 +620,7 @@ export const orderService = {
       return data as {
         expiredOrdersCount: number;
         restoredItemsCount: number;
+        inventoryReviewCount?: number;
         expiryHours: number;
       };
     }

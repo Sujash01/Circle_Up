@@ -402,9 +402,13 @@ function mapEventForStorefront(row: Record<string, unknown>): import('@/types/st
   const time = pieces[1]?.trim() || '';
   const capacity = typeof row.capacity === 'number' ? row.capacity : undefined;
   const registered = typeof row.registeredCount === 'number' ? row.registeredCount : 0;
+  const photoUrls = Array.isArray(row.photoUrls)
+    ? row.photoUrls.filter((url): url is string => typeof url === 'string' && url.length > 0)
+    : [];
   return {
     id: String(row.id), title: String(row.title), description: String(row.description || ''),
     fullDetails: String(row.description || ''), date, time, location: String(row.location),
-    image: String(row.image || ''), spotsLabel: capacity ? `${Math.max(capacity - registered, 0)} Spots` : 'Open Entry', highlights: [],
+    image: String(row.image || photoUrls[0] || ''), photoUrls,
+    spotsLabel: capacity ? `${Math.max(capacity - registered, 0)} Spots` : 'Open Entry', highlights: [],
   };
 }

@@ -175,6 +175,10 @@ adminRouter.delete('/rentals/:id', requireAdminAuth('owner'), verifyAdminCsrf, a
 
 // === EVENTS ===
 adminRouter.get('/events', requireAdminAuth('rentals_events:view'), adminEventController.list);
+adminRouter.post('/events/media', requireAdminAuth('rentals_events:manage'), verifyAdminCsrf, upload.any(),
+  (req, res, next) => adminMediaController.upload(req, res, next, true));
+adminRouter.delete('/events/media', requireAdminAuth('rentals_events:manage'), verifyAdminCsrf,
+  (req, res, next) => adminMediaController.delete(req, res, next, true));
 adminRouter.post('/events', requireAdminAuth('rentals_events:manage'), verifyAdminCsrf, adminEventController.create);
 adminRouter.put('/events/:id', requireAdminAuth('rentals_events:manage'), verifyAdminCsrf, adminEventController.update);
 adminRouter.delete('/events/:id', requireAdminAuth('owner'), verifyAdminCsrf, adminEventController.delete);

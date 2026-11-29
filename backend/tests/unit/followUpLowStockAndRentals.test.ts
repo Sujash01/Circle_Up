@@ -15,12 +15,17 @@ describe('Follow-up Fixes: Low-Stock New Items Only & Rentals RBAC', () => {
     vi.clearAllMocks();
   });
 
-  it('counts only new items (Fresh Find / New With Tags) in lowStockCount when RPC is unavailable', async () => {
+  it('counts only Brand New stock and excludes treasure, rentals, and explicit thrift classifications', async () => {
     const productRows = [
       { status: 'ACTIVE', stock: 1, product_type: 'Pre-Loved', condition: 'Mint' },
       { status: 'ACTIVE', stock: 1, product_type: 'Pre-Loved', condition: 'Vintage Wear' },
       { status: 'ACTIVE', stock: 2, product_type: 'Fresh Find', condition: 'Mint' },
       { status: 'ACTIVE', stock: 1, product_type: 'Pre-Loved', condition: 'New With Tags' },
+      { status: 'ACTIVE', stock: 1, product_type: null, condition: 'New With Tags' },
+      { status: 'ACTIVE', stock: 1, product_type: 'Fresh Find', categories: ['womens-upperwear', 'thrifted-treasure'] },
+      { status: 'ACTIVE', stock: 1, product_type: 'Fresh Find', category: 'rentals' },
+      { status: 'ACTIVE', stock: 1, product_type: 'Rental', condition: 'Brand New' },
+      { status: 'SOLD_OUT', stock: 0, product_type: 'Fresh Find' },
       { status: 'DRAFT', stock: 1, product_type: 'Fresh Find', condition: 'New With Tags' },
       { status: 'ACTIVE', stock: 5, product_type: 'Fresh Find', condition: 'New With Tags' },
     ];
@@ -37,7 +42,7 @@ describe('Follow-up Fixes: Low-Stock New Items Only & Rentals RBAC', () => {
 
     const metrics = await adminOverviewService.getMetrics();
     expect(metrics.lowStockCount).toBe(2);
-    expect(metrics.liveProductsCount).toBe(5);
+    expect(metrics.liveProductsCount).toBe(9);
   });
 
   it('uses SQL RPC metrics directly without issuing redundant secondary products queries', async () => {

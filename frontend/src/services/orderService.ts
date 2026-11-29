@@ -121,6 +121,7 @@ export interface CreateOrderInput {
   };
   items: Array<{
     serialNumber: string;
+    variantId?: string;
     name: string;
     price: number;
     quantity: number;
@@ -190,6 +191,7 @@ export const orderService = {
       shippingAddress: input.shippingAddress,
       items: input.items.map((it) => ({
         serialNumber: it.serialNumber,
+        variantId: it.variantId,
         quantity: it.quantity,
         size: it.size,
       })),

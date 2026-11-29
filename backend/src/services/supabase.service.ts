@@ -157,6 +157,7 @@ export interface StorefrontCheckoutRpcParams {
   };
   p_items: Array<{
     serialNumber: string;
+    variantId?: string;
     quantity: number;
     size?: string;
   }>;
@@ -197,7 +198,7 @@ export interface StorefrontCheckoutRpcResponse {
   discount: number;
   deliveryFee: number;
   totalAmount: number;
-  status: 'CONFIRMED';
+  status: 'PENDING' | 'CONFIRMED';
   paymentMethod: string;
   paymentStatus: 'PENDING' | 'PAID';
   promoCode?: string | null;

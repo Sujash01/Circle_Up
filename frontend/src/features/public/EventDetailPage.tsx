@@ -33,6 +33,8 @@ export function EventDetailPage() {
   if (loadError) return <p role="alert" className="text-sm text-destructive">{loadError}</p>;
   if (!event) return <p role="status" className="text-sm text-foreground/75">Loading event…</p>;
 
+  const otherPhotos = event.photoUrls?.filter((photo) => photo !== event.image) || [];
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (isSubmitting) return;
@@ -88,13 +90,21 @@ export function EventDetailPage() {
 
       <div className="grid gap-12 lg:grid-cols-[1.05fr_0.95fr] items-start">
         <div className="space-y-6">
-          <div className="overflow-hidden bg-[#ece6d2]">
+          {event.image && <div className="overflow-hidden bg-muted">
             <img
               src={event.image}
               alt={event.title}
               className="aspect-[16/10] w-full object-cover"
             />
-          </div>
+          </div>}
+          {otherPhotos.length > 0 && (
+            <div className="grid grid-cols-2 gap-3" aria-label="Event photos">
+              {otherPhotos.map((photo, index) => (
+                <img key={photo} src={photo} alt={`${event.title} · photo ${index + 2}`}
+                  loading="lazy" className="aspect-square w-full bg-muted object-cover" />
+              ))}
+            </div>
+          )}
 
           <div className="space-y-4">
             <p className="text-[0.72rem] uppercase tracking-[0.2em] text-terracotta">

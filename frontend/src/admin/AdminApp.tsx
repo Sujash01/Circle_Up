@@ -72,7 +72,9 @@ function ProtectedAdminRoutes() {
           <Route index element={<Navigate to="/admin/overview" replace />} />
           <Route path="overview" element={<RequirePermission permission="overview:view"><OverviewPage /></RequirePermission>} />
           <Route path="products" element={<RequirePermission permission="products:view"><ProductsPage /></RequirePermission>} />
-          <Route path="products/new" element={<RequirePermission permission="products:create"><ProductFormPage /></RequirePermission>} />
+          <Route path="products/new" element={<Navigate to="/admin/products" replace />} />
+          <Route path="products/new/brand-new" element={<RequirePermission permission="products:create"><ProductFormPage key="brand-new" creationKind="brand-new" /></RequirePermission>} />
+          <Route path="products/new/thrifted" element={<RequirePermission permission="products:create"><ProductFormPage key="thrifted" creationKind="thrifted" /></RequirePermission>} />
           <Route path="products/:id/edit" element={<RequirePermission permission="products:edit"><ProductFormPage /></RequirePermission>} />
           <Route path="products/edit/:id" element={<RequirePermission permission="products:edit"><ProductFormPage /></RequirePermission>} />
           <Route path="collections" element={<RequirePermission permission="products:view"><CollectionsPage /></RequirePermission>} />

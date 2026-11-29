@@ -181,6 +181,10 @@ export const adminProductController = {
         normalizedPayload.variants.length > 0
           ? normalizedPayload.variants.reduce((sum, v) => sum + v.stock, 0)
           : normalizedPayload.stock;
+      if (totalStock > MAX_PRODUCT_STOCK) {
+        throw new BadRequestError(`Total stock must be at most ${MAX_PRODUCT_STOCK}.`, 'VALIDATION_ERROR');
+      }
+      normalizedPayload.stock = totalStock;
       if (requiresNewProductMinStock(normalizedPayload) && totalStock < NEW_PRODUCT_MIN_STOCK) {
         throw new BadRequestError(NEW_PRODUCT_MIN_STOCK_MESSAGE, 'VALIDATION_ERROR', [
           { field: 'stock', message: NEW_PRODUCT_MIN_STOCK_MESSAGE },

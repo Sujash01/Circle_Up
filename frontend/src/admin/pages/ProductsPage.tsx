@@ -8,6 +8,7 @@ import { CATEGORIES } from '@/data/categories';
 import { cn } from '@/lib/utils';
 import {
   formatPrice,
+  isBrandNewLowStock,
   type Product,
   INVENTORY_STATUSES,
   type InventoryStatusCode,
@@ -195,13 +196,20 @@ export function ProductsPage() {
           </p>
         </div>
         {hasPermission('products:create') && (
-          <Link
-            to="/admin/products/new"
+          <div className="flex flex-wrap gap-2"><Link
+            to="/admin/products/new/brand-new"
             className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#1e2a1c] text-[#f8f4e2] text-xs font-semibold hover:bg-[#1e2a1c]/90 transition-all shadow-sm"
           >
             <Plus className="size-4" />
-            Add Thrift Piece
+            Add Brand New Product
           </Link>
+          <Link
+            to="/admin/products/new/thrifted"
+            className="flex items-center gap-2 rounded-xl border border-border bg-card px-4 py-2.5 text-xs font-semibold text-cocoa hover:bg-muted transition-colors"
+          >
+            <Plus className="size-4" />
+            Add Thrifted Product
+          </Link></div>
         )}
       </div>
 
@@ -329,15 +337,6 @@ export function ProductsPage() {
       ) : products.length === 0 && !hasActiveFilters ? (
         <div className="p-12 text-center rounded-3xl border border-dashed border-[#1e2a1c]/20 bg-white/50 space-y-3">
           <p className="text-sm font-semibold text-[#1e2a1c]">No thrift products in your catalog yet.</p>
-          {hasPermission('products:create') && (
-            <Link
-              to="/admin/products/new"
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#1e2a1c] text-xs font-bold text-[#f8f4e2] hover:bg-[#1e2a1c]/90"
-            >
-              <Plus className="size-3.5" />
-              Add Thrift Piece
-            </Link>
-          )}
         </div>
       ) : filteredProducts.length === 0 ? (
         <div className="p-12 text-center rounded-3xl border border-dashed border-[#1e2a1c]/20 bg-white/50 space-y-3">
@@ -472,7 +471,7 @@ export function ProductsPage() {
                           className={`inline-block px-2 py-0.5 rounded-md text-[0.68rem] ${
                             p.stock === 0
                               ? 'bg-red-100 text-red-800'
-                              : p.stock <= 2
+                              : isBrandNewLowStock(p)
                                 ? 'bg-amber-100 text-amber-800'
                                 : 'text-[#1e2a1c]'
                           }`}

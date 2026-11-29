@@ -1,5 +1,6 @@
 import { ServiceUnavailableError } from '../errors/AppError.js';
 import { getSupabaseAdminClient, isSupabaseConfigured } from './supabase.service.js';
+import { isBrandNewLowStock, LOW_STOCK_THRESHOLD } from '@circleup/shared';
 
 export interface OverviewMetrics {
   liveProductsCount: number;
@@ -9,11 +10,15 @@ export interface OverviewMetrics {
   totalOrdersCount: number;
 }
 
-function isNewInventoryProduct(product: {
+function isLowStockRow(product: {
   product_type?: string | null;
   condition?: string | null;
+  status?: string | null;
+  category?: string | null;
+  categories?: string[] | null;
+  stock: number;
 }): boolean {
-  return product.product_type === 'Fresh Find' || product.condition === 'New With Tags';
+  return isBrandNewLowStock({ ...product, productType: product.product_type });
 }
 
 export const adminOverviewService = {
@@ -24,7 +29,7 @@ export const adminOverviewService = {
 
     const client = getSupabaseAdminClient();
 
-    // 1. Prefer server-side RPC if available (Resolves P1-6; lowStockCount already excludes pre-loved items per 20261215 migration)
+    // Prefer the server-side aggregates.
     try {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const rpcRes = await (client as any).rpc('admin_get_overview_metrics');
@@ -49,7 +54,8 @@ export const adminOverviewService = {
       if (typeof probe?.in === 'function') {
         const [liveRes, lowStockRes, activeOrderRes, totalOrderRes, paidOrdersRes] = await Promise.all([
           client.from('products').select('id', { count: 'exact', head: true }).in('status', ['PUBLISHED', 'ACTIVE']),
-          client.from('products').select('status, stock, product_type, condition').gt('stock', 0).lte('stock', 2),
+          client.from('products').select('status, stock, product_type, condition, category, categories')
+            .gt('stock', 0).lte('stock', LOW_STOCK_THRESHOLD),
           client.from('orders').select('id', { count: 'exact', head: true }).in('status', ['PENDING', 'CONFIRMED']),
           client.from('orders').select('id', { count: 'exact', head: true }),
           client.from('orders').select('status, payment_status, total_amount').eq('payment_status', 'PAID'),
@@ -59,10 +65,7 @@ export const adminOverviewService = {
           throw new ServiceUnavailableError('Failed to retrieve overview metrics from database.', 'DATABASE_UNAVAILABLE');
         }
 
-        const lowStockCount = (Array.isArray(lowStockRes.data) ? lowStockRes.data : []).filter(
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          (p: any) => p.status !== 'ARCHIVED' && p.status !== 'DRAFT' && isNewInventoryProduct(p),
-        ).length;
+        const lowStockCount = (Array.isArray(lowStockRes.data) ? lowStockRes.data : []).filter(isLowStockRow).length;
 
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const totalRevenuePaise = (Array.isArray(paidOrdersRes.data) ? paidOrdersRes.data : []).reduce((sum: number, o: any) => {
@@ -80,7 +83,7 @@ export const adminOverviewService = {
       }
 
       const [prodRes, orderRes] = await Promise.all([
-        client.from('products').select('status, stock, product_type, condition'),
+        client.from('products').select('status, stock, product_type, condition, category, categories'),
         client.from('orders').select('status, payment_status, total_amount'),
       ]);
 
@@ -96,15 +99,7 @@ export const adminOverviewService = {
         (p: any) => p.status === 'PUBLISHED' || p.status === 'ACTIVE',
       ).length;
 
-      const lowStockCount = products.filter(
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (p: any) =>
-          p.stock > 0 &&
-          p.stock <= 2 &&
-          p.status !== 'ARCHIVED' &&
-          p.status !== 'DRAFT' &&
-          isNewInventoryProduct(p),
-      ).length;
+      const lowStockCount = products.filter(isLowStockRow).length;
 
       const activeOrdersCount = orders.filter(
         // eslint-disable-next-line @typescript-eslint/no-explicit-any

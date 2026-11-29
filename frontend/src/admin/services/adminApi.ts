@@ -17,6 +17,8 @@ import type {
   ProductListQuery,
   SiteSettings,
   SiteSettingsUpdate,
+  AdminEventInput,
+  StoreEvent,
 } from '@circleup/shared';
 
 const CSRF_TOKEN_KEY = 'circleup_admin_csrf_token';
@@ -467,7 +469,7 @@ export const adminApi = {
       }
       formData.append('collection', collection);
       const res = await adminClient.post<{ data: MediaUploadResult | MediaUploadResult[] }>(
-        '/media/upload',
+        collection === 'events' ? '/events/media' : '/media/upload',
         formData,
       );
       return Array.isArray(res.data.data) ? res.data.data : [res.data.data];
@@ -476,9 +478,9 @@ export const adminApi = {
     }
   },
 
-  async deleteMedia(url: string): Promise<{ deleted: boolean }> {
+  async deleteMedia(url: string, collection?: 'events'): Promise<{ deleted: boolean }> {
     try {
-      const res = await adminClient.delete<{ data: { deleted: boolean } }>('/media', { data: { url } });
+      const res = await adminClient.delete<{ data: { deleted: boolean } }>(collection === 'events' ? '/events/media' : '/media', { data: { url } });
       return res.data.data;
     } catch (err) {
       throw normalizeApiError(err);
@@ -639,25 +641,27 @@ export const adminApi = {
   // === EVENTS ===
   async getEvents() {
     try {
-      const res = await adminClient.get<{ data: Record<string, unknown>[] }>('/events');
+      const res = await adminClient.get<{ data: StoreEvent[] }>('/events');
       return res.data.data;
     } catch (err) {
       throw normalizeApiError(err);
     }
   },
 
-  async createEvent(data: Record<string, unknown>) {
+  async createEvent(data: AdminEventInput) {
     try {
-      const res = await adminClient.post<{ data: Record<string, unknown> }>('/events', data);
+      const res = await adminClient.post<{ data: StoreEvent }>('/events', data);
+      clearStorefrontCache();
       return res.data.data;
     } catch (err) {
       throw normalizeApiError(err);
     }
   },
 
-  async updateEvent(id: string, data: Record<string, unknown>) {
+  async updateEvent(id: string, data: AdminEventInput) {
     try {
-      const res = await adminClient.put<{ data: Record<string, unknown> }>(`/events/${id}`, data);
+      const res = await adminClient.put<{ data: StoreEvent }>(`/events/${id}`, data);
+      clearStorefrontCache();
       return res.data.data;
     } catch (err) {
       throw normalizeApiError(err);
@@ -667,6 +671,7 @@ export const adminApi = {
   async deleteEvent(id: string) {
     try {
       const res = await adminClient.delete(`/events/${id}`);
+      clearStorefrontCache();
       return res.data;
     } catch (err) {
       throw normalizeApiError(err);

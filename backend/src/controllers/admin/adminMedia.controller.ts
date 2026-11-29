@@ -2,14 +2,15 @@ import type { Request, Response, NextFunction } from 'express';
 import { storageService, type UploadedImageVariants } from '../../services/storage.service.js';
 import { auditService } from '../../services/audit.service.js';
 import { sendCreated, sendSuccess } from '../../utils/apiResponse.js';
-import { BadRequestError } from '../../errors/AppError.js';
+import { BadRequestError, ForbiddenError } from '../../errors/AppError.js';
+import { hasPermission } from '@circleup/shared';
 import { z } from 'zod';
 
 const collectionSchema = z.enum(['products', 'events', 'rentals', 'general']).default('products');
 const deleteSchema = z.object({ url: z.string().url().max(2048) }).strict();
 
 export const adminMediaController = {
-  async upload(req: Request, res: Response, next: NextFunction) {
+  async upload(req: Request, res: Response, next: NextFunction, eventUpload = false) {
     try {
       const files = req.files as Express.Multer.File[] | undefined;
       const file = req.file as Express.Multer.File | undefined;
@@ -21,7 +22,11 @@ export const adminMediaController = {
       if (uploadList.length > 10) {
         throw new BadRequestError('A maximum of 10 images can be uploaded at once.', 'TOO_MANY_FILES');
       }
-      const collection = collectionSchema.parse(req.body?.collection);
+      const collection = eventUpload ? 'events' : collectionSchema.parse(req.body?.collection);
+      if (collection === 'events' && req.adminUser?.role !== 'owner' &&
+        (!req.adminUser || !hasPermission(req.adminUser, 'rentals_events:manage'))) {
+        throw new ForbiddenError('Event management permission is required.', 'FORBIDDEN_PERMISSION');
+      }
 
       const results: UploadedImageVariants[] = [];
       try {
@@ -48,10 +53,12 @@ export const adminMediaController = {
     }
   },
 
-  async delete(req: Request, res: Response, next: NextFunction) {
+  async delete(req: Request, res: Response, next: NextFunction, eventMedia = false) {
     try {
       const { url } = deleteSchema.parse(req.body);
-      const result = await storageService.deleteImage(url);
+      const collections = eventMedia ? ['events'] as const
+        : req.adminUser?.role === 'owner' ? undefined : ['products', 'rentals', 'general'] as const;
+      const result = await storageService.deleteImage(url, collections);
       return sendSuccess(res, result, { message: 'Image deleted successfully.' });
     } catch (error) {
       next(error);

@@ -137,6 +137,7 @@ async function assertImageUnreferenced(imageUrls: string[]): Promise<void> {
         const results = await Promise.all([
           client.from('products').select('id').contains('images', [url]).limit(1),
           client.from('events').select('id').eq('image_url', url).limit(1),
+          client.from('events').select('id').contains('image_urls', [url]).limit(1),
           client.from('rental_catalog_items').select('id').eq('image_url', url).limit(1),
           client.from('order_items').select('id').eq('image_url', url).limit(1),
         ]);
@@ -216,9 +217,12 @@ export const storageService = {
     };
   },
 
-  async deleteImage(imageUrl: string): Promise<{ deleted: boolean }> {
+  async deleteImage(imageUrl: string, collections?: readonly MediaCollection[]): Promise<{ deleted: boolean }> {
     const client = getSupabaseServiceClient();
     const managed = managedImagePaths(imageUrl);
+    if (collections && !collections.includes(managed.collection)) {
+      throw new BadRequestError('Image belongs to a different media collection.', 'INVALID_MEDIA_COLLECTION');
+    }
     await assertImageUnreferenced(managed.urls);
     const { data, error } = await client.storage.from(BUCKET).remove(managed.paths);
     if (error || !data || data.length !== managed.paths.length) throw unavailable(error?.message || 'Supabase Storage did not confirm image deletion.');
