@@ -22,6 +22,16 @@ describe('Supabase Catalog Service - Unit Tests', () => {
         compare_at_price: 399900,
         stock: 3,
         images: ['https://example.com/img1.jpg', 'https://example.com/img2.jpg'],
+        image_details: [{
+          url: 'https://example.com/img1.jpg',
+          originalUrl: 'https://example.com/img1-original.png',
+          focusX: 35,
+          focusY: 28,
+          zoom: 1.2,
+          alt: 'Front view',
+          isCover: true,
+          order: 0,
+        }],
         sizes: ['M', 'L'],
         variants: [{ id: 'v1', label: 'Medium', size: 'M', stock: 1, priceOverride: 349900 }],
         category: 'mens-upperwear',
@@ -63,6 +73,12 @@ describe('Supabase Catalog Service - Unit Tests', () => {
       expect(mapped.compareAtPrice).toBe(399900);
       expect(mapped.stock).toBe(3);
       expect(mapped.images).toEqual(['https://example.com/img1.jpg', 'https://example.com/img2.jpg']);
+      expect(mapped.imageDetails?.[0]).toMatchObject({
+        originalUrl: 'https://example.com/img1-original.png',
+        focusX: 35,
+        focusY: 28,
+        zoom: 1.2,
+      });
       expect(mapped.sizes).toEqual(['M', 'L']);
       expect(mapped.category).toBe('mens-upperwear');
       expect(mapped.categoryLabel).toBe("Men's Upperwear");
@@ -342,6 +358,16 @@ describe('Supabase Catalog Service - Unit Tests', () => {
           price: 199900,
           serialNumber: 'CU-099',
           stock: 5,
+          imageDetails: [{
+            url: 'https://example.com/product-800.webp',
+            originalUrl: 'https://example.com/product-original.png',
+            alt: 'Front view',
+            isCover: true,
+            order: 0,
+            focusX: 65,
+            focusY: 25,
+            zoom: 1.5,
+          }],
         },
         mockClient
       );
@@ -349,6 +375,14 @@ describe('Supabase Catalog Service - Unit Tests', () => {
       expect(result.serialNumber).toBe('CU-099');
       expect(result.price).toBe(199900);
       expect(result.stock).toBe(5);
+      expect(mockInsert.mock.calls[0]?.[0]).toMatchObject({
+        image_details: [{
+          originalUrl: 'https://example.com/product-original.png',
+          focusX: 65,
+          focusY: 25,
+          zoom: 1.5,
+        }],
+      });
     });
 
     it('writes model-only measurement and maker fields to their existing SQL columns', async () => {

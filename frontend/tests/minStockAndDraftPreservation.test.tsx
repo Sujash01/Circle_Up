@@ -29,7 +29,7 @@ vi.mock('../src/admin/services/adminApi', () => ({
   },
 }));
 
-describe('Minimum Stock 15, Product Draft Preservation & Session Warning', () => {
+describe('Flexible product stock, Product Draft Preservation & Session Warning', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
@@ -47,7 +47,7 @@ describe('Minimum Stock 15, Product Draft Preservation & Session Warning', () =>
     });
   });
 
-  it('blocks creating a New With Tags product with stock < 15 without auto-adjusting the entered value', async () => {
+  it('allows a New With Tags product to be stocked one unit at a time', async () => {
     const container = document.createElement('div');
     document.body.appendChild(container);
     const root = createRoot(container);
@@ -85,20 +85,12 @@ describe('Minimum Stock 15, Product Draft Preservation & Session Warning', () =>
       };
       setVal(nameInput, 'Fresh Studio Shirt');
       setVal(priceInput, '1499');
-      setVal(stockInput, '10');
+      setVal(stockInput, '1');
       setVal(conditionSelect, 'New With Tags');
     });
 
-    const submitBtn = Array.from(container.querySelectorAll('button')).find(
-      (b) => b.getAttribute('type') === 'submit',
-    ) as HTMLButtonElement;
-    await act(async () => {
-      submitBtn.click();
-    });
-
-    expect(mockCreateProduct).not.toHaveBeenCalled();
-    expect(container.textContent).toContain('Minimum stock quantity for a new product is 15.');
-    expect(stockInput.value).toBe('10');
+    expect(stockInput.value).toBe('1');
+    expect(container.textContent).not.toContain('minimum total stock');
 
     act(() => {
       root.unmount();

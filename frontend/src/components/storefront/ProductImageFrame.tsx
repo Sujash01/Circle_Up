@@ -1,4 +1,5 @@
 import type { ReactEventHandler, ReactNode } from 'react';
+import type { ProductImage } from '@circleup/shared';
 import { cn } from '@/lib/utils';
 
 export type ProductImageRatio = 'square' | '4/5' | '4/4.5' | '4/4.3' | '4/4.2';
@@ -32,6 +33,7 @@ export interface ProductImageFrameProps {
   height?: number;
   className?: string;
   imageClassName?: string;
+  framing?: Pick<ProductImage, 'focusX' | 'focusY' | 'zoom'>;
   onLoad?: ReactEventHandler<HTMLImageElement>;
   onError?: ReactEventHandler<HTMLImageElement>;
   children?: ReactNode;
@@ -55,6 +57,7 @@ export function ProductImageFrame({
   height,
   className,
   imageClassName,
+  framing,
   onLoad,
   onError,
   children,
@@ -69,6 +72,12 @@ export function ProductImageFrame({
         ? 'object-top'
         : 'object-[center_25%]';
   const fitClass = fit === 'cover' ? 'object-cover' : 'object-cover';
+  const rawFocusX = framing?.focusX ?? 50;
+  const rawFocusY = framing?.focusY ?? 50;
+  const rawZoom = framing?.zoom ?? 1;
+  const focusX = Number.isFinite(rawFocusX) ? Math.min(100, Math.max(0, rawFocusX)) : 50;
+  const focusY = Number.isFinite(rawFocusY) ? Math.min(100, Math.max(0, rawFocusY)) : 50;
+  const zoom = Number.isFinite(rawZoom) ? Math.min(2, Math.max(1, rawZoom)) : 1;
 
   return (
     <div
@@ -93,6 +102,11 @@ export function ProductImageFrame({
             focusClass,
             imageClassName,
           )}
+          style={{
+            objectPosition: `${focusX}% ${focusY}%`,
+            transform: `scale(${zoom})`,
+            transformOrigin: `${focusX}% ${focusY}%`,
+          }}
           onLoad={onLoad}
           onError={onError}
         />

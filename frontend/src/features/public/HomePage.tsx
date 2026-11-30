@@ -41,6 +41,7 @@ import {
   productMatchesHomepageRail,
   validateHomepageRailConfigs,
 } from '@circleup/shared';
+import type { ProductImage } from '@circleup/shared';
 import { productService, useCatalogVersion } from '@/services/productService';
 
 if (import.meta.env.DEV || import.meta.env.MODE === 'test') {
@@ -50,6 +51,7 @@ if (import.meta.env.DEV || import.meta.env.MODE === 'test') {
 interface ProductPreview {
   id: string;
   img: string;
+  framing?: Pick<ProductImage, 'focusX' | 'focusY' | 'zoom'>;
   name: string;
   price: string;
   badge?: string;
@@ -182,6 +184,7 @@ function ProductCard({
           src={product.img}
           alt={product.name}
           aspectClass={product.aspect}
+          framing={product.framing}
           focus={product.aspect === 'aspect-square' ? 'center' : 'top'}
           rounded="xl"
           width={product.width}
@@ -755,6 +758,7 @@ export function HomePage() {
       tag: p.sizes?.[0] ? `Size ${p.sizes[0]}` : p.condition || 'Curated find',
       bg: backgrounds[idx % backgrounds.length]!,
       img: p.images[0] || bag1,
+      framing: p.imageDetails?.[0],
       to: `/product/${p.slug}`,
     }));
   }, [allProducts]);
@@ -772,6 +776,7 @@ export function HomePage() {
     .map((p) => ({
       id: p.id,
       img: p.images[0] || rtw1,
+      framing: p.imageDetails?.[0],
       name: p.name,
       price: formatPrice(p.price),
       width: 912,
@@ -786,6 +791,7 @@ export function HomePage() {
     .map((p) => ({
       id: p.id,
       img: p.images[0] || bag1,
+      framing: p.imageDetails?.[0],
       name: p.name,
       price: formatPrice(p.price),
       width: 1008,
@@ -839,6 +845,7 @@ export function HomePage() {
     .map((product) => ({
       id: product.id,
       img: product.images[0] || rtw1,
+      framing: product.imageDetails?.[0],
       name: product.name,
       price: formatPrice(product.price),
       badge: 'Brand New',
@@ -867,6 +874,7 @@ export function HomePage() {
     .map((product) => ({
       id: product.id,
       img: product.images[0] || rtw1,
+      framing: product.imageDetails?.[0],
       name: product.name,
       price: formatPrice(product.price),
       width: 912,

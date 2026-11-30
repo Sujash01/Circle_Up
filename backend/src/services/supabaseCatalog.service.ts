@@ -15,6 +15,8 @@ import { buildPaginationMeta, parsePagination } from '../utils/pagination.js';
 import {
   extractCategoryCodeFromSerial,
   HOMEPAGE_RAILS,
+  isBrandNewProduct,
+  isThriftedProduct,
   normalizePriceToPaise,
   normalizeProductCategories,
   productMatchesHomepageRail,
@@ -158,6 +160,7 @@ function buildProductRow(
     compare_at_price: data.compareAtPrice != null ? normalizePriceToPaise(data.compareAtPrice) : null,
     stock: data.stock ?? 1,
     images: Array.isArray(data.images) ? data.images : [],
+    ...(Array.isArray(data.imageDetails) ? { image_details: data.imageDetails } : {}),
     sizes: Array.isArray(data.sizes) ? data.sizes : [],
     variants: Array.isArray(data.variants) ? data.variants : [],
     ...normalizeProductCategories(data.category, data.categories),
@@ -207,6 +210,9 @@ export function mapSupabaseRowToProductItem(row: Record<string, unknown>): IProd
     compareAtPrice: row.compare_at_price != null ? normalizePriceToPaise(row.compare_at_price) : undefined,
     stock,
     images,
+    imageDetails: Array.isArray(row.image_details)
+      ? row.image_details as ProductType['imageDetails']
+      : undefined,
     sizes,
     variants:
       Array.isArray(row.variants) && row.variants.length > 0
@@ -518,7 +524,7 @@ export const supabaseCatalogService = {
 
     const picks = (chestData || [])
       .map(mapSupabaseRowToProductItem)
-      .filter((product) => product.productType === 'Pre-Loved');
+      .filter(isThriftedProduct);
     if (picks.length > 0) {
       if (picks.length >= 6) {
         return picks.slice(0, 6);
@@ -538,7 +544,7 @@ export const supabaseCatalogService = {
       if (fallbackError) throw new ServiceUnavailableError(`Failed to retrieve chest picks: ${fallbackError.message}`, 'DATABASE_UNAVAILABLE');
       const extra = (fallbackData || [])
         .map(mapSupabaseRowToProductItem)
-        .filter((p) => p.productType === 'Pre-Loved' && !existingIds.has(p.id))
+        .filter((p) => isThriftedProduct(p) && !existingIds.has(p.id))
         .slice(0, remainingSlots);
 
       return [...picks, ...extra];
@@ -557,7 +563,7 @@ export const supabaseCatalogService = {
     if (featuredError) throw new ServiceUnavailableError(`Failed to retrieve featured products: ${featuredError.message}`, 'DATABASE_UNAVAILABLE');
     return (featuredData || [])
       .map(mapSupabaseRowToProductItem)
-      .filter((product) => product.productType === 'Pre-Loved');
+      .filter(isThriftedProduct);
   },
 
   /**
@@ -569,10 +575,17 @@ export const supabaseCatalogService = {
     clientOverride?: SupabaseClient,
   ): Promise<IProductItem[]> {
     const client = clientOverride || getSupabaseAdminClient();
-    const { data, error } = await client
+    let query = client
       .from('products')
       .select('*')
-      .eq('product_type', productType)
+    if (productType === 'Pre-Loved') {
+      query = query.eq('product_type', productType);
+    } else {
+      query = query.or(
+        'product_type.in.("Fresh Find","Handcrafted"),condition.in.("Brand New","New With Tags","New Without Tags")',
+      );
+    }
+    const { data, error } = await query
       .in('status', ['AVAILABLE', 'ACTIVE', 'PUBLISHED'])
       .order('created_at', { ascending: false })
       .limit(limit);
@@ -583,7 +596,9 @@ export const supabaseCatalogService = {
 
     return (data || [])
       .map(mapSupabaseRowToProductItem)
-      .filter((product) => product.productType === productType)
+      .filter((product) => productType === 'Pre-Loved'
+        ? isThriftedProduct(product)
+        : isBrandNewProduct(product))
       .slice(0, limit);
   },
 
@@ -916,6 +931,7 @@ export const supabaseCatalogService = {
       condition: source.condition,
       gender: source.gender,
       images: Array.isArray(source.images) ? [...source.images] : [],
+      imageDetails: Array.isArray(source.imageDetails) ? [...source.imageDetails] : undefined,
       sizes: Array.isArray(source.sizes) ? [...source.sizes] : [],
       variants: Array.isArray(source.variants)
         ? source.variants.map((v, idx) => ({

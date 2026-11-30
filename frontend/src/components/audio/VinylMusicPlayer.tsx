@@ -9,7 +9,6 @@ const tracks = [
   { title: 'Mystic Groove – Hypnotic Instrumental Desert Funk', src: hypnotic },
 ] as const;
 
-const pauseKey = 'circleup_music_paused';
 const defaultVolume = 0.45;
 
 function playTrack(audio: HTMLAudioElement, src: string) {
@@ -171,10 +170,8 @@ function Soundwave({ isPlaying }: { isPlaying: boolean }) {
  * Floating dock widget with expandable turntable console.
  */
 export function VinylMusicPlayer() {
-  const playerRef = useRef<HTMLElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
   const previousVolume = useRef(defaultVolume);
-  const handledPlayback = useRef(false);
   const [trackIndex, setTrackIndex] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
@@ -184,41 +181,13 @@ export function VinylMusicPlayer() {
   useEffect(() => {
     const audio = audioRef.current!;
     audio.volume = defaultVolume;
-
-    const startOnInteraction = (event: Event) => {
-      if (playerRef.current && event.composedPath().includes(playerRef.current)) return;
-      removeListeners();
-      if (handledPlayback.current) return;
-      try {
-        if (sessionStorage.getItem(pauseKey) === 'true') return;
-      } catch {
-        // Storage may be restricted.
-      }
-      playTrack(audio, audio.getAttribute('src') ?? tracks[0].src);
-    };
-
-    const removeListeners = () => {
-      window.removeEventListener('click', startOnInteraction);
-      window.removeEventListener('keydown', startOnInteraction);
-    };
-
-    window.addEventListener('click', startOnInteraction);
-    window.addEventListener('keydown', startOnInteraction);
     return () => {
-      removeListeners();
       if (!audio.paused) audio.pause();
     };
   }, []);
 
   const handleTogglePlay = () => {
     const audio = audioRef.current!;
-    handledPlayback.current = true;
-    try {
-      if (audio.paused) sessionStorage.removeItem(pauseKey);
-      else sessionStorage.setItem(pauseKey, 'true');
-    } catch {
-      // Storage may be restricted.
-    }
     if (audio.paused) {
       setPlaybackError(false);
       playTrack(audio, tracks[trackIndex]!.src);
@@ -247,13 +216,14 @@ export function VinylMusicPlayer() {
     setIsPlaying(false);
     setPlaybackError(false);
     setTrackIndex(index);
-    audio.src = track.src;
-    if (wasPlaying) playTrack(audio, track.src);
+    if (wasPlaying) {
+      audio.src = track.src;
+      playTrack(audio, track.src);
+    }
   };
 
   return (
     <aside
-      ref={playerRef}
       aria-label="CircleUp Vinyl Background Music Player"
       className="fixed bottom-5 right-5 sm:bottom-6 sm:right-6 z-40 select-none print:hidden font-body"
     >

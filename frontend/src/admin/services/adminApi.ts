@@ -17,6 +17,7 @@ import type {
   Customer,
   Order,
   Product,
+  ProductImage,
   ProductListQuery,
   SiteSettings,
   SiteSettingsUpdate,
@@ -197,6 +198,7 @@ export interface AdminProductFormValues {
     | 'SOLD_OUT'
     | string;
   images: string[];
+  imageDetails?: ProductImage[];
   sizes: string[];
   variants?: Array<{
     id: string;

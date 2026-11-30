@@ -4,7 +4,6 @@ import { z } from 'zod';
 import { checkoutRateLimiter } from '../middleware/rateLimiter.js';
 import { noStoreCache } from '../middleware/cacheControl.js';
 import { optionalCustomerAuth } from '../middleware/customerAuth.js';
-import { optionalAdminAuth } from '../middleware/adminAuth.js';
 import { sendSuccess } from '../utils/apiResponse.js';
 import { BadRequestError, ForbiddenError, NotFoundError } from '../errors/AppError.js';
 import { orderService } from '../modules/orders/order.service.js';
@@ -194,7 +193,6 @@ paymentRouter.post(
   '/cancel',
   checkoutRateLimiter,
   noStoreCache,
-  optionalAdminAuth,
   optionalCustomerAuth,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -211,7 +209,6 @@ paymentRouter.post(
         throw new NotFoundError(`Order ${orderNumber} not found`, 'ORDER_NOT_FOUND');
       }
 
-      const isOwner = req.adminUser != null;
       const isAuthedCustomer = req.customer != null && order.customerId === req.customer.id;
       const guestToken = req.headers['x-guest-order-token'] as string | undefined;
       const isVerifiedGuest = guestToken
@@ -223,7 +220,7 @@ paymentRouter.post(
         )
         : false;
 
-      if (!isOwner && !isAuthedCustomer && !isVerifiedGuest) {
+      if (!isAuthedCustomer && !isVerifiedGuest) {
         throw new ForbiddenError('Authorization required to cancel this reservation.', 'FORBIDDEN_ORDER_ACCESS');
       }
 

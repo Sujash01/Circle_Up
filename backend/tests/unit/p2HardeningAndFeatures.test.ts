@@ -86,6 +86,49 @@ describe('P2 Hardening and Features Unit Suite', () => {
       expect(sent[0].text).toContain('₹1,590');
     });
 
+    it('escapes customer- and catalog-controlled values in transactional email HTML', async () => {
+      const payload = '<img src=x onerror=alert(1)>';
+      await emailService.sendOrderConfirmation(
+        {
+          orderNumber: payload,
+          customerEmail: 'customer@example.com',
+          customerName: payload,
+          totalInPaise: 10000,
+          subtotalInPaise: 10000,
+          deliveryFeeInPaise: 0,
+          discountInPaise: 0,
+        },
+        [{ title: payload, size: payload, priceInPaise: 10000, quantity: 1 }],
+      );
+      await emailService.sendOwnerOrderAlert(
+        {
+          orderNumber: payload,
+          customerName: payload,
+          customerEmail: 'customer@example.com',
+          customerPhone: payload,
+          paymentMethod: payload,
+          totalInPaise: 10000,
+        },
+        [{ title: payload, quantity: 1 }],
+      );
+      await emailService.sendShippingUpdate(
+        { orderNumber: payload, customerEmail: 'customer@example.com', customerName: payload },
+        payload,
+        payload,
+      );
+      await emailService.sendRefundConfirmation(
+        { orderNumber: payload, customerEmail: 'customer@example.com', customerName: payload },
+        10000,
+        payload,
+      );
+
+      expect(emailService.getSentEmails()).toHaveLength(4);
+      for (const sent of emailService.getSentEmails()) {
+        expect(sent.html).not.toContain(payload);
+        expect(sent.html).toContain('&lt;img src=x onerror=alert(1)&gt;');
+      }
+    });
+
     it('dispatches shipping update notification with carrier details', async () => {
       const success = await emailService.sendShippingUpdate(
         {

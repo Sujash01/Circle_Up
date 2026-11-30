@@ -12,6 +12,7 @@ import {
   type InventoryStatusCode,
   extractCategoryCodeFromSerial,
   formatDisplaySerial,
+  isBrandNewProduct,
 } from '@circleup/shared';
 
 interface ProductCardProps {
@@ -66,6 +67,7 @@ export function ProductCard({
             src={product.images[0]}
             alt={product.name}
             aspectClass={aspectClass}
+            framing={product.imageDetails?.find((detail) => detail.url === product.images[0])}
             focus={aspectClass === 'aspect-square' ? 'center' : 'top'}
             rounded="xl"
             width={800}
@@ -90,7 +92,7 @@ export function ProductCard({
           />
         )}
 
-        {product.productType === 'Fresh Find' && (
+        {isBrandNewProduct(product) && (
           <span aria-label="Brand New product" className="absolute left-3 top-3 rounded-full border border-primary/25 bg-primary/10 px-2.5 py-1 text-[0.65rem] font-bold uppercase tracking-wider text-primary shadow-xs">
             Brand New
           </span>

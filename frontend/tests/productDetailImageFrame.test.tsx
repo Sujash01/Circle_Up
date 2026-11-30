@@ -27,6 +27,11 @@ const { mockProduct } = vi.hoisted(() => ({
       'https://cdn.example.com/gown-square.webp',
       'https://cdn.example.com/gown-landscape.webp',
     ],
+    imageDetails: [
+      { url: 'https://cdn.example.com/gown-portrait.webp', originalUrl: 'https://cdn.example.com/gown-original.png', alt: 'Portrait', isCover: true, order: 0, focusX: 35, focusY: 28, zoom: 1.2 },
+      { url: 'https://cdn.example.com/gown-square.webp', originalUrl: 'https://cdn.example.com/gown-square-original.png', alt: 'Square', isCover: false, order: 1, focusX: 60, focusY: 42, zoom: 1.4 },
+      { url: 'https://cdn.example.com/gown-landscape.webp', originalUrl: 'https://cdn.example.com/gown-landscape-original.png', alt: 'Landscape', isCover: false, order: 2, focusX: 50, focusY: 50, zoom: 1 },
+    ],
     tags: ['gown'],
     featured: false,
     isNewArrival: false,
@@ -95,6 +100,8 @@ describe('ProductDetailPage Image Presentation', () => {
     expect(mainImg?.className).not.toContain('object-contain');
     expect(mainImg?.parentElement?.className).toContain('aspect-[4/5]');
     expect(mainImg?.parentElement?.className).toContain('rounded-2xl');
+    expect(mainImg?.style.objectPosition).toBe('35% 28%');
+    expect(mainImg?.style.transform).toBe('scale(1.2)');
     expect(container.innerHTML).not.toContain('wavy-oval');
     expect(container.innerHTML).not.toContain('shape-arch');
     expect(container.querySelector('[aria-label="Brand New product"]')).toBeNull();
@@ -110,6 +117,22 @@ describe('ProductDetailPage Image Presentation', () => {
     const switchedImg = container.querySelector('img[alt="Crimson Evening Gown view 2"]') as HTMLImageElement | null;
     expect(switchedImg).not.toBeNull();
     expect(switchedImg?.getAttribute('src')).toBe('https://cdn.example.com/gown-square.webp');
+    expect(switchedImg?.style.objectPosition).toBe('60% 42%');
+
+    await act(async () => {
+      (container.querySelector('[aria-label="View full-size product image"]') as HTMLButtonElement).click();
+    });
+    const viewer = document.querySelector('[role="dialog"]');
+    const fullSizeImage = viewer?.querySelector('img');
+    expect(viewer).not.toBeNull();
+    expect(fullSizeImage?.getAttribute('src')).toBe('https://cdn.example.com/gown-square-original.png');
+    await act(async () => {
+      (viewer?.querySelector('[aria-label="Zoom in on full-size image"]') as HTMLButtonElement).click();
+    });
+    expect(fullSizeImage?.style.height).toBe('120vh');
+    await act(async () => {
+      (viewer?.querySelector('[aria-label="Close image viewer"]') as HTMLButtonElement).click();
+    });
 
     act(() => {
       root.unmount();
@@ -138,6 +161,34 @@ describe('ProductDetailPage Image Presentation', () => {
     act(() => root.unmount());
     container.remove();
     mockProduct.productType = 'Pre-Loved';
+  });
+
+  it('escapes script-breaking catalog values in the JSON-LD script block', async () => {
+    const originalName = mockProduct.name;
+    mockProduct.name = '</script><script>window.circleupInjected=true</script>&';
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/product/crimson-evening-gown']}>
+          <Routes>
+            <Route path="/product/:slug" element={<ProductDetailPage />} />
+          </Routes>
+        </MemoryRouter>,
+      );
+      await Promise.resolve();
+    });
+
+    const jsonLd = container.querySelector('script[type="application/ld+json"]');
+    expect(jsonLd?.textContent).toContain('\\u003c/script\\u003e');
+    expect(jsonLd?.textContent).not.toContain('</script><script>');
+    expect(container.querySelector('script:not([type="application/ld+json"])')).toBeNull();
+
+    act(() => root.unmount());
+    container.remove();
+    mockProduct.name = originalName;
   });
 
   it('does not crash with React Error #31 when product.measurements is an object ({} or key/value map)', async () => {

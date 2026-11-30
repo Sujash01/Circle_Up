@@ -28,14 +28,24 @@ export const adminOverviewService = {
     }
 
     const client = getSupabaseAdminClient();
+    const [financialRpcResult, overviewRpcResult] = await Promise.allSettled([
+      Promise.resolve().then(() =>
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (client as any).rpc('admin_get_financial_overview_metrics'),
+      ),
+      Promise.resolve().then(() =>
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (client as any).rpc('admin_get_overview_metrics'),
+      ),
+    ]);
+
     let totalRevenuePaise: number;
     try {
       // Revenue comes only from resolved CAPTURED ledger entries less settled refunds.
       // Order payment_status and order value are not payment evidence.
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const financialRes = await (client as any).rpc('admin_get_financial_overview_metrics');
+      const financialRes = financialRpcResult.status === 'fulfilled' ? financialRpcResult.value : null;
       const revenue = Number(financialRes?.data?.totalRevenuePaise);
-      if (financialRes?.error || !Number.isSafeInteger(revenue) || revenue < 0) {
+      if (financialRpcResult.status === 'rejected' || financialRes?.error || !Number.isSafeInteger(revenue) || revenue < 0) {
         throw new Error('Ledger revenue RPC did not return a valid total.');
       }
       totalRevenuePaise = revenue;
@@ -47,19 +57,16 @@ export const adminOverviewService = {
     }
 
     // Prefer the server-side aggregates.
-    try {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const rpcRes = await (client as any).rpc('admin_get_overview_metrics');
-      if (!rpcRes?.error && rpcRes?.data && typeof rpcRes.data === 'object') {
-        return {
-          liveProductsCount: Number(rpcRes.data.liveProductsCount || 0),
-          lowStockCount: Number(rpcRes.data.lowStockCount || 0),
-          activeOrdersCount: Number(rpcRes.data.activeOrdersCount || 0),
-          totalRevenuePaise,
-          totalOrdersCount: Number(rpcRes.data.totalOrdersCount || 0),
-        };
-      }
-    } catch { /* Fall through to the non-revenue aggregates. */ }
+    const rpcRes = overviewRpcResult.status === 'fulfilled' ? overviewRpcResult.value : null;
+    if (!rpcRes?.error && rpcRes?.data && typeof rpcRes.data === 'object') {
+      return {
+        liveProductsCount: Number(rpcRes.data.liveProductsCount || 0),
+        lowStockCount: Number(rpcRes.data.lowStockCount || 0),
+        activeOrdersCount: Number(rpcRes.data.activeOrdersCount || 0),
+        totalRevenuePaise,
+        totalOrdersCount: Number(rpcRes.data.totalOrdersCount || 0),
+      };
+    }
 
     // 2. Fallback: use targeted count/filtered queries when supported; minimal select fallback for unit mocks
     try {

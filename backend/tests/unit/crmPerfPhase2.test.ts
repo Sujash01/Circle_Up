@@ -190,6 +190,44 @@ describe('Phase 2 CRM Performance Optimizations (Backend)', () => {
     });
   });
 
+  it('starts financial and overview aggregate RPCs concurrently', async () => {
+    const rpcResolvers = new Map<string, (value: { data: unknown; error: unknown }) => void>();
+    const rpc = vi.fn((name: string) => new Promise<{ data: unknown; error: unknown }>((resolve) => {
+      rpcResolvers.set(name, resolve);
+    }));
+    mockSupabaseClient.mockReturnValue({ rpc, from: vi.fn() });
+
+    const metricsPromise = adminOverviewService.getMetrics();
+    await Promise.resolve();
+
+    expect(rpc.mock.calls.map(([name]) => name)).toEqual([
+      'admin_get_financial_overview_metrics',
+      'admin_get_overview_metrics',
+    ]);
+
+    rpcResolvers.get('admin_get_financial_overview_metrics')?.({
+      data: { totalRevenuePaise: 450000 },
+      error: null,
+    });
+    rpcResolvers.get('admin_get_overview_metrics')?.({
+      data: {
+        liveProductsCount: 2,
+        lowStockCount: 1,
+        activeOrdersCount: 3,
+        totalOrdersCount: 4,
+      },
+      error: null,
+    });
+
+    await expect(metricsPromise).resolves.toEqual({
+      liveProductsCount: 2,
+      lowStockCount: 1,
+      activeOrdersCount: 3,
+      totalRevenuePaise: 450000,
+      totalOrdersCount: 4,
+    });
+  });
+
   it('adminCustomerService.listCustomers uses admin_get_crm_customers RPC and fails fast on non-missing RPC errors', async () => {
     const mockFrom = vi.fn();
     mockSupabaseClient.mockReturnValue({

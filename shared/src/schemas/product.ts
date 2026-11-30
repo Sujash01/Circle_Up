@@ -3,11 +3,15 @@ import { moneyPaiseSchema } from './money.js';
 
 export const productImageSchema = z.object({
   url: z.string().min(1),
+  originalUrl: z.string().url().optional(),
   alt: z.string().default('CircleUp product preview'),
   width: z.number().int().positive().optional(),
   height: z.number().int().positive().optional(),
   isCover: z.boolean().default(false),
   order: z.number().int().nonnegative().default(0),
+  focusX: z.number().min(0).max(100).default(50),
+  focusY: z.number().min(0).max(100).default(50),
+  zoom: z.number().min(1).max(2).default(1),
 });
 export type ProductImage = z.infer<typeof productImageSchema>;
 
@@ -69,6 +73,25 @@ export const productConditionSchema = z.enum([
 
 export const LOW_STOCK_THRESHOLD = 2;
 
+const BRAND_NEW_CONDITIONS = ['Brand New', 'New With Tags', 'New Without Tags'] as const;
+
+export function isBrandNewProduct(product: {
+  productType?: string | null;
+  condition?: string | null;
+}): boolean {
+  if (product.productType === 'Rental') return false;
+  return product.productType === 'Fresh Find' ||
+    product.productType === 'Handcrafted' ||
+    BRAND_NEW_CONDITIONS.some((condition) => condition === product.condition);
+}
+
+export function isThriftedProduct(product: {
+  productType?: string | null;
+  condition?: string | null;
+}): boolean {
+  return product.productType === 'Pre-Loved' && !isBrandNewProduct(product);
+}
+
 export function isBrandNewLowStock(product: {
   productType?: string | null;
   condition?: string | null;
@@ -84,8 +107,7 @@ export function isBrandNewLowStock(product: {
     excludedCategories.some((category) => category === product.category || product.categories?.includes(category))) {
     return false;
   }
-  return product.productType === 'Fresh Find' ||
-    (!product.productType && ['Brand New', 'New With Tags', 'New Without Tags'].some((condition) => condition === product.condition));
+  return isBrandNewProduct(product);
 }
 export const productGenderSchema = z.enum(['Women', 'Men', 'Unisex']);
 
@@ -187,18 +209,4 @@ export function normalizeProductCategories(
     category: normalized[0]!,
     categories: normalized,
   };
-}
-
-export const NEW_PRODUCT_MIN_STOCK = 15;
-export const NEW_PRODUCT_MIN_STOCK_MESSAGE = 'Minimum stock quantity for a new product is 15.';
-
-export function requiresNewProductMinStock(input: {
-  category?: string | null;
-  condition?: string | null;
-  productType?: string | null;
-}): boolean {
-  if (input.category === 'thrifted-treasure' || input.category === 'rentals') {
-    return false;
-  }
-  return input.condition === 'New With Tags' || input.productType === 'Fresh Find';
 }

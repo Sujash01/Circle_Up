@@ -17,11 +17,16 @@ function createMockSupabaseForCollection(rows: Array<Record<string, unknown>>) {
 
 function createMockSupabaseForProductType(rows: Array<Record<string, unknown>>) {
   let selectedType = '';
+  let includeNewCondition = false;
   let statuses: string[] = [];
   const chain: Record<string, unknown> = {
     select: () => chain,
     eq: (column: string, value: string) => {
       if (column === 'product_type') selectedType = value;
+      return chain;
+    },
+    or: () => {
+      includeNewCondition = true;
       return chain;
     },
     in: (column: string, values: string[]) => {
@@ -31,7 +36,14 @@ function createMockSupabaseForProductType(rows: Array<Record<string, unknown>>) 
     order: () => chain,
     limit: async (limit: number) => ({
       data: rows
-        .filter((row) => row.product_type === selectedType && statuses.includes(String(row.status)))
+        .filter((row) =>
+          (includeNewCondition
+            ? row.product_type === 'Fresh Find' ||
+              row.product_type === 'Handcrafted' ||
+              ['Brand New', 'New With Tags', 'New Without Tags'].includes(String(row.condition))
+            : row.product_type === selectedType) &&
+          statuses.includes(String(row.status)),
+        )
         .slice(0, limit),
       error: null,
     }),
@@ -193,7 +205,7 @@ describe('Backend Homepage Rail Filtering', () => {
     ]);
   });
 
-  it('homepage classified rows use product_type and exclude rentals despite misleading condition and category', async () => {
+  it('homepage classified rows exclude Brand New condition items from thrifted rails', async () => {
     const mockClient = createMockSupabaseForProductType([
       {
         id: 'fresh-1',
@@ -242,8 +254,8 @@ describe('Backend Homepage Rail Filtering', () => {
     const freshFinds = await supabaseCatalogService.findHomepageProductsByType('Fresh Find', 4, mockClient as never);
     const curatedThrifted = await supabaseCatalogService.findHomepageProductsByType('Pre-Loved', 4, mockClient as never);
 
-    expect(freshFinds.map((product) => product.id)).toEqual(['fresh-1']);
-    expect(curatedThrifted.map((product) => product.id)).toEqual(['pre-loved-1']);
+    expect(freshFinds.map((product) => product.id)).toEqual(['fresh-1', 'pre-loved-1']);
+    expect(curatedThrifted.map((product) => product.id)).toEqual([]);
   });
 
   it('curated homepage chest picks only return persisted Pre-Loved products', async () => {
@@ -306,7 +318,7 @@ describe('Backend Homepage Rail Filtering', () => {
 
     const result = await supabaseCatalogService.findChestPicks(mockClient as never);
 
-    expect(result.map((product) => product.productType)).toEqual(['Pre-Loved']);
-    expect(result.map((product) => product.id)).toEqual(['pre-loved']);
+    expect(result.map((product) => product.productType)).toEqual([]);
+    expect(result.map((product) => product.id)).toEqual([]);
   });
 });

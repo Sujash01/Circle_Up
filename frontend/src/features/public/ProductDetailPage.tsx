@@ -1,5 +1,6 @@
 import { Heart, Minus, Plus, Ruler, ZoomIn, ZoomOut } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { Product, ProductVariant } from '@/types/storefront';
 import { Link, useParams } from 'react-router-dom';
 import { EmptyState } from '@/components/storefront/EmptyState';
@@ -21,6 +22,7 @@ import {
   formatDisplaySerial,
   cleanSizeLabel,
   extractMeasurementsFromSizeString,
+  isBrandNewProduct,
 } from '@circleup/shared';
 
 function WhatsAppIcon({ className = 'size-4' }: { className?: string }) {
@@ -39,6 +41,8 @@ export function ProductDetailPage() {
   const [isFetchingProduct, setIsFetchingProduct] = useState(false);
   const [fetchError, setFetchError] = useState(false);
   const [fetchAttempt, setFetchAttempt] = useState(0);
+  const [isImageViewerOpen, setIsImageViewerOpen] = useState(false);
+  const [isViewerZoomed, setIsViewerZoomed] = useState(false);
 
   const memoryProduct = useMemo(() => {
     void catalogVersion;
@@ -88,6 +92,20 @@ export function ProductDetailPage() {
 
   const [activeImageIdx, setActiveImageIdx] = useState(0);
   const [isGalleryZoomed, setIsGalleryZoomed] = useState(false);
+
+  useEffect(() => {
+    if (!isImageViewerOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setIsImageViewerOpen(false);
+    };
+    document.body.style.overflow = 'hidden';
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isImageViewerOpen]);
   const [selectedVariantId, setSelectedVariantId] = useState<string>('');
   const [quantity, setQuantity] = useState(1);
   const [validationError, setValidationError] = useState<string>('');
@@ -234,6 +252,13 @@ export function ProductDetailPage() {
       },
     };
   }, [product, isPurchasable]);
+  const serializedProductJsonLd = productJsonLd
+    ? JSON.stringify(productJsonLd).replace(/[<>&]/g, (character) => ({
+        '<': '\\u003c',
+        '>': '\\u003e',
+        '&': '\\u0026',
+      })[character]!)
+    : null;
 
   if (!product) {
     if (isFetchingProduct) {
@@ -328,10 +353,10 @@ export function ProductDetailPage() {
 
   return (
     <div className="space-y-16">
-      {productJsonLd && (
+      {serializedProductJsonLd && (
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(productJsonLd) }}
+          dangerouslySetInnerHTML={{ __html: serializedProductJsonLd }}
         />
       )}
       {/* Breadcrumb navigation */}
@@ -359,6 +384,7 @@ export function ProductDetailPage() {
                   src={product.images[activeImageIdx] ?? product.images[0]}
                   alt={`${product.name} view ${activeImageIdx + 1}`}
                   ratio={isThriftedTreasure ? 'square' : '4/5'}
+                  framing={product.imageDetails?.[activeImageIdx]}
                   focus={isThriftedTreasure ? 'center' : 'top'}
                   rounded="2xl"
                   priority
@@ -368,6 +394,18 @@ export function ProductDetailPage() {
                     isThriftedTreasure && isGalleryZoomed && 'scale-125 object-[50%_62%]',
                   )}
                 >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsViewerZoomed(false);
+                      setIsImageViewerOpen(true);
+                    }}
+                    aria-label="View full-size product image"
+                    className="absolute bottom-3 left-3 z-10 inline-flex min-h-10 items-center gap-1.5 rounded-full border border-foreground/15 bg-card/90 px-3 py-2 text-xs font-semibold text-cocoa shadow-xs backdrop-blur-xs transition hover:bg-card"
+                  >
+                    <ZoomIn className="size-4" />
+                    <span>View full image</span>
+                  </button>
                   {isThriftedTreasure && (
                     <button
                       type="button"
@@ -401,6 +439,7 @@ export function ProductDetailPage() {
                           src={imgSrc}
                           alt=""
                           ratio={isThriftedTreasure ? 'square' : '4/5'}
+                          framing={product.imageDetails?.[idx]}
                           focus={isThriftedTreasure ? 'center' : 'top'}
                           rounded="lg"
                         />
@@ -430,7 +469,7 @@ export function ProductDetailPage() {
 
               {/* Exact spreadsheet inventory status pill */}
               <div className="flex items-center gap-2">
-                {product.productType === 'Fresh Find' && (
+                {isBrandNewProduct(product) && (
                   <span aria-label="Brand New product" className="rounded-full border border-primary/25 bg-primary/10 px-2.5 py-0.5 text-[0.7rem] font-semibold tracking-wide text-primary">
                     Brand New
                   </span>
@@ -681,6 +720,54 @@ export function ProductDetailPage() {
           )}
         </div>
       </section>
+
+      {isImageViewerOpen && createPortal(
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`${product.name} image viewer`}
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-cocoa/95 p-4 text-card"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) setIsImageViewerOpen(false);
+          }}
+        >
+          <div className="absolute right-4 top-4 z-10 flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setIsViewerZoomed((zoomed) => !zoomed)}
+              aria-label={isViewerZoomed ? 'Show image at fit size' : 'Zoom in on full-size image'}
+              aria-pressed={isViewerZoomed}
+              className="inline-flex min-h-11 items-center gap-2 rounded-full border border-card/35 bg-cocoa px-4 py-2 text-sm font-semibold text-card"
+            >
+              {isViewerZoomed ? <ZoomOut className="size-4" /> : <ZoomIn className="size-4" />}
+              <span>{isViewerZoomed ? 'Fit image' : 'Zoom'}</span>
+            </button>
+            <button
+              type="button"
+              autoFocus
+              onClick={() => setIsImageViewerOpen(false)}
+              aria-label="Close image viewer"
+              className="inline-flex size-11 items-center justify-center rounded-full border border-card/35 bg-cocoa text-card"
+            >
+              <span aria-hidden="true" className="text-xl leading-none">×</span>
+            </button>
+          </div>
+          <div className="max-h-[88vh] max-w-[94vw] overflow-auto">
+            <img
+              src={product.imageDetails?.[activeImageIdx]?.originalUrl ?? product.images[activeImageIdx] ?? product.images[0]}
+              alt={`${product.name} full-size view`}
+              className="mx-auto block"
+              style={{
+                objectFit: 'contain',
+                maxHeight: isViewerZoomed ? 'none' : '88vh',
+                maxWidth: isViewerZoomed ? 'none' : '94vw',
+                height: isViewerZoomed ? '120vh' : undefined,
+              }}
+            />
+          </div>
+        </div>,
+        document.body,
+      )}
 
       {/* Related products */}
       {related.length > 0 && (

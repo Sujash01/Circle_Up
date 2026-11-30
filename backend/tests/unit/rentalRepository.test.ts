@@ -170,6 +170,27 @@ describe('rentalRepository', () => {
     expect(list.map((r) => r.slug)).toEqual(['catalog-blazer', 'archive-velvet-gown']);
   });
 
+  it('surfaces product-table failures instead of returning a partial rental catalog', async () => {
+    supabaseState.from.mockImplementation((table: string) => {
+      if (table === 'rental_catalog_items') {
+        return { select: () => ({ order: async () => ({ data: [], error: null }) }) };
+      }
+      return {
+        select: () => ({
+          in: () => ({
+            gt: () => ({
+              or: () => ({
+                order: async () => ({ data: null, error: { message: 'connection refused' } }),
+              }),
+            }),
+          }),
+        }),
+      };
+    });
+
+    await expect(rentalRepository.list(true)).rejects.toBeInstanceOf(ServiceUnavailableError);
+  });
+
   it('F2: normalises mixed-case non-id slug lookups with trim().toLowerCase()', async () => {
     const eqSpy = vi.fn(() => chain);
     const chain: Record<string, unknown> = {

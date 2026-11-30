@@ -59,7 +59,7 @@ describe('SizeGuideModal portal and layering', () => {
     expect(dialogBackdrop?.className).toContain('z-[100]');
 
     // Contains title and product measurements
-    expect(dialogBackdrop?.textContent).toContain('Garment Size & Measurement Guide');
+    expect(dialogBackdrop?.textContent).toContain('Size & Measurement Guide');
     expect(dialogBackdrop?.textContent).toContain('Flowers Dress');
     expect(dialogBackdrop?.textContent).toContain("L (bust-44', waist-36', hip-64', length-44')");
 
@@ -80,6 +80,33 @@ describe('SizeGuideModal portal and layering', () => {
     act(() => {
       root.unmount();
     });
+    host.remove();
+  });
+
+  it('shows footwear-specific measurements and measuring instructions for footwear products', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+
+    act(() => {
+      root.render(
+        <SizeGuideModal
+          isOpen={true}
+          onClose={() => {}}
+          categoryCode="FW"
+          measurementsData={{ 'Insole Length': '10.5', 'Ball Width': '3.5' }}
+        />,
+      );
+    });
+
+    const dialog = document.body.querySelector('[role="dialog"]');
+    expect(dialog?.textContent).toContain('Footwear Measurements');
+    expect(dialog?.textContent).toContain('Insole Length');
+    expect(dialog?.textContent).toContain('Ball Width');
+    expect(dialog?.textContent).toContain('How to Measure Footwear');
+    expect(dialog?.textContent).not.toContain('Chest / Bust');
+
+    act(() => root.unmount());
     host.remove();
   });
 });

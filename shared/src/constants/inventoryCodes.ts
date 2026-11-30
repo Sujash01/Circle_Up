@@ -45,7 +45,7 @@ export interface InventoryCategoryMeta {
   name: string;
   department: 'Women' | 'Men' | 'Unisex' | 'Accessories' | 'Special';
   defaultCategorySlug: string;
-  sizeChartType?: 'women-blazer' | 'mens-blazer' | 'top-bralette' | 'mens-pants' | 'dress' | 'skirt';
+  sizeChartType?: 'women-blazer' | 'mens-blazer' | 'top-bralette' | 'mens-pants' | 'dress' | 'skirt' | 'footwear';
   description?: string;
 }
 
@@ -272,6 +272,7 @@ export const INVENTORY_CATEGORIES: Record<string, InventoryCategoryMeta> = {
     name: 'Footwear',
     department: 'Accessories',
     defaultCategorySlug: 'footwear',
+    sizeChartType: 'footwear',
     description: 'Loafers, court trainers, boots, heels, and vintage shoes.',
   },
   SB: {
@@ -517,6 +518,14 @@ export const SIZE_CHARTS: Record<string, SizeChartDefinition> = {
       { size: 'XXL', Waist: '34-36', Hip: '42-44' },
     ],
   },
+
+  footwear: {
+    id: 'footwear',
+    title: 'Footwear Measurements',
+    targetGarments: 'Shoes, boots, heels, and trainers',
+    dimensions: ['Insole Length', 'Ball Width', 'Heel Height', 'Shaft Height'],
+    rows: [],
+  },
 };
 
 /**
@@ -555,6 +564,9 @@ export function resolveSizeChartForCategory(
 
   // Fallbacks by keywords
   const lower = categoryCodeOrSlug.toLowerCase();
+  if (lower.includes('footwear') || lower.includes('shoe')) {
+    return SIZE_CHARTS['footwear'];
+  }
   if (lower.includes('blazer') || lower.includes('jacket') || lower.includes('coat')) {
     return lower.includes('men') ? SIZE_CHARTS['mens-blazer'] : SIZE_CHARTS['women-blazer'];
   }

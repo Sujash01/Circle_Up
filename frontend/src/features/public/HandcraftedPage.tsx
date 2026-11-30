@@ -43,6 +43,7 @@ export function HandcraftedPage() {
                 <ProductImageFrame
                   src={product.images[0]}
                   alt={product.name}
+                  framing={product.imageDetails?.[0]}
                   ratio="4/4.3"
                   focus="top"
                   rounded="none"

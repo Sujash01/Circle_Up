@@ -3,9 +3,9 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   normalizeProductCategories,
+  isBrandNewProduct,
   productConditionSchema,
   productSchema,
-  requiresNewProductMinStock,
 } from '@circleup/shared';
 import {
   mapSupabaseRowToProductItem,
@@ -31,7 +31,7 @@ describe('Multi-category products & Brand New condition (shared & backend)', () 
     });
   });
 
-  it('accepts Brand New condition while keeping existing condition stock rules intact', () => {
+  it('treats new condition labels as Brand New regardless of stale product type', () => {
     expect(productConditionSchema.safeParse('Brand New').success).toBe(true);
     expect(productConditionSchema.safeParse('New With Tags').success).toBe(true);
     expect(productConditionSchema.safeParse('Mint').success).toBe(true);
@@ -51,14 +51,7 @@ describe('Multi-category products & Brand New condition (shared & backend)', () 
 
     expect(parsed.categories).toEqual(['mens-upperwear', 'womens-upperwear']);
     expect(parsed.condition).toBe('Brand New');
-    expect(requiresNewProductMinStock(parsed)).toBe(false);
-    expect(
-      requiresNewProductMinStock({
-        category: 'womens-upperwear',
-        condition: 'New With Tags',
-        productType: 'Pre-Loved',
-      }),
-    ).toBe(true);
+    expect(isBrandNewProduct(parsed)).toBe(true);
   });
 
   it('round-trips multi-category rows via createProduct and falls back safely for legacy single-category rows', async () => {

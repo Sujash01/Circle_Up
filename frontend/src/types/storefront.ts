@@ -2,7 +2,7 @@
  * Frontend storefront domain types structured for straightforward future API integration.
  */
 
-import type { RentalDateRange } from '@circleup/shared';
+import type { ProductImage, RentalDateRange } from '@circleup/shared';
 
 export type ProductCategorySlug =
   | 'womens-upperwear'
@@ -51,6 +51,7 @@ export interface Product {
   originalPrice?: number;
   compareAtPrice?: number;
   images: string[];
+  imageDetails?: ProductImage[];
   category: ProductCategorySlug;
   categories?: ProductCategorySlug[];
   categoryLabel: string;

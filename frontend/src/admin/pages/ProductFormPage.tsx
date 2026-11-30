@@ -4,6 +4,7 @@ import { adminApi, type AdminProductFormValues } from '../services/adminApi';
 import { useAdminToast } from '../context/AdminToastContext';
 import {
   ArrowLeft,
+  ExternalLink,
   UploadCloud,
   X,
   Star,
@@ -20,11 +21,9 @@ import {
   resolveSizeChartForCategory,
   extractCategoryCodeFromSerial,
   convertRupeesToPaise,
-  NEW_PRODUCT_MIN_STOCK,
-  NEW_PRODUCT_MIN_STOCK_MESSAGE,
+  isBrandNewProduct,
   THRIFTED_TREASURE_SUBCATEGORIES,
   normalizeProductCategories,
-  requiresNewProductMinStock,
 } from '@circleup/shared';
 
 const PRODUCT_CATEGORY_OPTIONS = [
@@ -80,8 +79,12 @@ interface ProductDraftSnapshot {
 
 interface ImageItem {
   url: string;
+  originalUrl: string;
   altText: string;
   isCover: boolean;
+  focusX: number;
+  focusY: number;
+  zoom: number;
 }
 
 export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' | 'thrifted' } = {}) {
@@ -94,7 +97,6 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
   const [isLoading, setIsLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isDirty, setIsDirty] = useState(false);
-  const [stockError, setStockError] = useState('');
   const [pendingDraft, setPendingDraft] = useState<ProductDraftSnapshot | null>(null);
   const draftStorageKey = `circleup_admin_product_draft:${isEditing && id ? `edit:${id}` : creationKind ? `new:${creationKind}` : 'new'}`;
 
@@ -276,11 +278,17 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
 
           if (found.images && found.images.length > 0) {
             setPersistedImageUrls(found.images);
+            const imageDetails = Array.isArray(found.imageDetails) ? found.imageDetails : [];
             setImages(
               found.images.map((img: string, idx: number) => ({
                 url: img,
-                altText: `${found.name} preview photo ${idx + 1}`,
-                isCover: idx === 0,
+                originalUrl: imageDetails.find((detail) => detail.url === img)?.originalUrl ?? img,
+                altText: imageDetails.find((detail) => detail.url === img)?.alt
+                  || `${found.name} preview photo ${idx + 1}`,
+                isCover: imageDetails.find((detail) => detail.url === img)?.isCover ?? idx === 0,
+                focusX: imageDetails.find((detail) => detail.url === img)?.focusX ?? 50,
+                focusY: imageDetails.find((detail) => detail.url === img)?.focusY ?? 50,
+                zoom: imageDetails.find((detail) => detail.url === img)?.zoom ?? 1,
               })),
             );
           } else {
@@ -453,7 +461,15 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
     setSizeStocks(pendingDraft.sizeStocks ?? { M: 1 });
     setVariantPrices(pendingDraft.variantPrices ?? {});
     setVariantMeasurements(pendingDraft.variantMeasurements ?? {});
-    setImages(Array.isArray(pendingDraft.images) ? pendingDraft.images : []);
+    setImages(Array.isArray(pendingDraft.images)
+      ? pendingDraft.images.map((image) => ({
+          ...image,
+          originalUrl: image.originalUrl ?? image.url,
+          focusX: image.focusX ?? 50,
+          focusY: image.focusY ?? 50,
+          zoom: image.zoom ?? 1,
+        }))
+      : []);
     setPendingDraft(null);
     setIsDirty(true);
     showToast('Unsaved product draft restored.', 'info');
@@ -480,8 +496,12 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
         const hasCoverAlready = prev.some((img) => img.isCover);
         const newItems: ImageItem[] = results.map((r, i) => ({
           url: r.w800,
+          originalUrl: r.original,
           altText: `${name || 'Product'} photo ${prev.length + i + 1}`,
           isCover: !hasCoverAlready && i === 0,
+          focusX: 50,
+          focusY: 50,
+          zoom: 1,
         }));
         return [...prev, ...newItems];
       });
@@ -499,7 +519,7 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
     setImages((prev) => {
       const next = prev.filter((_, i) => i !== index);
       if (next.length > 0 && !next.some((img) => img.isCover) && next[0]) {
-        next[0].isCover = true;
+        next[0] = { ...next[0], isCover: true };
       }
       return next;
     });
@@ -584,13 +604,6 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
       ? selectedSizes.reduce((sum, s) => sum + Math.max(0, Number(sizeStocks[s] ?? 0)), 0)
       : Math.max(0, Number.isFinite(parsedManualStock) ? parsedManualStock : 0);
 
-    if (!isEditing && requiresNewProductMinStock({ category, condition, productType: creationType }) && totalVariantStock < NEW_PRODUCT_MIN_STOCK) {
-      setStockError(NEW_PRODUCT_MIN_STOCK_MESSAGE);
-      showToast(NEW_PRODUCT_MIN_STOCK_MESSAGE, 'error');
-      return;
-    }
-    setStockError('');
-
     if (images.length === 0) {
       showToast('Please add at least one product photo.', 'error');
       return;
@@ -623,10 +636,11 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
     }
 
     // Arrange images so cover image is at index 0
-    const sortedImages = [
-      ...images.filter((img) => img.isCover).map((img) => img.url),
-      ...images.filter((img) => !img.isCover).map((img) => img.url),
+    const sortedImageItems = [
+      ...images.filter((img) => img.isCover),
+      ...images.filter((img) => !img.isCover),
     ];
+    const sortedImages = sortedImageItems.map((img) => img.url);
 
     // Compile clean measurements string e.g. "Bust: 34" · Waist: 28""
     const measurementsSummary = Object.entries(measurementsData)
@@ -651,7 +665,9 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
       category: normalizedCats.category,
       categories: normalizedCats.categories,
       subcategory: subcategory.trim(),
-      ...(creationType ? { productType: creationType } : {}),
+      productType: isBrandNewProduct({ productType: creationType, condition })
+        ? 'Fresh Find'
+        : creationType,
       condition,
       ...(makerNote.trim() ? { makerNote: makerNote.trim() } : {}),
       gender,
@@ -664,6 +680,16 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
       chestPick,
       status,
       images: sortedImages,
+      imageDetails: sortedImageItems.map((img, order) => ({
+        url: img.url,
+        originalUrl: img.originalUrl,
+        alt: img.altText.trim(),
+        isCover: order === 0,
+        order,
+        focusX: img.focusX,
+        focusY: img.focusY,
+        zoom: img.zoom,
+      })),
       sizes: selectedSizes,
       variants: selectedSizes.map((s, idx) => {
         const perSizeMeas = variantMeasurements[s];
@@ -937,7 +963,6 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
                 onChange={(e) => {
                   const raw = e.target.value;
                   setStock(raw);
-                  setStockError('');
                   const onlySize = selectedSizes[0];
                   if (selectedSizes.length === 1 && onlySize) {
                     const parsed = Math.floor(Math.max(0, Number(raw) || 0));
@@ -950,16 +975,6 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
               {selectedSizes.length > 1 && (
                 <p className="text-[0.65rem] text-[#1e2a1c]/60 mt-1">
                   Auto-summed from per-size stock below.
-                </p>
-              )}
-              {!isEditing && requiresNewProductMinStock({ category, condition, productType: creationType }) && (
-                <p className="text-[0.65rem] text-[#8b5a3e] font-semibold mt-1">
-                  New products require a minimum total stock of {NEW_PRODUCT_MIN_STOCK}.
-                </p>
-              )}
-              {stockError && (
-                <p role="alert" className="text-xs font-semibold text-red-700 mt-1">
-                  {stockError}
                 </p>
               )}
             </div>
@@ -1078,7 +1093,7 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
               <div className="flex items-center justify-between flex-wrap gap-2">
                 <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#1e2a1c]">
                   <Ruler className="size-4 text-[#8b5a3e]" />
-                  <span>Exact Flat-Lay Garment Measurements (Inches)</span>
+                  <span>{sizeCategory === 'footwear' ? 'Exact Footwear Measurements (Inches)' : 'Exact Flat-Lay Garment Measurements (Inches)'}</span>
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="text-[0.68rem] text-[#1e2a1c]/70 font-medium">Silhouette:</span>
@@ -1096,6 +1111,7 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
                     <option value="mens-pants">Men's Pants (Waist, Hip, Inseam)</option>
                     <option value="dress">Dresses (Bust, Waist, Hip, Shoulder)</option>
                     <option value="skirt">Skirts (Waist, Hip)</option>
+                    <option value="footwear">Footwear (Insole, Ball Width, Heel, Shaft)</option>
                   </select>
                 </div>
               </div>
@@ -1161,8 +1177,17 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
                   className={`p-3 rounded-2xl border transition-all space-y-2 relative bg-[#fcfbf7] ${img.isCover ? 'border-[#1e2a1c] ring-2 ring-[#1e2a1c]/20' : 'border-[#1e2a1c]/15'
                     }`}
                 >
-                  <div className="relative aspect-square rounded-xl overflow-hidden bg-stone-100 border border-[#1e2a1c]/10">
-                    <img src={img.url} alt={img.altText} className="size-full object-cover" />
+                  <div className={`relative ${category === 'thrifted-treasure' ? 'aspect-square' : 'aspect-[4/5]'} rounded-xl overflow-hidden bg-stone-100 border border-[#1e2a1c]/10`}>
+                    <img
+                      src={img.url}
+                      alt={img.altText}
+                      className="size-full object-cover"
+                      style={{
+                        objectPosition: `${img.focusX}% ${img.focusY}%`,
+                        transform: `scale(${img.zoom})`,
+                        transformOrigin: `${img.focusX}% ${img.focusY}%`,
+                      }}
+                    />
                     {img.isCover && (
                       <span className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-[#1e2a1c] text-[#f8f4e2] text-[0.65rem] font-bold uppercase tracking-wider shadow-xs flex items-center gap-1">
                         <Star className="size-3 fill-current" /> Cover
@@ -1176,6 +1201,16 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
                     >
                       <X className="size-3" />
                     </button>
+                    <a
+                      href={img.originalUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label={`View original image ${idx + 1}`}
+                      className="absolute bottom-2 right-2 inline-flex min-h-9 items-center gap-1 rounded-full bg-card/95 px-2.5 py-1 text-[0.65rem] font-semibold text-cocoa shadow-xs"
+                    >
+                      <ExternalLink className="size-3" />
+                      Original
+                    </a>
                   </div>
 
                   {/* Required Alt Text */}
@@ -1197,6 +1232,62 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
                       className="w-full px-2.5 py-1.5 rounded-lg border border-[#1e2a1c]/20 bg-white text-xs"
                     />
                   </div>
+                  <fieldset className="space-y-2 border-t border-[#1e2a1c]/10 pt-2">
+                    <legend className="text-[0.65rem] font-bold uppercase tracking-wider text-[#1e2a1c]/80">
+                      Storefront framing
+                    </legend>
+                    <label className="block text-[0.65rem] text-[#1e2a1c]/75">
+                      Horizontal position: {img.focusX}%
+                      <input
+                        type="range"
+                        min="0"
+                        max="100"
+                        step="1"
+                        value={img.focusX}
+                        aria-label={`Image ${idx + 1} horizontal framing`}
+                        onChange={(e) => {
+                          const focusX = Number(e.target.value);
+                          setImages((prev) => prev.map((item, i) => i === idx ? { ...item, focusX } : item));
+                          setIsDirty(true);
+                        }}
+                        className="mt-1 block w-full accent-primary"
+                      />
+                    </label>
+                    <label className="block text-[0.65rem] text-[#1e2a1c]/75">
+                      Vertical position: {img.focusY}%
+                      <input
+                        type="range"
+                        min="0"
+                        max="100"
+                        step="1"
+                        value={img.focusY}
+                        aria-label={`Image ${idx + 1} vertical framing`}
+                        onChange={(e) => {
+                          const focusY = Number(e.target.value);
+                          setImages((prev) => prev.map((item, i) => i === idx ? { ...item, focusY } : item));
+                          setIsDirty(true);
+                        }}
+                        className="mt-1 block w-full accent-primary"
+                      />
+                    </label>
+                    <label className="block text-[0.65rem] text-[#1e2a1c]/75">
+                      Zoom: {img.zoom.toFixed(2)}×
+                      <input
+                        type="range"
+                        min="1"
+                        max="2"
+                        step="0.05"
+                        value={img.zoom}
+                        aria-label={`Image ${idx + 1} framing zoom`}
+                        onChange={(e) => {
+                          const zoom = Number(e.target.value);
+                          setImages((prev) => prev.map((item, i) => i === idx ? { ...item, zoom } : item));
+                          setIsDirty(true);
+                        }}
+                        className="mt-1 block w-full accent-primary"
+                      />
+                    </label>
+                  </fieldset>
                 </div>
               ))}
             </div>

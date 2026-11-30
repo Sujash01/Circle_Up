@@ -4,7 +4,7 @@ import {
   extractCategoryCodeFromSerial,
   productConditionSchema,
   productSchema,
-  requiresNewProductMinStock,
+  resolveSizeChartForCategory,
 } from '@circleup/shared';
 
 describe('Footwear category & New Without Tags / Minor Defects conditions (shared & backend)', () => {
@@ -14,8 +14,15 @@ describe('Footwear category & New Without Tags / Minor Defects conditions (share
       name: 'Footwear',
       department: 'Accessories',
       defaultCategorySlug: 'footwear',
+      sizeChartType: 'footwear',
     });
     expect(extractCategoryCodeFromSerial('FW-042')).toBe('FW');
+    expect(resolveSizeChartForCategory('FW')?.dimensions).toEqual([
+      'Insole Length',
+      'Ball Width',
+      'Heel Height',
+      'Shaft Height',
+    ]);
   });
 
   it('accepts New Without Tags, Minor Defects, and all existing condition values', () => {
@@ -49,7 +56,6 @@ describe('Footwear category & New Without Tags / Minor Defects conditions (share
     });
     expect(jewelleryNoTags.condition).toBe('New Without Tags');
     expect(jewelleryNoTags.status).toBe('AVAILABLE');
-    expect(requiresNewProductMinStock(jewelleryNoTags)).toBe(false);
 
     const footwearMinorDefects = productSchema.parse({
       serialNumber: 'FW-019',
@@ -66,6 +72,5 @@ describe('Footwear category & New Without Tags / Minor Defects conditions (share
     expect(footwearMinorDefects.category).toBe('footwear');
     expect(footwearMinorDefects.condition).toBe('Minor Defects');
     expect(footwearMinorDefects.status).toBe('AVAILABLE');
-    expect(requiresNewProductMinStock(footwearMinorDefects)).toBe(false);
   });
 });

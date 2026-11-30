@@ -195,16 +195,19 @@ export const rentalRepository = {
         .or('category.eq.rentals,categories.cs.{rentals},status.eq.RENT,product_type.eq.Rental')
         .order('created_at', { ascending: false });
 
-      if (!productError && Array.isArray(productRows)) {
-        for (const raw of productRows) {
-          const row = raw as Record<string, unknown>;
-          if (!isQualifyingProductRental(row)) continue;
-          const mapped = mapProductToRental(row);
-          if (!mapped.id || seenIds.has(mapped.id) || seenSlugs.has(mapped.slug.toLowerCase())) continue;
-          seenIds.add(mapped.id);
-          seenSlugs.add(mapped.slug.toLowerCase());
-          merged.push(mapped);
-        }
+      if (productError) databaseFailure(productError);
+      if (!Array.isArray(productRows)) {
+        throw new ServiceUnavailableError('Rental product catalogue is unavailable.', 'DATABASE_UNAVAILABLE');
+      }
+
+      for (const raw of productRows) {
+        const row = raw as Record<string, unknown>;
+        if (!isQualifyingProductRental(row)) continue;
+        const mapped = mapProductToRental(row);
+        if (!mapped.id || seenIds.has(mapped.id) || seenSlugs.has(mapped.slug.toLowerCase())) continue;
+        seenIds.add(mapped.id);
+        seenSlugs.add(mapped.slug.toLowerCase());
+        merged.push(mapped);
       }
 
       return await withAvailability(merged);

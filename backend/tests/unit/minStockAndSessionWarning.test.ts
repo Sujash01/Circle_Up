@@ -1,7 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NextFunction, Request, Response } from 'express';
-import { NEW_PRODUCT_MIN_STOCK_MESSAGE } from '@circleup/shared';
-import { BadRequestError } from '../../src/errors/AppError.js';
 
 const { mockCreate, mockUpdate } = vi.hoisted(() => ({
   mockCreate: vi.fn(),
@@ -34,19 +32,19 @@ function createMockRes() {
   return res as Response;
 }
 
-describe('Minimum Stock 15 for New Products & Admin Session Metadata', () => {
+describe('Flexible product stock & Admin Session Metadata', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockCreate.mockResolvedValue({ id: 'prod-1', serialNumber: 'CU-WT-100' });
     mockUpdate.mockResolvedValue({ id: 'prod-1', serialNumber: 'CU-WT-100', stock: 0 });
   });
 
-  it('rejects creating a New With Tags product with stock below 15', async () => {
+  it('allows creating a Brand New product with one unit of stock', async () => {
     const req = {
       body: {
         name: 'Studio Cotton Shirt',
         price: 150000,
-        stock: 10,
+        stock: 1,
         category: 'womens-upperwear',
         condition: 'New With Tags',
       },
@@ -55,47 +53,31 @@ describe('Minimum Stock 15 for New Products & Admin Session Metadata', () => {
     const next = vi.fn() as unknown as NextFunction;
 
     await adminProductController.create(req, res, next);
-    expect(mockCreate).not.toHaveBeenCalled();
-    expect(next).toHaveBeenCalledTimes(1);
-    const err = (next as unknown as ReturnType<typeof vi.fn>).mock.calls[0][0];
-    expect(err).toBeInstanceOf(BadRequestError);
-    expect(err.message).toBe(NEW_PRODUCT_MIN_STOCK_MESSAGE);
+    expect(mockCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ stock: 1, productType: 'Fresh Find' }),
+    );
+    expect(next).not.toHaveBeenCalled();
   });
 
-  it('enforces minimum 15 against total variant stock and allows >= 15', async () => {
-    const failReq = {
+  it('allows one-unit stock in a single variant', async () => {
+    const req = {
       body: {
         name: 'Studio Tee',
         price: 90000,
-        stock: 14,
+        stock: 1,
         category: 'womens-upperwear',
         productType: 'Fresh Find',
         variants: [
-          { id: 'v1', label: 'S', size: 'S', stock: 8 },
-          { id: 'v2', label: 'M', size: 'M', stock: 6 },
+          { id: 'v1', label: 'S', size: 'S', stock: 1 },
         ],
       },
     } as Request;
-    const nextFail = vi.fn() as unknown as NextFunction;
-    await adminProductController.create(failReq, createMockRes(), nextFail);
-    expect(mockCreate).not.toHaveBeenCalled();
-
-    const passReq = {
-      body: {
-        name: 'Studio Tee',
-        price: 90000,
-        stock: 15,
-        category: 'womens-upperwear',
-        productType: 'Fresh Find',
-        variants: [
-          { id: 'v1', label: 'S', size: 'S', stock: 8 },
-          { id: 'v2', label: 'M', size: 'M', stock: 7 },
-        ],
-      },
-    } as Request;
-    const nextPass = vi.fn() as unknown as NextFunction;
-    await adminProductController.create(passReq, createMockRes(), nextPass);
-    expect(mockCreate).toHaveBeenCalledTimes(1);
+    const next = vi.fn() as unknown as NextFunction;
+    await adminProductController.create(req, createMockRes(), next);
+    expect(mockCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ stock: 1, variants: expect.any(Array) }),
+    );
+    expect(next).not.toHaveBeenCalled();
   });
 
   it('allows stock 1 for pre-loved and thrifted-treasure items and allows 0 on update', async () => {

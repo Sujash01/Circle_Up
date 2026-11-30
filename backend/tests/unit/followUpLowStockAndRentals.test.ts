@@ -43,7 +43,7 @@ describe('Follow-up Fixes: Low-Stock New Items Only & Rentals RBAC', () => {
     });
 
     const metrics = await adminOverviewService.getMetrics();
-    expect(metrics.lowStockCount).toBe(2);
+    expect(metrics.lowStockCount).toBe(3);
     expect(metrics.liveProductsCount).toBe(9);
   });
 

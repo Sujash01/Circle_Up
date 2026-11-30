@@ -4,6 +4,7 @@ import request from 'supertest';
 import { createApp } from '../../src/app.js';
 import { env, envSchema } from '../../src/config/env.js';
 import { orderService } from '../../src/modules/orders/order.service.js';
+import { adminAuthService } from '../../src/services/adminAuth.service.js';
 import * as supabaseService from '../../src/services/supabase.service.js';
 import {
   createRazorpayOrder,
@@ -213,6 +214,33 @@ describe('Razorpay Direct Checkout & Verification Lifecycle', () => {
     // Should return 404 for unknown order or 401 for unauthorized
     expect([401, 404]).toContain(res.status);
     expect(res.body.success).toBe(false);
+  });
+
+  it('does not let a staff admin session cancel another customer order through the storefront route', async () => {
+    vi.spyOn(adminAuthService, 'validateSession').mockResolvedValueOnce({
+      userId: 'staff-1',
+      email: 'staff@example.com',
+      name: 'Staff',
+      role: 'staff',
+      permissions: ['orders:manage'],
+      csrfToken: 'csrf-token',
+      expiresAt: Date.now() + 60_000,
+      sessionId: 'staff-session',
+    });
+    vi.spyOn(orderService, 'getOrderByNumber').mockResolvedValueOnce({
+      id: 'order-1',
+      orderNumber: 'ORD-OTHER-CUSTOMER',
+      customerId: 'customer-1',
+      paymentMethod: 'CASH_ON_DELIVERY',
+    } as never);
+
+    const res = await request(app)
+      .post('/api/v1/payments/razorpay/cancel')
+      .set('Cookie', 'admin_session=staff-session')
+      .send({ orderNumber: 'ORD-OTHER-CUSTOMER' });
+
+    expect(res.status).toBe(403);
+    expect(res.body.error.code).toBe('FORBIDDEN_ORDER_ACCESS');
   });
 });
 

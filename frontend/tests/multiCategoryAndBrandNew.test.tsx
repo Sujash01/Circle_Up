@@ -151,9 +151,10 @@ describe('Multi-category storefront & CRM + Brand New condition', () => {
   it('keeps freshly created Brand New and Thrifted classifications in their own storefront sections', () => {
     productService.setProducts([
       makeProduct({ id: 'new', productType: 'Fresh Find', condition: 'Brand New' }),
-      makeProduct({ id: 'thrift', productType: 'Pre-Loved', condition: 'Brand New', isNewArrival: true }),
+      makeProduct({ id: 'thrift', productType: 'Pre-Loved', condition: 'Mint', isNewArrival: true }),
+      makeProduct({ id: 'misclassified', productType: 'Pre-Loved', condition: 'Brand New' }),
     ]);
-    expect(productService.getBrandNewProducts().map(({ id }) => id)).toEqual(['new']);
+    expect(productService.getBrandNewProducts().map(({ id }) => id).sort()).toEqual(['misclassified', 'new']);
     expect(productService.getThriftedProducts().map(({ id }) => id)).toEqual(['thrift']);
   });
 
@@ -176,7 +177,7 @@ describe('Multi-category storefront & CRM + Brand New condition', () => {
         </MemoryRouter>,
       );
     });
-    expect(host.querySelector('[aria-label="Brand New product"]')).toBeNull();
+    expect(host.querySelector('[aria-label="Brand New product"]')?.textContent).toBe('Brand New');
     act(() => root.unmount());
   });
 });

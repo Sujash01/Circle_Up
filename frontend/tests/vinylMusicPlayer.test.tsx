@@ -16,7 +16,6 @@ describe('VinylMusicPlayer', () => {
 
   beforeEach(() => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-    sessionStorage.clear();
     const playing = new WeakSet<HTMLMediaElement>();
     vi.spyOn(HTMLMediaElement.prototype, 'paused', 'get').mockImplementation(function (this: HTMLMediaElement) {
       return !playing.has(this);
@@ -45,17 +44,20 @@ describe('VinylMusicPlayer', () => {
     vi.unstubAllGlobals();
   });
 
-  it('keeps the vinyl dock and begins playback only after an interaction', () => {
+  it('does not load or play audio until the user explicitly starts it', () => {
     expect(host.textContent).toContain('33⅓ Vinyl');
     expect(audio.preload).toBe('none');
     expect(audio.hasAttribute('src')).toBe(false);
 
     act(() => window.dispatchEvent(new MouseEvent('click')));
+    expect(audio.hasAttribute('src')).toBe(false);
+    expect(audio.paused).toBe(true);
+
+    click('Play background vinyl music (CircleUp Radio)');
     expect(audio.src).toContain('mystic-groove-electric-guitar.mp3');
     expect(audio.paused).toBe(false);
     click('Pause background vinyl music');
     expect(audio.paused).toBe(true);
-    expect(sessionStorage.getItem('circleup_music_paused')).toBe('true');
   });
 
   it('offers exactly the two Mystic Groove tracks in the expandable turntable', () => {
@@ -70,6 +72,7 @@ describe('VinylMusicPlayer', () => {
     act(() => choices[1]?.click());
     expect(choices[1]?.checked).toBe(true);
     expect(audio.paused).toBe(true);
+    expect(audio.hasAttribute('src')).toBe(false);
     click('Play vinyl music');
     expect(audio.src).toContain('mystic-groove-hypnotic.mp3');
     expect(audio.paused).toBe(false);

@@ -9,12 +9,10 @@ import {
   productTypeSchema,
   productVariantSchema,
   productImageSchema,
-  NEW_PRODUCT_MIN_STOCK,
-  NEW_PRODUCT_MIN_STOCK_MESSAGE,
   MAX_PRODUCT_STOCK,
   PUBLIC_STOREFRONT_CATEGORY_SLUGS,
+  isBrandNewProduct,
   normalizeProductCategories,
-  requiresNewProductMinStock,
   type ProductListQuery,
 } from '@circleup/shared';
 import { adminProductService } from '../../services/adminProduct.service.js';
@@ -176,6 +174,11 @@ export const adminProductController = {
         ...payload,
         category: normalizedCats.category,
         categories: normalizedCats.categories,
+        productType: payload.productType === 'Rental'
+          ? 'Rental'
+          : isBrandNewProduct({ condition: payload.condition })
+            ? payload.productType === 'Handcrafted' ? 'Handcrafted' : 'Fresh Find'
+            : payload.productType || 'Pre-Loved',
       };
       const totalStock =
         normalizedPayload.variants.length > 0
@@ -185,11 +188,6 @@ export const adminProductController = {
         throw new BadRequestError(`Total stock must be at most ${MAX_PRODUCT_STOCK}.`, 'VALIDATION_ERROR');
       }
       normalizedPayload.stock = totalStock;
-      if (requiresNewProductMinStock(normalizedPayload) && totalStock < NEW_PRODUCT_MIN_STOCK) {
-        throw new BadRequestError(NEW_PRODUCT_MIN_STOCK_MESSAGE, 'VALIDATION_ERROR', [
-          { field: 'stock', message: NEW_PRODUCT_MIN_STOCK_MESSAGE },
-        ]);
-      }
       const product = await adminProductService.create(normalizedPayload as Record<string, unknown>);
       await auditService.record({
         actor: req.adminUser,

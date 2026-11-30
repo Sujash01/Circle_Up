@@ -228,14 +228,14 @@ describe('Product Edit & Image Upload Flow', () => {
   it('ProductFormPage uploads media, strips placeholders, and assigns cover to first upload', async () => {
     vi.spyOn(adminApi, 'uploadMedia').mockResolvedValue([
       {
-        original: 'https://circleup.supabase.co/storage/v1/object/public/product-images/products/h1/u1/800w.webp',
+        original: 'https://circleup.supabase.co/storage/v1/object/public/product-images/products/h1/u1/original',
         w400: 'https://circleup.supabase.co/storage/v1/object/public/product-images/products/h1/u1/400w.webp',
         w800: 'https://circleup.supabase.co/storage/v1/object/public/product-images/products/h1/u1/800w.webp',
         w1600: 'https://circleup.supabase.co/storage/v1/object/public/product-images/products/h1/u1/1600w.webp',
         hash: 'hash1',
       },
       {
-        original: 'https://circleup.supabase.co/storage/v1/object/public/product-images/products/h2/u2/800w.webp',
+        original: 'https://circleup.supabase.co/storage/v1/object/public/product-images/products/h2/u2/original',
         w400: 'https://circleup.supabase.co/storage/v1/object/public/product-images/products/h2/u2/400w.webp',
         w800: 'https://circleup.supabase.co/storage/v1/object/public/product-images/products/h2/u2/800w.webp',
         w1600: 'https://circleup.supabase.co/storage/v1/object/public/product-images/products/h2/u2/1600w.webp',
@@ -274,6 +274,24 @@ describe('Product Edit & Image Upload Flow', () => {
     const img2 = container.querySelector('img[src="https://circleup.supabase.co/storage/v1/object/public/product-images/products/h2/u2/800w.webp"]');
     expect(img1).not.toBeNull();
     expect(img2).not.toBeNull();
+    expect(container.querySelector('a[aria-label="View original image 1"]')?.getAttribute('href'))
+      .toBe('https://circleup.supabase.co/storage/v1/object/public/product-images/products/h1/u1/original');
+    const verticalFraming = container.querySelector<HTMLInputElement>('input[aria-label="Image 1 vertical framing"]');
+    expect(verticalFraming).not.toBeNull();
+    await act(async () => {
+      if (!verticalFraming) return;
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set?.call(verticalFraming, '25');
+      verticalFraming.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect((img1 as HTMLImageElement).style.objectPosition).toBe('50% 25%');
+
+    const zoomFraming = container.querySelector<HTMLInputElement>('input[aria-label="Image 1 framing zoom"]');
+    await act(async () => {
+      if (!zoomFraming) return;
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set?.call(zoomFraming, '1.5');
+      zoomFraming.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect((img1 as HTMLImageElement).style.transform).toBe('scale(1.5)');
 
     // Check that /assets/rtw-1.webp placeholder is not present
     const placeholderImg = container.querySelector('img[src="/assets/rtw-1.webp"]');
@@ -318,8 +336,9 @@ describe('Product Edit & Image Upload Flow', () => {
 
   it('creates product with uploaded image and persists URL to backend payload', async () => {
     const uploadedUrl = 'https://circleup.supabase.co/storage/v1/object/public/product-images/products/h3/u3/800w.webp';
+    const originalUrl = 'https://circleup.supabase.co/storage/v1/object/public/product-images/products/h3/u3/original';
     vi.spyOn(adminApi, 'uploadMedia').mockResolvedValue([
-      { original: uploadedUrl, w400: uploadedUrl, w800: uploadedUrl, w1600: uploadedUrl, hash: 'h3' },
+      { original: originalUrl, w400: uploadedUrl, w800: uploadedUrl, w1600: uploadedUrl, hash: 'h3' },
     ]);
     const createSpy = vi.spyOn(adminApi, 'createProduct').mockResolvedValue({
       id: 'prod-new-1',
@@ -374,6 +393,17 @@ describe('Product Edit & Image Upload Flow', () => {
       fileInput.dispatchEvent(new Event('change', { bubbles: true }));
     });
 
+    const horizontalFraming = container.querySelector<HTMLInputElement>('input[aria-label="Image 1 horizontal framing"]');
+    const zoomFraming = container.querySelector<HTMLInputElement>('input[aria-label="Image 1 framing zoom"]');
+    await act(async () => {
+      if (!horizontalFraming || !zoomFraming) return;
+      const setValue = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+      setValue?.call(horizontalFraming, '65');
+      horizontalFraming.dispatchEvent(new Event('input', { bubbles: true }));
+      setValue?.call(zoomFraming, '1.6');
+      zoomFraming.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
     // Submit form
     const form = container.querySelector('form') as HTMLFormElement;
     await act(async () => {
@@ -385,6 +415,15 @@ describe('Product Edit & Image Upload Flow', () => {
     expect(calledPayload.name).toBe('Artisan Wool Shawl');
     expect(calledPayload.price).toBe(180000);
     expect(calledPayload.images).toEqual([uploadedUrl]);
+    expect(calledPayload.imageDetails).toEqual([
+      expect.objectContaining({
+        url: uploadedUrl,
+        originalUrl,
+        focusX: 65,
+        focusY: 50,
+        zoom: 1.6,
+      }),
+    ]);
   });
 
   it('replaces image on existing product, deletes removed image, and saves updated image array', async () => {

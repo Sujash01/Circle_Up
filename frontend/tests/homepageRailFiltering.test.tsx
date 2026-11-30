@@ -351,7 +351,7 @@ describe('Homepage Rail Filtering & Collection Integrity', () => {
         name: 'Pre-loved classified product',
         slug: 'pre-loved-classified-product',
         productType: 'Pre-Loved',
-        condition: 'Brand New',
+        condition: 'Gently Used',
         category: 'womens-upperwear',
         categories: ['womens-upperwear'],
         tags: ['fresh find'],

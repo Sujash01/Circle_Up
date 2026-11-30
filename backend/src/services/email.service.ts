@@ -3,6 +3,16 @@ import { formatPrice } from '@circleup/shared';
 
 const logger = console;
 
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (character) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;',
+  })[character]!);
+}
+
 export interface SentEmailRecord {
   to: string;
   from: string;
@@ -95,21 +105,23 @@ export const emailService = {
       .map(
         (i) =>
           `<tr>
-            <td style="padding: 8px 12px; border-bottom: 1px solid #e5e0d4;">${i.title}</td>
-            <td style="padding: 8px 12px; border-bottom: 1px solid #e5e0d4;">${i.size || 'N/A'}</td>
+            <td style="padding: 8px 12px; border-bottom: 1px solid #e5e0d4;">${escapeHtml(i.title)}</td>
+            <td style="padding: 8px 12px; border-bottom: 1px solid #e5e0d4;">${escapeHtml(i.size || 'N/A')}</td>
             <td style="padding: 8px 12px; border-bottom: 1px solid #e5e0d4; text-align: center;">${i.quantity}</td>
             <td style="padding: 8px 12px; border-bottom: 1px solid #e5e0d4; text-align: right;">${formatPrice(i.priceInPaise * i.quantity)}</td>
           </tr>`
       )
       .join('');
+    const customerName = escapeHtml(order.customerName || 'Friend');
+    const orderNumber = escapeHtml(order.orderNumber);
 
     const subject = `Your CircleUp Order ${order.orderNumber} is Confirmed!`;
     const text = `Hello ${order.customerName || 'Friend'},\n\nThank you for choosing pre-loved and circular fashion with CircleUp.\n\nOrder Number: ${order.orderNumber}\nTotal: ${formattedTotal}\n\nItems:\n${itemListText}\n\nDelivery Address:\n${order.shippingAddress?.street || ''}, ${order.shippingAddress?.city || ''}, ${order.shippingAddress?.state || ''} - ${order.shippingAddress?.postalCode || ''}\n\nWarmly,\nCircleUp Team`;
     const html = `
       <div style="font-family: Georgia, serif; max-width: 600px; margin: 0 auto; background: #f8f4e2; color: #2d261e; padding: 24px; border: 1px solid #ded7c6; border-radius: 8px;">
         <h2 style="color: #1e3a29; margin-top: 0;">Fashion That Lasts</h2>
-        <p>Hello ${order.customerName || 'Friend'},</p>
-        <p>Thank you for choosing pre-loved and circular fashion. Your order <strong>${order.orderNumber}</strong> has been received and confirmed.</p>
+        <p>Hello ${customerName},</p>
+        <p>Thank you for choosing pre-loved and circular fashion. Your order <strong>${orderNumber}</strong> has been received and confirmed.</p>
         <table style="width: 100%; border-collapse: collapse; margin: 20px 0; background: #ffffff; border-radius: 6px; overflow: hidden;">
           <thead>
             <tr style="background: #1e3a29; color: #ffffff;">
@@ -146,14 +158,15 @@ export const emailService = {
     const formattedTotal = formatPrice(order.totalInPaise);
     const subject = `[New Order Alert] ${order.orderNumber} (${formattedTotal}) - ${order.paymentMethod}`;
     const text = `New order received on CircleUp!\n\nOrder: ${order.orderNumber}\nCustomer: ${order.customerName} (${order.customerEmail}, ${order.customerPhone})\nTotal: ${formattedTotal}\nPayment Method: ${order.paymentMethod}\nItems: ${items.map((i) => `${i.title} (x${i.quantity})`).join(', ')}`;
+    const safeItems = items.map((i) => `<li>${escapeHtml(i.title)} (Qty: ${i.quantity})</li>`).join('');
     const html = `
       <div style="font-family: Arial, sans-serif; padding: 20px; background: #fdfaf3; border: 1px solid #dcd4c0;">
-        <h3 style="color: #1e3a29; margin-top: 0;">New Order Alert: ${order.orderNumber}</h3>
-        <p><strong>Customer:</strong> ${order.customerName || 'N/A'} (${order.customerEmail || 'No email'}, ${order.customerPhone || 'No phone'})</p>
-        <p><strong>Payment Method:</strong> ${order.paymentMethod}</p>
+        <h3 style="color: #1e3a29; margin-top: 0;">New Order Alert: ${escapeHtml(order.orderNumber)}</h3>
+        <p><strong>Customer:</strong> ${escapeHtml(order.customerName || 'N/A')} (${escapeHtml(order.customerEmail || 'No email')}, ${escapeHtml(order.customerPhone || 'No phone')})</p>
+        <p><strong>Payment Method:</strong> ${escapeHtml(order.paymentMethod)}</p>
         <p><strong>Total:</strong> <span style="color: #8b0000; font-weight: bold;">${formattedTotal}</span></p>
         <p><strong>Items:</strong></p>
-        <ul>${items.map((i) => `<li>${i.title} (Qty: ${i.quantity})</li>`).join('')}</ul>
+        <ul>${safeItems}</ul>
       </div>
     `;
 
@@ -170,14 +183,15 @@ export const emailService = {
 
     const carrierText = carrier ? `via ${carrier}` : '';
     const trackingText = trackingNumber ? `Tracking Number: ${trackingNumber}` : '';
+    const htmlCarrierText = carrier ? `via ${escapeHtml(carrier)}` : '';
     const subject = `Your CircleUp Order ${order.orderNumber} has Shipped!`;
     const text = `Hello ${order.customerName || 'Friend'},\n\nGreat news! Your pre-loved find from CircleUp is on its way ${carrierText}.\n${trackingText}\n\nWarmly,\nCircleUp Team`;
     const html = `
       <div style="font-family: Georgia, serif; max-width: 600px; margin: 0 auto; background: #f8f4e2; padding: 24px; border: 1px solid #ded7c6; border-radius: 8px;">
         <h2 style="color: #1e3a29; margin-top: 0;">Your Find Is On Its Way!</h2>
-        <p>Hello ${order.customerName || 'Friend'},</p>
-        <p>Your order <strong>${order.orderNumber}</strong> has shipped ${carrierText}.</p>
-        ${trackingNumber ? `<p style="padding: 12px; background: #ffffff; border-radius: 4px; font-weight: bold;">Tracking Number: ${trackingNumber}</p>` : ''}
+        <p>Hello ${escapeHtml(order.customerName || 'Friend')},</p>
+        <p>Your order <strong>${escapeHtml(order.orderNumber)}</strong> has shipped ${htmlCarrierText}.</p>
+        ${trackingNumber ? `<p style="padding: 12px; background: #ffffff; border-radius: 4px; font-weight: bold;">Tracking Number: ${escapeHtml(trackingNumber)}</p>` : ''}
         <p>Thank you for supporting sustainable fashion.</p>
       </div>
     `;
@@ -199,9 +213,9 @@ export const emailService = {
     const html = `
       <div style="font-family: Georgia, serif; max-width: 600px; margin: 0 auto; background: #f8f4e2; padding: 24px; border: 1px solid #ded7c6; border-radius: 8px;">
         <h2 style="color: #1e3a29; margin-top: 0;">Refund Processed</h2>
-        <p>Hello ${order.customerName || 'Friend'},</p>
-        <p>We have processed a refund of <strong style="color: #8b0000;">${formattedAmount}</strong> for your order <strong>${order.orderNumber}</strong>.</p>
-        <p><strong>Reason:</strong> ${reason}</p>
+        <p>Hello ${escapeHtml(order.customerName || 'Friend')},</p>
+        <p>We have processed a refund of <strong style="color: #8b0000;">${formattedAmount}</strong> for your order <strong>${escapeHtml(order.orderNumber)}</strong>.</p>
+        <p><strong>Reason:</strong> ${escapeHtml(reason)}</p>
       </div>
     `;
 
@@ -210,7 +224,6 @@ export const emailService = {
 
   async sendInquiryReply(to: string, name: string, subject: string, replyMessage: string): Promise<boolean> {
     if (!to) return false;
-    const escapeHtml = (value: string) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
     const emailSubject = `Re: ${subject || 'Your CircleUp Inquiry'}`;
     const text = `Hello ${name || 'Friend'},\n\nThank you for reaching out to CircleUp.\n\n${replyMessage}\n\nWarmly,\nCircleUp Team`;

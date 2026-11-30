@@ -75,10 +75,11 @@ describe('Footwear category & New Without Tags / Minor Defects conditions (front
     expect(treasureItems.map((p) => p.id)).not.toContain('fw-1');
 
     const brandNewItems = productService.queryProducts({ brandNewOnly: true });
-    expect(brandNewItems.map((p) => p.id)).not.toContain('jw-1');
+    expect(brandNewItems.map((p) => p.id)).toContain('jw-1');
 
     const thriftedItems = productService.queryProducts({ thriftedOnly: true });
     expect(thriftedItems.map((p) => p.id)).toContain('fw-1');
+    expect(thriftedItems.map((p) => p.id)).not.toContain('jw-1');
   });
 
   it('displays New Without Tags and Minor Defects cleanly on ProductDetailPage', () => {

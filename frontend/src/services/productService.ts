@@ -9,6 +9,8 @@ import {
   normalizePriceToPaise,
   cleanSizeLabel,
   formatDisplaySerial,
+  isBrandNewProduct,
+  isThriftedProduct,
   isBrandNewLowStock,
 } from '@circleup/shared';
 import type {
@@ -244,6 +246,9 @@ export function mapRawProductToStorefront(row: Record<string, unknown>): Product
     compareAtPrice: compPrice != null ? normalizePriceToPaise(compPrice) : undefined,
     stock,
     images,
+    imageDetails: Array.isArray(row.image_details ?? row.imageDetails)
+      ? (row.image_details ?? row.imageDetails) as Product['imageDetails']
+      : undefined,
     sizes: sizes.length > 0 ? sizes : ['One Size'],
     variants: resolvedVariants,
     category,
@@ -499,14 +504,12 @@ export const productService = {
         return false;
       }
       if (brandNewOnly) {
-        const isBrandNew = product.productType === 'Fresh Find' || product.productType === 'Handcrafted';
-        if (!isBrandNew) {
+        if (!isBrandNewProduct(product)) {
           return false;
         }
       }
       if (thriftedOnly) {
-        const isThrifted = product.productType === 'Pre-Loved';
-        if (!isThrifted) {
+        if (!isThriftedProduct(product)) {
           return false;
         }
       }

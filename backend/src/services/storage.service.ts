@@ -15,7 +15,7 @@ export interface UploadedImageVariants {
 
 const BUCKET = 'product-images';
 const MAX_FILE_SIZE_BYTES = 8 * 1024 * 1024;
-const VARIANTS = ['400w.webp', '800w.webp', '1600w.webp'] as const;
+const VARIANTS = ['400w.webp', '800w.webp', '1600w.webp', 'original'] as const;
 const COLLECTIONS = new Set<MediaCollection>(['products', 'events', 'rentals', 'general']);
 const MIME_BY_FORMAT: Record<string, string> = { jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp' };
 const ALLOWED_MIMES_BY_FORMAT: Record<string, string[]> = {
@@ -136,6 +136,7 @@ async function assertImageUnreferenced(imageUrls: string[]): Promise<void> {
       imageUrls.map(async (url) => {
         const results = await Promise.all([
           client.from('products').select('id').contains('images', [url]).limit(1),
+          client.from('products').select('id').contains('image_details', [{ originalUrl: url }]).limit(1),
           client.from('events').select('id').eq('image_url', url).limit(1),
           client.from('events').select('id').contains('image_urls', [url]).limit(1),
           client.from('rental_catalog_items').select('id').eq('image_url', url).limit(1),
@@ -156,7 +157,7 @@ async function assertImageUnreferenced(imageUrls: string[]): Promise<void> {
 export const storageService = {
   async processAndStoreImage(fileBuffer: Buffer, _originalFilename: string, collection: MediaCollection = 'products', declaredMimeType?: string): Promise<UploadedImageVariants> {
     validateCollection(collection);
-    await inspectImage(fileBuffer, declaredMimeType);
+    const metadata = await inspectImage(fileBuffer, declaredMimeType);
     let variants: Buffer[];
     try { variants = await getVariantBuffers(fileBuffer); }
     catch { throw new BadRequestError('Image could not be processed.', 'IMAGE_PROCESSING_FAILED'); }
@@ -165,6 +166,13 @@ export const storageService = {
     const hash = fullHash.slice(0, 16);
     const objectUuid = crypto.randomUUID();
     const paths = VARIANTS.map((variant) => pathFor(collection, fullHash, objectUuid, variant));
+    const uploadBuffers = [...variants, fileBuffer];
+    const uploadContentTypes = [
+      'image/webp',
+      'image/webp',
+      'image/webp',
+      MIME_BY_FORMAT[metadata.format!]!,
+    ];
     const client = getSupabaseServiceClient();
     await ensureBucket(client);
     const bucket = client.storage.from(BUCKET);
@@ -173,8 +181,8 @@ export const storageService = {
     try {
       const settled = await Promise.allSettled(
         paths.map(async (path, index) => {
-          let uploadResult = await bucket.upload(path, variants[index]!, {
-            contentType: 'image/webp',
+          let uploadResult = await bucket.upload(path, uploadBuffers[index]!, {
+            contentType: uploadContentTypes[index]!,
             cacheControl: '31536000',
             upsert: false,
           });
@@ -182,8 +190,8 @@ export const storageService = {
           if (uploadResult.error && (uploadResult.error.message?.toLowerCase().includes('not found') || (uploadResult.error as { statusCode?: number }).statusCode === 404)) {
             bucketEnsured = false;
             await ensureBucket(client);
-            uploadResult = await bucket.upload(path, variants[index]!, {
-              contentType: 'image/webp',
+            uploadResult = await bucket.upload(path, uploadBuffers[index]!, {
+              contentType: uploadContentTypes[index]!,
               cacheControl: '31536000',
               upsert: false,
             });
@@ -209,7 +217,7 @@ export const storageService = {
 
     const urls = paths.map((path) => publicObjectUrl(client, path));
     return {
-      original: urls[1]!,
+      original: urls[3]!,
       w400: urls[0]!,
       w800: urls[1]!,
       w1600: urls[2]!,
