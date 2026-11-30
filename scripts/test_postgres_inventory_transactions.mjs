@@ -25,6 +25,7 @@ const historicalDiscountReturn = '10000000-0000-0000-0000-000000000007';
 const patch = 'supabase/patches/production_inventory_transaction_integrity.sql';
 const financialPatch = 'supabase/patches/production_payment_refund_integrity.sql';
 const cancellationReconciliationPatch = 'supabase/patches/production_order_cancellation_reconciliation.sql';
+const couponIntegrityPatch = 'supabase/patches/production_coupon_redemption_integrity.sql';
 const quote = (value) => "'" + String(value).replaceAll("'", "''") + "'";
 const serviceRole = "set request.jwt.claim.role = 'service_role'; set role service_role;";
 
@@ -41,9 +42,10 @@ const line = (serialNumber, variantId, quantity = 1) => ({ serialNumber, variant
 const shipping = { addressLine: '1 Test Street', city: 'Mumbai', state: 'Maharashtra', postalCode: '400001' };
 const customer = { name: 'Test Customer', email: 'customer@example.test', phone: '9000000001' };
 
-function checkoutSql(key, items, method = 'WHATSAPP_UPI', entrypoint = 'inventory_process_checkout', promoCode = null) {
+function checkoutSql(key, items, method = 'WHATSAPP_UPI', entrypoint = 'inventory_process_checkout', promoCode = null,
+  buyer = customer, customerId = null) {
   const args = [
-    quote(key), quote(JSON.stringify(items)), 'null', quote(JSON.stringify(customer)),
+    quote(key), quote(JSON.stringify(items)), customerId ? quote(customerId) : 'null', quote(JSON.stringify(buyer)),
     quote(JSON.stringify(shipping)), quote(JSON.stringify(items)), quote(method),
   ];
   if (promoCode !== null) args.push(quote(promoCode));
@@ -742,6 +744,250 @@ async function runFinancialTests() {
 
   assert.equal((await reconcileCancellation(returnOrder, 'NO_STOCK_CHANGE', 'Shipped order must use returns.')).outcome,
     'RETURN_REVIEW');
+  await runCouponTests({ payInFull, reconcileCancellation });
+}
+
+async function runCouponTests({ payInFull, reconcileCancellation }) {
+  const authId = '10000000-0000-0000-0000-000000000011';
+  const crmId = '10000000-0000-0000-0000-000000000012';
+  const unverifiedId = '10000000-0000-0000-0000-000000000013';
+  const unverifiedCrmId = '10000000-0000-0000-0000-000000000014';
+  const regularId = '10000000-0000-0000-0000-000000000015';
+  const verifiedEmail = 'verified@example.test';
+  await sql("insert into auth.users (id,email,email_confirmed_at) values "
+    + `('${authId}','${verifiedEmail}',now()),('${unverifiedId}','unverified@example.test',null),`
+    + `('${regularId}','regular@example.test',now());`
+    + "insert into public.customers (id,user_id,full_name,email,tier) values "
+    + `('${crmId}','${authId}','Verified Fixture','${verifiedEmail}','VIP'),`
+    + `('${unverifiedCrmId}','${unverifiedId}','Unverified Fixture','unverified@example.test','VIP');`
+    + `insert into public.customers (user_id,full_name,email,tier) values ('${regularId}','Regular Fixture','regular@example.test','REGULAR');`);
+  for (const sku of ['QUOTA-A', 'QUOTA-B', 'QUOTA-C', 'QUOTA-D']) await seed(sku, [12]);
+  await sql("update public.products set price = 150009 where serial_number = 'QUOTA-A';");
+  await sql("insert into public.coupons (code,discount_type,discount_value,usage_count) values "
+    + "('QUOTA-LEGACY','FIXED',1000,4),('QUOTA-INVALID-LEGACY','PERCENTAGE',125,2);"
+    + 'alter table public.coupon_redemptions alter column order_total_paise drop not null;');
+  const legacyOrder = async (number) => ({ id: await sql(
+    "with legacy_order as (insert into public.orders (order_number,customer_name,customer_email,total_amount,subtotal,status,payment_status,payment_method,promo_code)"
+    + ' values (' + quote(number) + ",'Historical Test','legacy@example.test',150000,150000,'CONFIRMED','PENDING','CASH_ON_DELIVERY','QUOTA-LEGACY') returning id)"
+    + " insert into public.order_items (order_id,serial_number,name,price,quantity)"
+    + " select id,'REMOVED','Historical item',150000,1 from legacy_order returning order_id;",
+  ) });
+  const historical = await legacyOrder('LEGACY-COUPON-ORDER');
+  const unverifiedDebit = await legacyOrder('LEGACY-UNVERIFIED-DEBIT');
+  const unknownTotal = await legacyOrder('LEGACY-UNKNOWN-TOTAL');
+  const previouslyCancelled = await sql(
+    "insert into public.orders (order_number,customer_name,customer_email,total_amount,subtotal,status,payment_status,payment_method,promo_code)"
+    + " values ('LEGACY-CANCELLED-COUPON','Historical Test','older@example.test',150000,150000,'CANCELLED','PENDING','CASH_ON_DELIVERY','QUOTA-LEGACY') returning id;",
+  );
+  await sql('insert into public.coupon_redemptions (coupon_id,coupon_code,order_id,order_number,discount_paise,order_total_paise)'
+    + " select c.id,c.code,o.id,o.order_number,o.discount_amount,case when o.id = " + orderId(unknownTotal)
+    + " then null else o.total_amount end from public.orders o join public.coupons c on c.code = o.promo_code"
+    + ' where o.id in (' + [unverifiedDebit.id, unknownTotal.id, previouslyCancelled].map(quote).join(',') + ');');
+  await command(db, '-f', couponIntegrityPatch);
+  await command(db, '-f', couponIntegrityPatch);
+
+  const request = (key, code, items, id = null, email = customer.email) =>
+    checkoutSql(key, items, 'WHATSAPP_UPI', 'inventory_process_checkout', code, { ...customer, email }, id);
+  const quoteCoupon = (code, items, id = null, email = null) => json('select public.storefront_quote_coupon('
+    + [quote(code), quote(JSON.stringify(items)), id ? quote(id) : 'null', email ? quote(email) : 'null'].join(',') + ');');
+  const usage = (code) => sql('select usage_count from public.coupons where code = ' + quote(code));
+  const redemption = (order) => sql('select redemption_status from public.coupon_redemptions where order_id = ' + orderId(order));
+  const itemsA = [line('QUOTA-A', 'QUOTA-A-0')];
+  const itemsB = [line('QUOTA-B', 'QUOTA-B-0')];
+  const itemsC = [line('QUOTA-C', 'QUOTA-C-0')];
+  const itemsD = [line('QUOTA-D', 'QUOTA-D-0')];
+  await sql("insert into public.coupons (code,discount_type,discount_value,usage_limit,per_customer_limit) values "
+    + "('QUOTA-GLOBAL','FIXED',1000,1,null),('QUOTA-CUSTOMER','FIXED',1000,null,1),"
+    + "('QUOTA-LIFECYCLE','FIXED',1000,10,null),('QUOTA-ROLLBACK','FIXED',1000,1,null),"
+    + "('QUOTA-REPLAY','FIXED',1000,1,null),('QUOTA-FREE-SHIP','FREE_SHIPPING',1000,null,null),"
+    + "('QUOTA-BOGO','BOGO',1000,null,null),('QUOTA-OVERSIZED','FIXED',999999,null,null);"
+    + "insert into public.coupons (code,discount_type,discount_value,assigned_customer_id,assigned_customer_email,issue_reason) values "
+    + `('QUOTA-CARE','FIXED',1000,'${crmId}','${verifiedEmail}','Compensation fixture'),`
+    + `('QUOTA-EMAIL','FIXED',1000,null,'${verifiedEmail}','Email-only fixture'),`
+    + `('QUOTA-ASSIGNED-ID','FIXED',1000,'${unverifiedCrmId}',null,'ID-only fixture');`
+    + "insert into public.coupons (code,discount_type,discount_value,target_tier,per_customer_limit)"
+    + " values ('QUOTA-VIP','FIXED',1000,'VIP',null);"
+    + "insert into public.coupons (code,discount_type,discount_value,starts_at,ends_at,is_active) values "
+    + "('QUOTA-EXPIRED','FIXED',1000,null,now(),true),('QUOTA-FUTURE','FIXED',1000,now()+interval '1 day',null,true),"
+    + "('QUOTA-INACTIVE','FIXED',1000,null,null,false);");
+  await expectError(sql("set request.jwt.claim.role = 'authenticated'; set role authenticated;"
+    + "select public.storefront_quote_coupon('QUOTA-GLOBAL','[]');"), /permission denied/);
+  await expectError(sql("set role anon; select public.admin_coupon_redemption_report();"), /permission denied/);
+  await expectError(rpc("update public.coupon_redemptions set redemption_status = 'RESTORED';"), /permission denied/);
+
+  for (const [fields, values, constraint] of [
+    ['discount_type,discount_value', "'PERCENTAGE',101", 'coupon_integrity_percentage_check'],
+    ['discount_value,usage_count', '10,-1', 'usage_count'],
+    ['discount_value,usage_limit', '10,0', 'usage_limit|coupon_integrity_limits_check'],
+    ['discount_value,per_customer_limit', '10,0', 'per_customer_limit|coupon_integrity_limits_check'],
+    ['discount_value,starts_at,ends_at', '10,now(),now()', 'coupon_integrity_schedule_check'],
+  ]) {
+    await expectError(sql('insert into public.coupons(code,' + fields + ") values ('BAD-CONFIG'," + values + ');'),
+      new RegExp(constraint));
+  }
+  assert.equal(await sql("select discount_value || ':' || usage_count from public.coupons where code = 'QUOTA-INVALID-LEGACY'"), '125:2');
+  assert.equal((await quoteCoupon('QUOTA-INVALID-LEGACY', itemsA, authId)).valid, false);
+  await expectError(adminJson(request('quota-invalid-legacy', 'QUOTA-INVALID-LEGACY', itemsA, authId)), /COUPON_CONFIGURATION_INVALID/);
+
+  assert.equal((await quoteCoupon('QUOTA-CARE', itemsA, null, verifiedEmail)).valid, false);
+  assert.equal((await quoteCoupon('QUOTA-EMAIL', itemsA, unverifiedId, verifiedEmail)).valid, false);
+  await expectError(adminJson(request('quota-impersonation', 'QUOTA-CARE', itemsA, null, verifiedEmail)), /COUPON_NOT_ELIGIBLE/);
+  const careQuote = await quoteCoupon('QUOTA-CARE', itemsA, authId, 'untrusted-checkout@example.test');
+  assert.equal(careQuote.discountInPaise, 1000);
+  const care = await adminJson(request('quota-care-account', 'QUOTA-CARE', itemsA, authId, 'untrusted-checkout@example.test'));
+  assert.equal(care.discount, careQuote.discountInPaise);
+  assert.equal(await sql("select customer_id || ':' || customer_auth_id || ':' || customer_email"
+    + ' from public.coupon_redemptions where order_id = ' + orderId(care)), `${crmId}:${authId}:${verifiedEmail}`);
+  assert.equal((await quoteCoupon('QUOTA-ASSIGNED-ID', itemsA, unverifiedId)).valid, false);
+  await expectError(adminJson(request('quota-id-only-unverified', 'QUOTA-ASSIGNED-ID', itemsA, unverifiedId)), /COUPON_NOT_ELIGIBLE/);
+  await expectError(adminJson(request('quota-limit-unverified', 'QUOTA-CUSTOMER', itemsA, unverifiedId)), /COUPON_VERIFIED_CUSTOMER_REQUIRED/);
+  await sql('update auth.users set email_confirmed_at = now() where id = ' + quote(unverifiedId));
+  assert.equal((await quoteCoupon('QUOTA-ASSIGNED-ID', itemsA, unverifiedId)).valid, true);
+
+  assert.equal((await quoteCoupon('QUOTA-VIP', itemsA, regularId, verifiedEmail)).valid, false);
+  assert.equal((await quoteCoupon('QUOTA-VIP', itemsA, null, verifiedEmail)).valid, false);
+  await expectError(adminJson(request('quota-tier-mismatch', 'QUOTA-VIP', itemsA, regularId, verifiedEmail)), /COUPON_TIER_NOT_ELIGIBLE/);
+  const vipQuote = await quoteCoupon('QUOTA-VIP', itemsB, authId);
+  assert.equal(vipQuote.valid, true);
+  const vip = await adminJson(request('quota-tier-verified', 'QUOTA-VIP', itemsB, authId));
+  assert.equal(vip.discount, vipQuote.discountInPaise);
+  assert.equal((await quoteCoupon('QUOTA-EXPIRED', itemsA)).valid, false);
+  await expectError(adminJson(request('quota-expired', 'QUOTA-EXPIRED', itemsA)), /COUPON_EXPIRED/);
+  for (const code of ['QUOTA-INACTIVE','QUOTA-FUTURE','QUOTA-FREE-SHIP','QUOTA-BOGO','QUOTA-UNKNOWN']) {
+    assert.equal((await quoteCoupon(code, itemsA)).valid, false);
+  }
+  assert.equal((await quoteCoupon('QUOTA-OVERSIZED', itemsA)).discountInPaise, 150009);
+
+  const race = async (code, firstBuyer, secondBuyer, error) => {
+    const commands = [
+      request(code + '-a', code, itemsA, firstBuyer.id, firstBuyer.email),
+      request(code + '-b', code, itemsB, secondBuyer.id, secondBuyer.email),
+    ];
+    const results = await Promise.allSettled(commands.map((command, index) =>
+      index === 0 ? adminJson('begin;' + command + 'do $$begin perform pg_sleep(.25); end$$; commit;') : adminJson(command)));
+    assert.equal(results.filter((result) => result.status === 'fulfilled').length, 1);
+    assert.match(results.find((result) => result.status === 'rejected').reason.stderr, error);
+    assert.equal(await usage(code), '1');
+    const index = results.findIndex((result) => result.status === 'fulfilled');
+    assert.equal((await adminJson(commands[index])).id, results[index].value.id);
+    assert.equal(await sql("select count(*) from public.coupon_redemptions where coupon_code = " + quote(code)), '1');
+    return results[index].value;
+  };
+  const global = await race('QUOTA-GLOBAL', { id: authId }, { id: regularId }, /COUPON_USAGE_LIMIT_REACHED/);
+  await race('QUOTA-CUSTOMER', { id: authId, email: 'first-order@example.test' },
+    { id: authId, email: 'second-order@example.test' }, /COUPON_CUSTOMER_LIMIT_REACHED/);
+  assert.equal((await quoteCoupon('QUOTA-CUSTOMER', itemsC, authId)).valid, false);
+  const guestQuote = await quoteCoupon('QUOTA-CUSTOMER', itemsC, null, verifiedEmail);
+  assert.equal(guestQuote.valid, true);
+  assert.equal(guestQuote.isEstimate, true);
+  await expectError(adminJson(request('quota-guest-rejected', 'QUOTA-CUSTOMER', itemsC, null, verifiedEmail)), /COUPON_VERIFIED_CUSTOMER_REQUIRED/);
+  const replaySql = request('quota-idempotent-replay', 'QUOTA-REPLAY', itemsD);
+  const [original, replay] = await Promise.all([adminJson(replaySql), adminJson(replaySql)]);
+  assert.equal(original.id, replay.id);
+  assert.equal(await usage('QUOTA-REPLAY'), '1');
+  assert.equal(await sql("select count(*) from public.coupon_redemptions where coupon_code = 'QUOTA-REPLAY'"), '1');
+
+  const collection = await sql("insert into public.collections (title,slug) values ('Quota collection','quota-collection') returning id;");
+  await sql("insert into public.collection_products (collection_id,product_id) select "
+    + quote(collection) + ",id from public.products where serial_number = 'QUOTA-A';"
+    + "insert into public.coupons (code,discount_type,discount_value,min_order_paise,applies_to,applicable_collection_ids) values "
+    + "('QUOTA-COLLECTION','PERCENTAGE',13,200000,'SPECIFIC_COLLECTIONS',array[" + quote(collection) + "::uuid]);"
+    + "insert into public.coupons (code,discount_type,discount_value,max_discount_paise,applies_to,applicable_product_ids) "
+    + "select 'QUOTA-PRODUCT','FIXED',25000,20001,'SPECIFIC_PRODUCTS',array[id::text] from public.products where serial_number = 'QUOTA-B';");
+  assert.equal((await quoteCoupon('QUOTA-COLLECTION', itemsA)).valid, false);
+  const mixed = [line(' qUoTa-a ', 'QUOTA-A-0'), ...itemsB];
+  const collectionQuote = await quoteCoupon('QUOTA-COLLECTION', mixed, authId);
+  assert.equal(collectionQuote.discountInPaise, 19501);
+  assert.equal((await quoteCoupon('QUOTA-PRODUCT', mixed)).discountInPaise, 20001);
+  assert.equal((await quoteCoupon('QUOTA-PRODUCT', itemsA)).valid, false);
+  const excessive = [line(' quota-a ', 'QUOTA-A-0', 6), line('QUOTA-A', 'QUOTA-A-0', 5)];
+  assert.equal((await quoteCoupon('QUOTA-COLLECTION', excessive, authId)).valid, false);
+  await expectError(adminJson(request('quota-quantity-cap', 'QUOTA-COLLECTION', excessive, authId)), /INVALID_QUANTITY/);
+  const collectionOrder = await adminJson('begin;' + request('quota-collection-checkout', 'QUOTA-COLLECTION', mixed, authId)
+    + 'delete from public.collection_products where collection_id = ' + quote(collection) + '; commit;');
+  assert.equal(collectionOrder.discount, collectionQuote.discountInPaise);
+  assert.equal(await sql("select string_agg(serial_number || ':' || discount_amount_paise,',' order by serial_number)"
+    + ' from public.order_items where order_id = ' + orderId(collectionOrder)), 'QUOTA-A:19501,QUOTA-B:0');
+  await expectError(sql('update public.order_items set discount_amount_paise = 0 where order_id = '
+    + orderId(collectionOrder) + " and serial_number = 'QUOTA-A'"), /immutable/i);
+
+  assert.equal((await cancel(global.id)).outcome, 'CANCELLED');
+  assert.equal((await cancel(global.id)).outcome, 'CANCELLED');
+  assert.equal(await usage('QUOTA-GLOBAL'), '0');
+  assert.equal(await redemption(global), 'RESTORED');
+  await adminJson(request('quota-reuse-restored', 'QUOTA-GLOBAL', itemsC));
+  assert.equal(await usage('QUOTA-GLOBAL'), '1');
+
+  const expired = await adminJson(request('quota-expiration', 'QUOTA-LIFECYCLE', itemsC));
+  await expireOrder(expired);
+  await expire();
+  await expire();
+  assert.equal(await usage('QUOTA-LIFECYCLE'), '0');
+  assert.equal(await sql('select restoration_reason from public.coupon_redemptions where order_id = ' + orderId(expired)), 'RESERVATION_EXPIRED');
+
+  const paid = await adminJson(request('quota-paid-cancel', 'QUOTA-LIFECYCLE', itemsD));
+  await payInFull(paid, 'QUOTA-PAID-UTR');
+  const paidCancellation = await cancel(paid.id);
+  assert.equal(paidCancellation.outcome, 'CANCELLED');
+  assert.equal(paidCancellation.refund_required, true);
+  assert.equal(await redemption(paid), 'ACTIVE');
+  assert.equal(await usage('QUOTA-LIFECYCLE'), '1');
+
+  const missingStock = await adminJson(request('quota-manual-cancel', 'QUOTA-LIFECYCLE', itemsD));
+  await sql('delete from public.inventory_movements where order_id = ' + orderId(missingStock) + ';'
+    + 'delete from public.inventory_reservations where order_id = ' + orderId(missingStock));
+  assert.equal((await cancel(missingStock.id)).outcome, 'INVENTORY_REVIEW');
+  assert.equal((await reconcileCancellation(missingStock, 'NO_STOCK_CHANGE', 'Historical stock was not deducted.')).outcome, 'CANCELLED');
+  assert.equal(await redemption(missingStock), 'RESTORED');
+  assert.equal(await usage('QUOTA-LIFECYCLE'), '1');
+
+  assert.equal((await reconcileCancellation(historical, 'NO_STOCK_CHANGE', 'Historical order had no stock reservation.')).outcome, 'CANCELLED');
+  // Even an eligibility snapshot plus sufficient aggregate usage cannot prove
+  // that a historical redemption actually debited quota.
+  await sql("update public.coupon_redemptions set eligible_product_ids = array[(select id from public.products where serial_number = 'QUOTA-A')]"
+    + ' where order_id = ' + orderId(unverifiedDebit));
+  for (const order of [unverifiedDebit, unknownTotal]) {
+    assert.equal((await reconcileCancellation(order, 'NO_STOCK_CHANGE', 'Historical order had no stock reservation.')).outcome, 'CANCELLED');
+    assert.equal(await redemption(order), 'ACTIVE');
+  }
+  assert.equal(await usage('QUOTA-LEGACY'), '4');
+  assert.equal(await redemption(historical), '');
+  const report = await json('select public.admin_coupon_redemption_report();');
+  assert.equal(report.totals.total, report.totals.active + report.totals.restored);
+  assert.ok(report.redemptions.some((r) => r.orderId === expired.id && r.redemptionStatus === 'RESTORED'));
+  assert.ok(report.reviews.some((r) => r.orderId === historical.id && r.reason === 'REDEMPTION_EVIDENCE_MISSING'));
+  assert.ok(report.reviews.some((r) => r.orderId === previouslyCancelled && r.reason === 'QUOTA_CONSUMPTION_UNVERIFIED'));
+  assert.ok(report.reviews.some((r) => r.orderId === unverifiedDebit.id && r.reason === 'QUOTA_CONSUMPTION_UNVERIFIED'));
+  assert.ok(report.reviews.some((r) => r.orderId === unknownTotal.id && r.reason === 'REDEMPTION_EVIDENCE_INCONSISTENT'));
+  assert.equal(report.redemptions.find((r) => r.orderId === unknownTotal.id)?.orderTotalPaise, null);
+  await expectError(sql("delete from public.coupons where code = 'QUOTA-REPLAY'"), /foreign key constraint/);
+
+  await sql("create function public.force_coupon_rollback() returns trigger language plpgsql as $$begin "
+    + "if new.coupon_code = 'QUOTA-ROLLBACK' then raise exception 'forced coupon rollback'; end if; return new; end;$$;"
+    + "create trigger force_coupon_rollback before insert or update on public.coupon_redemptions "
+    + "for each row execute function public.force_coupon_rollback();");
+  const rollbackRequest = request('quota-rollback', 'QUOTA-ROLLBACK', itemsD);
+  const stockBefore = await stock('QUOTA-D');
+  await expectError(adminJson(rollbackRequest), /forced coupon rollback/);
+  assert.equal(await stock('QUOTA-D'), stockBefore);
+  assert.equal(await usage('QUOTA-ROLLBACK'), '0');
+  await sql('alter table public.coupon_redemptions disable trigger force_coupon_rollback;');
+  const rollback = await adminJson(rollbackRequest);
+  await sql('alter table public.coupon_redemptions enable trigger force_coupon_rollback;');
+  const reservedStock = await stock('QUOTA-D');
+  await expectError(cancel(rollback.id), /forced coupon rollback/);
+  assert.equal(await stock('QUOTA-D'), reservedStock);
+  assert.equal(await usage('QUOTA-ROLLBACK'), '1');
+  assert.equal(await redemption(rollback), 'ACTIVE');
+  assert.equal(await sql('select status from public.orders where id = ' + orderId(rollback)), 'PENDING');
+  await sql('drop trigger force_coupon_rollback on public.coupon_redemptions; drop function public.force_coupon_rollback();');
+
+  const counts = await sql("select count(*) || ':' || (select count(*) from public.coupon_redemptions) from public.orders;");
+  await expectError(rpc(checkoutSql('blocked-coupon-whatsapp', itemsA, 'WHATSAPP_UPI', 'process_storefront_checkout', 'QUOTA-CARE')), /PAYMENT_METHOD_UNAVAILABLE/);
+  await expectError(rpc(checkoutSql('blocked-coupon-razorpay', itemsA, 'RAZORPAY', 'process_storefront_checkout', 'QUOTA-CARE')), /PAYMENT_PROVIDER_UNAVAILABLE/);
+  await expectError(rpc('select public.expire_stale_stock_reservations(1);'), /permission denied/);
+  assert.equal(await sql("select count(*) || ':' || (select count(*) from public.coupon_redemptions) from public.orders;"), counts);
+  console.log('PostgreSQL coupon quote, concurrency, redemption, restoration, and rollback regressions passed.');
 }
 
 async function loadProductionFunctions() {

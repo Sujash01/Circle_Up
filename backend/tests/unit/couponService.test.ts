@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const state = vi.hoisted(() => ({
   coupon: null as Record<string, unknown> | null,
   promotions: [] as Array<Record<string, unknown>>,
-  customerUsage: 0,
+  quote: vi.fn(),
   settings: {
     announcementText: 'Free plastic-free packaging',
     announcementLink: '/new-arrivals',
@@ -26,7 +26,7 @@ vi.mock('../../src/repositories/coupon.repository.js', () => ({
       if (state.failure) throw state.failure;
       return state.promotions;
     },
-    countCustomerUsage: async () => state.customerUsage,
+    quote: state.quote,
   },
 }));
 vi.mock('../../src/repositories/settings.repository.js', () => ({
@@ -51,7 +51,7 @@ describe('Supabase-backed coupon validation rules', () => {
   beforeEach(() => {
     state.coupon = activeCoupon();
     state.promotions = [];
-    state.customerUsage = 0;
+    state.quote.mockReset();
     state.settings = {
       announcementText: 'Free plastic-free packaging',
       announcementLink: '/new-arrivals',
@@ -65,169 +65,25 @@ describe('Supabase-backed coupon validation rules', () => {
     state.failure = null;
   });
 
-  it('validates percentage discounts and applies the maximum discount cap', async () => {
-    state.coupon = activeCoupon({ maxDiscountAmount: 2000 });
-    await expect(couponService.validateCoupon('save10', 50000)).resolves.toMatchObject({
-      valid: true, code: 'SAVE10', discountInPaise: 2000,
-    });
-  });
-
-  it('validates flat discounts in the existing stored unit and caps them at subtotal', async () => {
-    state.coupon = activeCoupon({ discountType: 'FLAT', value: 30000 });
-    await expect(couponService.validateCoupon('SAVE10', 25000)).resolves.toMatchObject({ valid: true, discountInPaise: 25000 });
-  });
-
-  it.each([
-    ['inactive', { isActive: false }],
-    ['expired', { expiresAt: '2020-01-01T00:00:00.000Z' }],
-    ['not yet active', { startsAt: '2999-01-01T00:00:00.000Z' }],
-    ['usage limited', { usageCount: 2, usageLimit: 2 }],
-    ['minimum order', { minOrderAmount: 60000 }],
-  ])('rejects %s coupons without applying a discount', async (_name, fields) => {
-    state.coupon = activeCoupon(fields);
-    const result = await couponService.validateCoupon('SAVE10', 50000);
-    expect(result.valid).toBe(false);
-    expect(result.discountInPaise).toBe(0);
-  });
-
-  it.each(['FREE_SHIPPING', 'BOGO'])('does not interpret unsupported %s coupons as flat discounts', async (discountType) => {
-    state.coupon = activeCoupon({ discountType, value: 10000 });
-    const result = await couponService.validateCoupon('SAVE10', 50000);
-    expect(result.valid).toBe(false);
-    expect(result.message).toContain('not supported at checkout');
-  });
-
-  it('does not report validity if Supabase coupon storage fails', async () => {
-    state.failure = new Error('storage offline');
-    await expect(couponService.validateCoupon('SAVE10', 50000)).rejects.toThrow('storage offline');
-  });
-
-  it('enforces customer-specific restriction without allowing email-only bypass when assignedCustomerId is set', async () => {
+  it('forwards catalog lines and verified identity to the authoritative quote', async () => {
+    const payload = { code: 'save10', items: [{ serialNumber: 'CU-001', quantity: 2 }] };
     const customerId = '11111111-1111-4111-8111-111111111111';
-    state.coupon = activeCoupon({
-      code: 'SORRY250',
-      discountType: 'FLAT',
-      value: 25000,
-      assignedCustomerId: customerId,
-      assignedCustomerEmail: 'asha@example.com',
-    });
-
-    // Missing both ID and email
-    await expect(couponService.validateCoupon('SORRY250', 50000)).resolves.toMatchObject({
-      valid: false,
-      discountInPaise: 0,
-    });
-
-    // Email matches, but customerId is missing -> MUST reject (prevents ID bypass)
-    await expect(
-      couponService.validateCoupon('SORRY250', 50000, { customerEmail: 'asha@example.com' }),
-    ).resolves.toMatchObject({
-      valid: false,
-      discountInPaise: 0,
-    });
-
-    // Email matches, but wrong customerId -> MUST reject
-    await expect(
-      couponService.validateCoupon('SORRY250', 50000, {
-        customerId: '22222222-2222-4222-8222-222222222222',
-        customerEmail: 'asha@example.com',
-      }),
-    ).resolves.toMatchObject({
-      valid: false,
-      discountInPaise: 0,
-    });
-
-    // Wrong email with matching customerId -> MUST reject
-    await expect(
-      couponService.validateCoupon('SORRY250', 50000, {
-        customerId,
-        customerEmail: 'other@example.com',
-      }),
-    ).resolves.toMatchObject({
-      valid: false,
-      discountInPaise: 0,
-    });
-
-    // Both match -> accepted
-    await expect(
-      couponService.validateCoupon('SORRY250', 50000, {
-        customerId,
-        customerEmail: 'ASHA@example.com',
-      }),
-    ).resolves.toMatchObject({
-      valid: true,
-      code: 'SORRY250',
-      discountInPaise: 25000,
-    });
-
-    // Email-only restriction when assignedCustomerId is not set
-    state.coupon = activeCoupon({
-      code: 'EMAILONLY',
-      discountType: 'FLAT',
-      value: 10000,
-      assignedCustomerId: null,
-      assignedCustomerEmail: 'asha@example.com',
-    });
-    await expect(
-      couponService.validateCoupon('EMAILONLY', 50000, { customerEmail: 'ASHA@example.com' }),
-    ).resolves.toMatchObject({ valid: true, discountInPaise: 10000 });
+    state.quote.mockResolvedValue({ valid: true, code: 'SAVE10', discountInPaise: 2000, message: 'Applied' });
+    await expect(couponService.validateCoupon(payload, customerId)).resolves.toMatchObject({ discountInPaise: 2000 });
+    expect(state.quote).toHaveBeenCalledWith(payload, customerId);
   });
 
-  it('rejects SPECIFIC_COLLECTIONS and empty SPECIFIC_PRODUCTS coupons instead of treating them as unrestricted', async () => {
-    state.coupon = activeCoupon({
-      code: 'COL10',
-      appliesTo: 'SPECIFIC_COLLECTIONS',
-      applicableProductIds: [],
-    });
-    await expect(couponService.validateCoupon('COL10', 50000)).resolves.toMatchObject({
-      valid: false,
-      discountInPaise: 0,
-    });
-
-    state.coupon = activeCoupon({
-      code: 'EMPTYPROD',
-      appliesTo: 'SPECIFIC_PRODUCTS',
-      applicableProductIds: [],
-    });
-    await expect(couponService.validateCoupon('EMPTYPROD', 50000)).resolves.toMatchObject({
-      valid: false,
-      discountInPaise: 0,
-    });
+  it('passes an ineligible quote through with the authoritative reason', async () => {
+    state.quote.mockResolvedValue({ valid: false, code: 'SAVE10', discountInPaise: 0, message: 'Usage limit reached' });
+    const payload = { code: 'SAVE10', items: [{ serialNumber: 'CU-001', quantity: 1 }] };
+    await expect(couponService.validateCoupon(payload)).resolves.toMatchObject({ valid: false, message: 'Usage limit reached' });
+    expect(state.quote).toHaveBeenCalledWith(payload, undefined);
   });
 
-  it('uses integer truncation division for odd-paise percentage discounts', async () => {
-    state.coupon = activeCoupon({ code: 'ODD10', discountType: 'PERCENTAGE', value: 10 });
-    await expect(couponService.validateCoupon('ODD10', 250009)).resolves.toMatchObject({
-      valid: true,
-      discountInPaise: 25000,
-    });
-    await expect(couponService.validateCoupon('ODD10', 99)).resolves.toMatchObject({
-      valid: true,
-      discountInPaise: 9,
-    });
-  });
-
-  it('enforces perCustomerLimit and SPECIFIC_PRODUCTS applicability when context is provided', async () => {
-    state.coupon = activeCoupon({
-      appliesTo: 'SPECIFIC_PRODUCTS',
-      applicableProductIds: ['prod-1'],
-      perCustomerLimit: 1,
-    });
-
-    await expect(
-      couponService.validateCoupon('SAVE10', 50000, {
-        customerEmail: 'asha@example.com',
-        productIds: ['prod-2'],
-      }),
-    ).resolves.toMatchObject({ valid: false, discountInPaise: 0 });
-
-    state.customerUsage = 1;
-    await expect(
-      couponService.validateCoupon('SAVE10', 50000, {
-        customerEmail: 'asha@example.com',
-        productIds: ['prod-1'],
-      }),
-    ).resolves.toMatchObject({ valid: false, discountInPaise: 0 });
+  it('does not report validity when the quote RPC is unavailable', async () => {
+    state.quote.mockRejectedValue(new Error('storage offline'));
+    await expect(couponService.validateCoupon({ code: 'SAVE10', items: [{ serialNumber: 'CU-001', quantity: 1 }] }))
+      .rejects.toThrow('storage offline');
   });
 
   it('never advertises customer-restricted, disabled, expired, or exhausted coupons in the announcement bar', async () => {

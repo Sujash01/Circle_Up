@@ -1,13 +1,16 @@
-import { ConflictError, ServiceUnavailableError, NotFoundError } from '../errors/AppError.js';
+import { BadRequestError, ConflictError, ServiceUnavailableError, NotFoundError } from '../errors/AppError.js';
 import { getSupabaseAdminClient } from '../services/supabase.service.js';
-import type { CouponRedemption } from '@circleup/shared';
+import {
+  couponRedemptionReportSchema, couponValidateResultSchema,
+  type CouponRedemptionReport, type CouponValidatePayload, type CouponValidateResult,
+} from '@circleup/shared';
 
 export type CouponDiscountType = 'PERCENTAGE' | 'FLAT' | 'FREE_SHIPPING' | 'BOGO';
 export interface CouponRecord {
   id: string; code: string; description: string; discountType: CouponDiscountType; value: number;
   minOrderAmount: number; maxDiscountAmount?: number; usageLimit?: number; usageCount: number;
-  perCustomerLimit: number; isActive: boolean; startsAt?: string | null; expiresAt?: string | null;
-  targetTier: string; appliesTo: string; applicableProductIds: string[];
+  perCustomerLimit: number | null; isActive: boolean; startsAt?: string | null; expiresAt?: string | null;
+  targetTier: string; appliesTo: string; applicableProductIds: string[]; applicableCollectionIds: string[];
   canCombineWithOrderDiscounts: boolean; canCombineWithShippingDiscounts: boolean;
   showInHeader: boolean; headerBannerText?: string; headerCtaLabel: string; headerPriority: number;
   autoApply: boolean; showInExitIntent: boolean; popupHeadline?: string; popupSubtext?: string;
@@ -16,10 +19,16 @@ export interface CouponRecord {
   createdAt: string; updatedAt: string; type: CouponDiscountType; maxDiscount?: number; minCartSubtotal: number;
 }
 
-type CouponInput = Partial<Omit<CouponRecord, 'id' | 'usageCount' | 'createdAt' | 'updatedAt'>> & { code?: string };
+type CouponInput = Partial<Omit<CouponRecord, 'id' | 'usageCount' | 'createdAt' | 'updatedAt' | 'maxDiscountAmount' | 'usageLimit'>> & {
+  maxDiscountAmount?: number | null;
+  usageLimit?: number | null;
+};
 const unavailable = () => new ServiceUnavailableError('Coupon storage is temporarily unavailable. Please try again later.', 'COUPON_STORAGE_UNAVAILABLE');
 const throwWriteError = (error: { code?: string }) => {
   if (error.code === '23505') throw new ConflictError('A coupon with this code already exists.', 'COUPON_CODE_EXISTS');
+  if (error.code === '23514') {
+    throw new BadRequestError('Check the coupon discount, usage limits and start and expiry dates.', 'VALIDATION_ERROR');
+  }
   throw unavailable();
 };
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -35,10 +44,12 @@ export function mapCouponRow(row: Record<string, unknown>): CouponRecord {
     value: Number(row.discount_value ?? 0), minOrderAmount: Number(row.min_order_paise ?? 0),
     maxDiscountAmount: row.max_discount_paise == null ? undefined : Number(row.max_discount_paise),
     usageLimit: row.usage_limit == null ? undefined : Number(row.usage_limit), usageCount: Number(row.usage_count ?? 0),
-    perCustomerLimit: Number(row.per_customer_limit ?? 1), isActive: Boolean(row.is_active),
+    perCustomerLimit: row.per_customer_limit === null ? null : Number(row.per_customer_limit ?? 1),
+    isActive: Boolean(row.is_active),
     startsAt: row.starts_at == null ? undefined : String(row.starts_at), expiresAt: row.ends_at == null ? undefined : String(row.ends_at),
     targetTier: String(row.target_tier ?? 'ALL'), appliesTo: String(row.applies_to ?? 'ALL'),
     applicableProductIds: (row.applicable_product_ids as string[] | null) || [],
+    applicableCollectionIds: (row.applicable_collection_ids as string[] | null) || [],
     canCombineWithOrderDiscounts: Boolean(row.can_combine_with_order_discounts),
     canCombineWithShippingDiscounts: Boolean(row.can_combine_with_shipping_discounts),
     showInHeader: Boolean(row.show_in_header), headerBannerText: row.header_banner_text == null ? undefined : String(row.header_banner_text),
@@ -65,6 +76,7 @@ function toRow(input: CouponInput): Record<string, unknown> {
     min_order_paise: 'minOrderAmount', max_discount_paise: 'maxDiscountAmount', usage_limit: 'usageLimit',
     per_customer_limit: 'perCustomerLimit', is_active: 'isActive', starts_at: 'startsAt', ends_at: 'expiresAt',
     target_tier: 'targetTier', applies_to: 'appliesTo', applicable_product_ids: 'applicableProductIds',
+    applicable_collection_ids: 'applicableCollectionIds',
     can_combine_with_order_discounts: 'canCombineWithOrderDiscounts',
     can_combine_with_shipping_discounts: 'canCombineWithShippingDiscounts', show_in_header: 'showInHeader',
     header_banner_text: 'headerBannerText', header_cta_label: 'headerCtaLabel', header_priority: 'headerPriority',
@@ -118,90 +130,34 @@ export const couponRepository = {
   async update(id: string, input: CouponInput): Promise<CouponRecord> {
     const client = getSupabaseAdminClient();
     const { data, error } = await byIdentifier(client.from('coupons').update(toRow(input)), id).select('*').maybeSingle();
-    if (error) throw unavailable();
+    if (error) throwWriteError(error);
     if (!data) throw new NotFoundError('Coupon not found.', 'COUPON_NOT_FOUND');
     return mapCouponRow(data as Record<string, unknown>);
   },
   async delete(id: string): Promise<void> {
     const { data, error } = await byIdentifier(getSupabaseAdminClient().from('coupons').delete(), id).select('id').maybeSingle();
+    if (error?.code === '23503') {
+      throw new ConflictError('Deactivate this coupon to retain its redemption history.', 'COUPON_HAS_REDEMPTIONS');
+    }
     if (error) throw unavailable();
     if (!data) throw new NotFoundError('Coupon not found.', 'COUPON_NOT_FOUND');
   },
-  async countCustomerUsage(code: string, customerId?: string, customerEmail?: string): Promise<number> {
-    if (!customerId && !customerEmail) return 0;
-    const normalizedCode = code.trim().toUpperCase();
-    const client = getSupabaseAdminClient();
-    let query = client
-      .from('orders')
-      .select('id', { count: 'exact', head: true })
-      .eq('promo_code', normalizedCode)
-      .neq('status', 'CANCELLED');
-    if (customerId && customerEmail) {
-      query = query.or(`customer_id.eq.${customerId},customer_email.ilike.${customerEmail.trim().toLowerCase()}`);
-    } else if (customerId) {
-      query = query.eq('customer_id', customerId);
-    } else if (customerEmail) {
-      query = query.ilike('customer_email', customerEmail.trim().toLowerCase());
-    }
-    const { count, error } = await query;
-    if (error) return 0;
-    return Number(count ?? 0);
+  async quote(payload: CouponValidatePayload, customerId?: string): Promise<CouponValidateResult> {
+    const { data, error } = await getSupabaseAdminClient().rpc('storefront_quote_coupon', {
+      p_code: payload.code,
+      p_items: payload.items,
+      p_customer_id: customerId ?? null,
+    });
+    const result = couponValidateResultSchema.safeParse(data);
+    if (error || !result.success) throw unavailable();
+    return result.data;
   },
-  async listRedemptions(couponId?: string): Promise<CouponRedemption[]> {
-    const client = getSupabaseAdminClient();
-    let query = client
-      .from('coupon_redemptions')
-      .select('*')
-      .order('redeemed_at', { ascending: false })
-      .limit(200);
-    if (couponId) {
-      query = query.eq('coupon_id', couponId);
-    }
-    const { data, error } = await query;
-    if (!error && Array.isArray(data)) {
-      return data.map((row) => ({
-        id: String(row.id),
-        couponId: row.coupon_id == null ? null : String(row.coupon_id),
-        couponCode: String(row.coupon_code),
-        orderId: String(row.order_id),
-        orderNumber: String(row.order_number),
-        customerId: row.customer_id == null ? null : String(row.customer_id),
-        customerEmail: row.customer_email == null ? null : String(row.customer_email),
-        customerName: row.customer_name == null ? null : String(row.customer_name),
-        discountPaise: Number(row.discount_paise ?? 0),
-        orderTotalPaise: row.order_total_paise == null ? undefined : Number(row.order_total_paise),
-        redeemedAt: String(row.redeemed_at),
-      }));
-    }
-
-    // Fallback to orders table when coupon_redemptions migration has not yet been applied
-    let fallbackQuery = client
-      .from('orders')
-      .select('id, order_number, customer_id, customer_email, customer_name, promo_code, discount_amount, total_amount, created_at')
-      .not('promo_code', 'is', null)
-      .neq('status', 'CANCELLED')
-      .order('created_at', { ascending: false })
-      .limit(200);
-    if (couponId) {
-      const coupon = await client.from('coupons').select('code').eq('id', couponId).maybeSingle();
-      if (coupon.data?.code) {
-        fallbackQuery = fallbackQuery.eq('promo_code', String(coupon.data.code).toUpperCase());
-      }
-    }
-    const fallback = await fallbackQuery;
-    if (fallback.error || !Array.isArray(fallback.data)) throw unavailable();
-    return fallback.data.map((row) => ({
-      id: String(row.id),
-      couponId: couponId ?? null,
-      couponCode: String(row.promo_code || ''),
-      orderId: String(row.id),
-      orderNumber: String(row.order_number || ''),
-      customerId: row.customer_id == null ? null : String(row.customer_id),
-      customerEmail: row.customer_email == null ? null : String(row.customer_email),
-      customerName: row.customer_name == null ? null : String(row.customer_name),
-      discountPaise: Number(row.discount_amount ?? 0),
-      orderTotalPaise: Number(row.total_amount ?? 0),
-      redeemedAt: String(row.created_at || ''),
-    }));
+  async listRedemptions(couponId?: string): Promise<CouponRedemptionReport> {
+    const { data, error } = await getSupabaseAdminClient().rpc('admin_coupon_redemption_report', {
+      p_coupon_id: couponId ?? null,
+    });
+    const result = couponRedemptionReportSchema.safeParse(data);
+    if (error || !result.success) throw unavailable();
+    return result.data;
   },
 };

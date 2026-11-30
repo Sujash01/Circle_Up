@@ -157,37 +157,12 @@ describe('P2 Hardening and Features Unit Suite', () => {
   });
 
   describe('Coupons Consistency (P2-5)', () => {
-    it('validates supported PERCENTAGE and FLAT coupons', async () => {
-      vi.spyOn(couponRepository, 'findByCode').mockResolvedValueOnce({
-        id: 'c-pct',
-        code: 'CIRCLE10',
-        discountType: 'PERCENTAGE',
-        value: 10,
-        minOrderAmount: 50000,
-        usageCount: 0,
-        isActive: true,
-      });
-
-      const result = await couponService.validateCoupon('CIRCLE10', 100000);
-      expect(result.valid).toBe(true);
-      expect(result.discountInPaise).toBe(10000);
-      expect(result.message).toContain('applied successfully');
-    });
-
-    it('rejects unsupported coupon types (FREE_SHIPPING, BOGO) consistently', async () => {
-      vi.spyOn(couponRepository, 'findByCode').mockResolvedValueOnce({
-        id: 'c-free',
-        code: 'FREESHIP',
-        discountType: 'FREE_SHIPPING' as any,
-        value: 0,
-        minOrderAmount: 0,
-        usageCount: 0,
-        isActive: true,
-      });
-
-      const result = await couponService.validateCoupon('FREESHIP', 100000);
-      expect(result.valid).toBe(false);
-      expect(result.message).toContain('not supported at checkout');
+    it('preserves the amount and outcome of the authoritative SQL quote', async () => {
+      const quote = { valid: true, code: 'CIRCLE10', discountInPaise: 10000, message: 'Promo code CIRCLE10 applied.' };
+      const spy = vi.spyOn(couponRepository, 'quote').mockResolvedValueOnce(quote);
+      const payload = { code: 'CIRCLE10', items: [{ serialNumber: 'CU-001', quantity: 1 }] };
+      await expect(couponService.validateCoupon(payload)).resolves.toEqual(quote);
+      expect(spy).toHaveBeenCalledWith(payload, undefined);
     });
   });
 

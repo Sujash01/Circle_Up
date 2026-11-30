@@ -280,7 +280,8 @@ describe('Brand New & Thrifted Collections and Checkout Hardening', () => {
   it('quotes shipping after the server-validated discount in the bag and WhatsApp estimate', async () => {
     vi.spyOn(orderService, 'getRazorpayAvailability').mockResolvedValue({ available: false });
     const validateCoupon = vi.spyOn(storefrontApi, 'validateCoupon').mockResolvedValue({
-      code: 'DROP', valid: true, discountInPaise: 101, message: 'Promo code DROP applied successfully!',
+      code: 'DROP', valid: true, discountInPaise: 101, isEstimate: true,
+      message: 'Estimated discount. Sign in with a verified account to confirm eligibility.',
     });
     saveCartWithTestItem(100100, 'DROP');
     const host = document.createElement('div');
@@ -291,12 +292,13 @@ describe('Brand New & Thrifted Collections and Checkout Hardening', () => {
       ));
       expect(validateCoupon).toHaveBeenCalledWith(
         'DROP',
-        100100,
+        [{ serialNumber: 'BN-001', quantity: 1 }],
         expect.any(AbortSignal),
-        expect.objectContaining({ productIds: ['test-brand-new-1'] }),
+        expect.objectContaining({ accessToken: null }),
       );
       expect(host.textContent).toContain('₹90');
       expect(host.textContent).toContain('₹1,089.99');
+      expect(host.textContent).toContain('Estimated discount (DROP)');
       const enquiry = host.querySelector<HTMLAnchorElement>('a[href^="https://wa.me/"]');
       const destination = enquiry && new URL(enquiry.href);
       expect(destination && `${destination.origin}${destination.pathname}`).toBe('https://wa.me/916280746336');

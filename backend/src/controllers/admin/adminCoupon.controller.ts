@@ -1,5 +1,6 @@
 import type { Request, Response, NextFunction } from 'express';
 import crypto from 'node:crypto';
+import { z } from 'zod';
 import {
   announcementUpdateSchema,
   couponAdminCreateSchema,
@@ -35,9 +36,7 @@ export const adminCouponController = {
   },
   async listRedemptions(req: Request, res: Response, next: NextFunction) {
     try {
-      const couponId = typeof req.query.couponId === 'string' && req.query.couponId.trim()
-        ? req.query.couponId.trim()
-        : undefined;
+      const { couponId } = z.object({ couponId: z.string().uuid().optional() }).strict().parse(req.query);
       return sendSuccess(res, await couponRepository.listRedemptions(couponId));
     } catch (error) { next(error); }
   },
@@ -54,7 +53,7 @@ export const adminCouponController = {
       const input = parseInput(customerCouponIssueSchema, req.body, 'Customer coupon details are invalid.');
       const { data: customer, error } = await getSupabaseAdminClient()
         .from('customers')
-        .select('id, email, name')
+        .select('id, email, full_name')
         .eq('id', input.customerId)
         .maybeSingle();
       if (error || !customer) {
@@ -71,7 +70,7 @@ export const adminCouponController = {
         perCustomerLimit: input.perCustomerLimit,
         expiresAt: input.expiresAt ?? undefined,
         isActive: input.isActive,
-        description: `Customer goodwill coupon for ${String(customer.name || customer.email)}: ${input.issueReason}`,
+        description: `Customer goodwill coupon for ${String(customer.full_name || customer.email)}: ${input.issueReason}`,
         targetTier: 'ALL',
         appliesTo: 'ALL',
         applicableProductIds: [],

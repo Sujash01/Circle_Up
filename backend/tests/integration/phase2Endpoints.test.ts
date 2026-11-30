@@ -1,6 +1,10 @@
 import request from 'supertest';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
+import jwt from 'jsonwebtoken';
+import { env } from '../../src/config/env.js';
+
+const couponQuote = vi.hoisted(() => vi.fn());
 
 const settingsState = vi.hoisted(() => ({
   data: {
@@ -76,13 +80,7 @@ vi.mock('../../src/repositories/coupon.repository.js', () => ({
         publicCoupon,
       ];
     },
-    findByCode: async (code: string) => {
-      const rows: Record<string, any> = {
-        THRIFT10: { code: 'THRIFT10', discountType: 'PERCENTAGE', value: 10, minOrderAmount: 100000, maxDiscountAmount: 50000, isActive: true, usageCount: 0, usageLimit: 1000 },
-        CIRCLE20: { code: 'CIRCLE20', discountType: 'PERCENTAGE', value: 20, minOrderAmount: 150000, maxDiscountAmount: 100000, isActive: true, usageCount: 0, usageLimit: 500 },
-      };
-      return rows[code.toUpperCase()] || null;
-    },
+    quote: couponQuote,
   },
 }));
 vi.mock('../../src/repositories/event.repository.js', () => ({
@@ -234,56 +232,50 @@ describe('Phase 2 API Endpoints', () => {
   });
 
   describe('Coupons API', () => {
-    it('validates launch coupon THRIFT10 with 10% discount on orders >= 100000 paise', async () => {
-      const res = await request(app)
-        .post('/api/coupons/validate')
-        .send({ code: 'THRIFT10', subtotalInPaise: 250000 });
+    const quoteItems = [{ serialNumber: 'CU-001', quantity: 2 }];
 
+    it('returns the authoritative discount for a catalog quote', async () => {
+      couponQuote.mockResolvedValueOnce({ valid: true, code: 'THRIFT10', discountInPaise: 25000, message: 'Applied' });
+      const payload = { code: 'THRIFT10', items: quoteItems };
+      const res = await request(app).post('/api/coupons/validate').send(payload);
       expect(res.status).toBe(200);
-      expect(res.body.success).toBe(true);
-      expect(res.body.data.valid).toBe(true);
-      expect(res.body.data.discountInPaise).toBe(25000); // 10% of 250000 = 25000 paise
-      expect(res.body.data.code).toBe('THRIFT10');
+      expect(res.body.data).toMatchObject({ valid: true, discountInPaise: 25000, code: 'THRIFT10' });
+      expect(couponQuote).toHaveBeenLastCalledWith(payload, undefined);
     });
 
-    it('validates CIRCLE20 with 20% discount on orders >= 150000 paise', async () => {
-      const res = await request(app)
-        .post('/api/coupons/validate')
-        .send({ code: 'CIRCLE20', subtotalInPaise: 200000 });
-
+    it('uses the verified account from the bearer token', async () => {
+      const customerId = '10000000-0000-0000-0000-000000000011';
+      const secret = env.SUPABASE_JWT_SECRET || 'circleup-test-customer-jwt-secret-at-least-32-chars';
+      const token = jwt.sign({ sub: customerId, aud: 'authenticated', email: 'verified@example.test' }, secret);
+      couponQuote.mockResolvedValueOnce({ valid: true, code: 'CARE', discountInPaise: 1000, message: 'Applied' });
+      const payload = { code: 'CARE', items: quoteItems };
+      const res = await request(app).post('/api/coupons/validate').set('Authorization', 'Bearer ' + token).send(payload);
       expect(res.status).toBe(200);
-      expect(res.body.success).toBe(true);
-      expect(res.body.data.valid).toBe(true);
-      expect(res.body.data.discountInPaise).toBe(40000); // 20% of 200000 = 40000 paise
+      expect(couponQuote).toHaveBeenLastCalledWith(payload, customerId);
     });
 
-    it('uses the same integer division as checkout for percentage discounts', async () => {
-      const response = await request(app)
-        .post('/api/coupons/validate')
-        .send({ code: 'THRIFT10', subtotalInPaise: 250009 });
-
-      expect(response.status).toBe(200);
-      expect(response.body.data.discountInPaise).toBe(25000);
+    it('rejects forged customer IDs, client prices, and client subtotals', async () => {
+      couponQuote.mockClear();
+      const response = await request(app).post('/api/coupons/validate').send({
+        code: 'CARE', customerId: '10000000-0000-0000-0000-000000000011',
+        items: [{ serialNumber: 'CU-001', quantity: 2, price: 1 }], subtotalInPaise: 1,
+      });
+      expect(response.status).toBe(400);
+      expect(couponQuote).not.toHaveBeenCalled();
     });
 
-    it('rejects coupon when subtotal is below minimum order requirement', async () => {
-      const res = await request(app)
-        .post('/api/coupons/validate')
-        .send({ code: 'CIRCLE20', subtotalInPaise: 50000 }); // min is 150000
-
+    it('returns the minimum-order rejection without consuming a coupon', async () => {
+      couponQuote.mockResolvedValueOnce({ valid: false, code: 'CIRCLE20', discountInPaise: 0, message: 'Minimum order value' });
+      const res = await request(app).post('/api/coupons/validate').send({ code: 'CIRCLE20', items: quoteItems });
       expect(res.status).toBe(200);
-      expect(res.body.data.valid).toBe(false);
-      expect(res.body.data.message).toContain('minimum bag value');
+      expect(res.body.data).toMatchObject({ valid: false, discountInPaise: 0, message: 'Minimum order value' });
     });
 
-    it('rejects non-existent coupon code gracefully', async () => {
-      const res = await request(app)
-        .post('/api/coupons/validate')
-        .send({ code: 'UNKNOWN_PROMO', subtotalInPaise: 500000 });
-
+    it('returns an invalid result for an unknown coupon', async () => {
+      couponQuote.mockResolvedValueOnce({ valid: false, code: 'UNKNOWN_PROMO', discountInPaise: 0, message: 'Invalid promotional code.' });
+      const res = await request(app).post('/api/coupons/validate').send({ code: 'UNKNOWN_PROMO', items: quoteItems });
       expect(res.status).toBe(200);
-      expect(res.body.data.valid).toBe(false);
-      expect(res.body.data.message).toContain('Invalid or expired promotional code');
+      expect(res.body.data).toMatchObject({ valid: false, discountInPaise: 0 });
     });
   });
 

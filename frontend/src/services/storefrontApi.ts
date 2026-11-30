@@ -3,6 +3,7 @@ import { normalizeApiError } from './apiClient';
 import { couponValidateResultSchema, storefrontSettingsSchema, type StorefrontSettings } from '@circleup/shared';
 import type {
   CouponValidateResult,
+  CouponValidatePayload,
   Order,
   Product,
 } from '@circleup/shared';
@@ -351,17 +352,17 @@ export const storefrontApi = {
    */
   async validateCoupon(
     code: string,
-    subtotalInPaise: number,
+    items: CouponValidatePayload['items'],
     signal?: AbortSignal,
-    context?: { customerId?: string; customerEmail?: string; productIds?: string[] },
+    context?: { accessToken?: string | null },
   ): Promise<CouponValidateResult> {
     const res = await axios.post<{ data: CouponValidateResult }>('/api/coupons/validate', {
       code,
-      subtotalInPaise,
-      ...(context?.customerId ? { customerId: context.customerId } : {}),
-      ...(context?.customerEmail ? { customerEmail: context.customerEmail } : {}),
-      ...(context?.productIds?.length ? { productIds: context.productIds } : {}),
-    }, { signal });
+      items,
+    }, {
+      signal,
+      headers: context?.accessToken ? { Authorization: `Bearer ${context.accessToken}` } : undefined,
+    });
     return couponValidateResultSchema.parse(res.data.data);
   },
 

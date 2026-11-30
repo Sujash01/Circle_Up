@@ -14,11 +14,7 @@ export const couponController = {
   async validate(req: Request, res: Response, next: NextFunction) {
     try {
       const parsed = couponValidatePayloadSchema.parse(req.body);
-      const result = await couponService.validateCoupon(parsed.code, parsed.subtotalInPaise, {
-        customerId: parsed.customerId,
-        customerEmail: parsed.customerEmail,
-        productIds: parsed.productIds,
-      });
+      const result = await couponService.validateCoupon(parsed, req.customer?.id);
       return sendSuccess(res, result);
     } catch (error) {
       next(error);

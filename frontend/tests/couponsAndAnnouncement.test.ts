@@ -75,9 +75,8 @@ describe('Coupons, Customer Compensation & Announcement Bar', () => {
     expect(
       couponValidatePayloadSchema.safeParse({
         code: 'SORRY250',
-        subtotalInPaise: 50000,
-        customerEmail: 'asha@example.com',
-        productIds: ['prod-1'],
+        items: [{ serialNumber: 'CU-001', quantity: 1 }],
+        guestEmail: 'asha@example.com',
       }).success,
     ).toBe(true);
   });
@@ -94,12 +93,12 @@ describe('Coupons, Customer Compensation & Announcement Bar', () => {
     expect(src).toContain('adminApi.updateAnnouncementSettings');
   });
 
-  it('passes customer context and productIds from CartPage to storefrontApi.validateCoupon', () => {
+  it('quotes catalog quantities with bearer authentication and no client price or customer ID', () => {
     const cartSrc = fs.readFileSync(path.join(srcDir, 'features/public/CartPage.tsx'), 'utf8');
     const apiSrc = fs.readFileSync(path.join(srcDir, 'services/storefrontApi.ts'), 'utf8');
-    expect(cartSrc).toContain('customerEmail: effectiveEmail');
-    expect(cartSrc).toContain('productIds: cartProductIds');
+    expect(cartSrc).toContain('serialNumber: getCartItemSerialNumber(item)');
+    expect(cartSrc).toContain('validateCoupon(code, couponItems, controller.signal, { accessToken })');
     expect(apiSrc).toContain("'/api/coupons/validate'");
-    expect(apiSrc).toContain('customerEmail');
+    expect(apiSrc).toContain('Authorization: `Bearer ${context.accessToken}`');
   });
 });

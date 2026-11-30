@@ -709,7 +709,7 @@ export const adminApi = {
 
   async getCouponRedemptions(couponId?: string) {
     try {
-      const res = await adminClient.get<{ data: import('@circleup/shared').CouponRedemption[] }>('/coupons/redemptions', {
+      const res = await adminClient.get<{ data: import('@circleup/shared').CouponRedemptionReport }>('/coupons/redemptions', {
         params: couponId ? { couponId } : undefined,
       });
       return res.data.data;

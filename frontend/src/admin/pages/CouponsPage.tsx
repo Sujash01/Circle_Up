@@ -18,7 +18,7 @@ import {
   formatPrice,
   type AnnouncementUpdate,
   type Coupon,
-  type CouponRedemption,
+  type CouponRedemptionReport,
   type Customer,
 } from '@circleup/shared';
 import { adminApi } from '../services/adminApi';
@@ -28,11 +28,22 @@ type CouponStatus = 'active' | 'scheduled' | 'expired' | 'exhausted' | 'disabled
 type CouponFilter = 'all' | CouponStatus | 'personal';
 type ActiveTab = 'coupons' | 'redemptions' | 'announcement';
 
-function getCouponStatus(coupon: Coupon, now = Date.now()): CouponStatus {
+const emptyRedemptionReport: CouponRedemptionReport = {
+  totals: { total: 0, active: 0, restored: 0, activeDiscountPaise: 0 },
+  coupons: [], redemptions: [], reviews: [],
+};
+const reviewReasons: Record<CouponRedemptionReport['reviews'][number]['reason'], string> = {
+  REDEMPTION_EVIDENCE_MISSING: 'No redemption record',
+  REDEMPTION_EVIDENCE_INCONSISTENT: 'Redemption does not match the order',
+  QUOTA_CONSUMPTION_UNVERIFIED: 'Original quota deduction could not be verified',
+  QUOTA_EVIDENCE_INCONSISTENT: 'Quota counter does not match the redemption history',
+};
+
+function getCouponStatus(coupon: Coupon, now = Date.now(), committed = coupon.usageCount): CouponStatus {
   if (!coupon.isActive) return 'disabled';
   if (coupon.startsAt && Date.parse(coupon.startsAt) > now) return 'scheduled';
   if (coupon.expiresAt && Date.parse(coupon.expiresAt) <= now) return 'expired';
-  if (coupon.usageLimit !== undefined && coupon.usageCount >= coupon.usageLimit) return 'exhausted';
+  if (coupon.usageLimit !== undefined && committed >= coupon.usageLimit) return 'exhausted';
   return 'active';
 }
 
@@ -69,7 +80,8 @@ export default function CouponsPage() {
   const { showToast } = useAdminToast();
   const [activeTab, setActiveTab] = useState<ActiveTab>('coupons');
   const [coupons, setCoupons] = useState<Coupon[]>([]);
-  const [redemptions, setRedemptions] = useState<CouponRedemption[]>([]);
+  const [report, setReport] = useState(emptyRedemptionReport);
+  const { redemptions } = report;
   const [loading, setLoading] = useState(true);
   const [redemptionsLoading, setRedemptionsLoading] = useState(false);
 
@@ -141,7 +153,7 @@ export default function CouponsPage() {
     setRedemptionsLoading(true);
     try {
       const data = await adminApi.getCouponRedemptions(couponId ?? undefined);
-      setRedemptions(data);
+      setReport(data);
     } catch {
       showToast('error', 'Failed to load coupon redemption history');
     } finally {
@@ -187,31 +199,24 @@ export default function CouponsPage() {
     return () => clearTimeout(handle);
   }, [isCustomerModalOpen, customerSearch, searchCustomers]);
 
-  const stats = useMemo(() => {
-    const now = Date.now();
-    const activeCount = coupons.filter((c) => getCouponStatus(c, now) === 'active').length;
-    const personalCount = coupons.filter((c) => Boolean(c.assignedCustomerId || c.assignedCustomerEmail)).length;
-    const totalRedemptions = redemptions.length;
-    const totalDiscountGiven = redemptions.reduce((sum, r) => sum + (r.discountPaise || 0), 0);
-    return { activeCount, personalCount, totalRedemptions, totalDiscountGiven };
-  }, [coupons, redemptions]);
+  const quotaById = useMemo(() => new Map(report.coupons.map((quota) => [quota.couponId, quota])), [report.coupons]);
 
   const publicAdvertisableCoupons = useMemo(() => {
     const now = Date.now();
     return coupons.filter((c) =>
-      getCouponStatus(c, now) === 'active'
+      getCouponStatus(c, now, quotaById.get(c.id)?.committed) === 'active'
       && !c.assignedCustomerId
       && !c.assignedCustomerEmail
       && c.targetTier === 'ALL'
       && c.appliesTo === 'ALL',
     );
-  }, [coupons]);
+  }, [coupons, quotaById]);
 
   const filteredCoupons = useMemo(() => {
     const now = Date.now();
     const q = searchQuery.trim().toLowerCase();
     return coupons.filter((c) => {
-      const status = getCouponStatus(c, now);
+      const status = getCouponStatus(c, now, quotaById.get(c.id)?.committed);
       const isPersonal = Boolean(c.assignedCustomerId || c.assignedCustomerEmail);
       if (statusFilter === 'personal' && !isPersonal) return false;
       if (statusFilter !== 'all' && statusFilter !== 'personal' && status !== statusFilter) return false;
@@ -223,7 +228,7 @@ export default function CouponsPage() {
         || (c.issueReason || '').toLowerCase().includes(q)
       );
     });
-  }, [coupons, searchQuery, statusFilter]);
+  }, [coupons, quotaById, searchQuery, statusFilter]);
 
   const filteredRedemptions = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -260,11 +265,11 @@ export default function CouponsPage() {
     setEditingCoupon(c);
     setFormCode(c.code);
     setFormType(c.discountType);
-    setFormValue(c.discountType === 'FLAT' ? Math.round(c.value / 100) : c.value);
-    setFormMinOrderRupees(Math.round((c.minOrderAmount || 0) / 100));
-    setFormMaxDiscountRupees(c.maxDiscountAmount ? String(Math.round(c.maxDiscountAmount / 100)) : '');
+    setFormValue(c.discountType === 'FLAT' ? c.value / 100 : c.value);
+    setFormMinOrderRupees((c.minOrderAmount || 0) / 100);
+    setFormMaxDiscountRupees(c.maxDiscountAmount === undefined ? '' : String(c.maxDiscountAmount / 100));
     setFormUsageLimit(c.usageLimit ? String(c.usageLimit) : '');
-    setFormPerCustomerLimit(String(c.perCustomerLimit || 1));
+    setFormPerCustomerLimit(c.perCustomerLimit === null ? '' : String(c.perCustomerLimit));
     setFormStartsAt(toDatetimeLocalValue(c.startsAt));
     setFormExpiresAt(toDatetimeLocalValue(c.expiresAt));
     setFormDescription(c.description || '');
@@ -295,19 +300,19 @@ export default function CouponsPage() {
       discountType: formType,
       value: formType === 'FLAT' ? Math.round(formValue * 100) : Math.round(formValue),
       minOrderAmount: Math.max(0, Math.round(formMinOrderRupees * 100)),
-      perCustomerLimit: Math.max(1, Number(formPerCustomerLimit) || 1),
+      perCustomerLimit: formPerCustomerLimit.trim() ? Number(formPerCustomerLimit) : null,
       description: formDescription.trim() || undefined,
       isActive: formIsActive,
       showInHeader: formShowInHeader,
       headerBannerText: formHeaderBannerText.trim() || undefined,
     };
 
-    if (formType === 'PERCENTAGE' && formMaxDiscountRupees.trim()) {
+    if (formMaxDiscountRupees.trim()) {
       payload.maxDiscountAmount = Math.round(Number(formMaxDiscountRupees) * 100);
-    }
+    } else if (editingCoupon) payload.maxDiscountAmount = null;
     if (formUsageLimit.trim()) {
       payload.usageLimit = Number(formUsageLimit);
-    }
+    } else if (editingCoupon) payload.usageLimit = null;
     const startsAtIso = toIsoOrNull(formStartsAt);
     const expiresAtIso = toIsoOrNull(formExpiresAt);
     if (startsAtIso) payload.startsAt = startsAtIso;
@@ -325,7 +330,7 @@ export default function CouponsPage() {
         showToast('success', 'Coupon created');
       }
       setIsModalOpen(false);
-      await loadCoupons();
+      await Promise.all([loadCoupons(), loadRedemptions(selectedCouponFilterId)]);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to save coupon';
       showToast('error', msg);
@@ -489,20 +494,20 @@ export default function CouponsPage() {
       {/* Summary KPI Strip */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <div className="rounded-xl border border-border bg-card p-4 shadow-xs">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-cocoa/60">Active Coupons</p>
-          <p className="mt-1 text-2xl font-bold text-cocoa tabular-nums">{stats.activeCount}</p>
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-cocoa/60">Total Redemptions</p>
+          <p className="mt-1 text-2xl font-bold text-cocoa tabular-nums">{report.totals.total}</p>
         </div>
         <div className="rounded-xl border border-border bg-card p-4 shadow-xs">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-cocoa/60">Customer-Specific</p>
-          <p className="mt-1 text-2xl font-bold text-cocoa tabular-nums">{stats.personalCount}</p>
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-cocoa/60">Active Redemptions</p>
+          <p className="mt-1 text-2xl font-bold text-cocoa tabular-nums">{report.totals.active}</p>
         </div>
         <div className="rounded-xl border border-border bg-card p-4 shadow-xs">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-cocoa/60">Recorded Redemptions</p>
-          <p className="mt-1 text-2xl font-bold text-cocoa tabular-nums">{stats.totalRedemptions}</p>
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-cocoa/60">Restored Redemptions</p>
+          <p className="mt-1 text-2xl font-bold text-cocoa tabular-nums">{report.totals.restored}</p>
         </div>
         <div className="rounded-xl border border-border bg-card p-4 shadow-xs">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-cocoa/60">Total Discounts Given</p>
-          <p className="mt-1 text-2xl font-bold text-cocoa tabular-nums">{formatPrice(stats.totalDiscountGiven)}</p>
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-cocoa/60">Active Redemption Discounts</p>
+          <p className="mt-1 text-2xl font-bold text-cocoa tabular-nums">{formatPrice(report.totals.activeDiscountPaise)}</p>
         </div>
       </div>
 
@@ -609,7 +614,8 @@ export default function CouponsPage() {
                 </thead>
                 <tbody className="divide-y divide-border/70">
                   {filteredCoupons.map((c) => {
-                    const status = getCouponStatus(c);
+                    const quota = quotaById.get(c.id);
+                    const status = getCouponStatus(c, undefined, quota?.committed);
                     const badge = STATUS_BADGE[status];
                     const isPersonal = Boolean(c.assignedCustomerId || c.assignedCustomerEmail);
                     return (
@@ -649,15 +655,16 @@ export default function CouponsPage() {
                           {c.minOrderAmount > 0 && (
                             <p className="text-[11px] text-cocoa/60">Min bag: {formatPrice(c.minOrderAmount)}</p>
                           )}
-                          {c.maxDiscountAmount && c.discountType === 'PERCENTAGE' && (
+                          {c.maxDiscountAmount !== undefined && (
                             <p className="text-[11px] text-cocoa/60">Cap: {formatPrice(c.maxDiscountAmount)}</p>
                           )}
                         </td>
                         <td className="px-4 py-3 align-top tabular-nums">
                           <p className="font-medium text-cocoa">
-                            {c.usageCount} / {c.usageLimit ?? '∞'}
+                            {c.usageLimit === undefined ? 'Unlimited quota' : `${quota?.remaining ?? '—'} remaining`}
                           </p>
-                          <p className="text-[11px] text-cocoa/60">{c.perCustomerLimit} / customer</p>
+                          <p className="text-[11px] text-cocoa/60">{quota?.active ?? 0} active · {quota?.restored ?? 0} restored</p>
+                          <p className="text-[11px] text-cocoa/60">{c.perCustomerLimit ?? 'Unlimited'} / customer</p>
                         </td>
                         <td className="px-4 py-3 align-top text-[11px] text-cocoa/75">
                           {c.startsAt && (
@@ -720,6 +727,21 @@ export default function CouponsPage() {
       {/* TAB 2: REDEMPTION HISTORY */}
       {activeTab === 'redemptions' && (
         <div className="space-y-3">
+          {report.reviews.length > 0 && (
+            <section className="rounded-xl border border-border bg-card p-4 text-xs shadow-xs">
+              <h2 className="mb-2 text-sm font-bold text-cocoa">Manual quota reconciliation</h2>
+              <ul className="space-y-2">
+                {report.reviews.map((review) => (
+                  <li key={review.orderId} className="flex flex-wrap gap-x-3 gap-y-1 text-cocoa/75">
+                    <span className="font-mono font-semibold">{review.orderNumber}</span>
+                    <span className="font-mono">{review.couponCode}</span>
+                    <span>{reviewReasons[review.reason]}</span>
+                    <span>{new Date(review.createdAt).toLocaleDateString('en-IN')}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           {selectedCouponForFilter && (
             <div className="flex items-center justify-between rounded-lg border border-primary/20 bg-primary/5 px-3 py-2 text-xs">
               <span>
@@ -756,6 +778,7 @@ export default function CouponsPage() {
                     <th className="px-4 py-3 font-semibold">Coupon</th>
                     <th className="px-4 py-3 font-semibold">Order</th>
                     <th className="px-4 py-3 font-semibold">Customer</th>
+                    <th className="px-4 py-3 font-semibold">Redemption Status</th>
                     <th className="px-4 py-3 text-right font-semibold">Discount</th>
                     <th className="px-4 py-3 text-right font-semibold">Order Total</th>
                   </tr>
@@ -780,12 +803,22 @@ export default function CouponsPage() {
                       <td className="px-4 py-3">
                         <p className="font-medium text-cocoa">{r.customerName || 'Guest Customer'}</p>
                         {r.customerEmail && <p className="text-[11px] text-cocoa/60">{r.customerEmail}</p>}
+                        <p className="text-[11px] text-cocoa/60">Uses counted toward customer limit: {r.customerActiveUsage}</p>
+                      </td>
+                      <td className="px-4 py-3 text-cocoa">
+                        <p className="font-semibold">{r.redemptionStatus === 'RESTORED' ? 'Restored' : 'Active'}</p>
+                        {r.restoredAt && (
+                          <p className="text-[11px] text-cocoa/60">
+                            {new Date(r.restoredAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}
+                            {' · '}{r.restorationReason === 'RESERVATION_EXPIRED' ? 'Reservation expired' : 'Unpaid cancellation'}
+                          </p>
+                        )}
                       </td>
                       <td className="px-4 py-3 text-right font-semibold text-emerald-700 tabular-nums">
-                        −{formatPrice(r.discountPaise)}
+                        {r.discountPaise == null ? '—' : `−${formatPrice(r.discountPaise)}`}
                       </td>
                       <td className="px-4 py-3 text-right font-semibold text-cocoa tabular-nums">
-                        {r.orderTotalPaise !== undefined ? formatPrice(r.orderTotalPaise) : '—'}
+                        {r.orderTotalPaise == null ? '—' : formatPrice(r.orderTotalPaise)}
                       </td>
                     </tr>
                   ))}
@@ -992,6 +1025,7 @@ export default function CouponsPage() {
                     type="number"
                     required
                     min={1}
+                    step={formType === 'PERCENTAGE' ? 1 : 0.01}
                     max={formType === 'PERCENTAGE' ? 100 : undefined}
                     value={formValue}
                     onChange={(e) => setFormValue(Number(e.target.value))}
@@ -1003,6 +1037,7 @@ export default function CouponsPage() {
                   <input
                     type="number"
                     min={0}
+                    step="0.01"
                     value={formMinOrderRupees}
                     onChange={(e) => setFormMinOrderRupees(Number(e.target.value))}
                     className="w-full rounded-lg border border-border bg-background px-3 py-2 text-xs text-cocoa focus:border-primary focus:outline-none"
@@ -1012,12 +1047,12 @@ export default function CouponsPage() {
                   <label className="block text-xs font-semibold text-cocoa mb-1">Max Cap (₹)</label>
                   <input
                     type="number"
-                    min={1}
-                    disabled={formType !== 'PERCENTAGE'}
+                    min={0}
+                    step="0.01"
                     value={formMaxDiscountRupees}
                     onChange={(e) => setFormMaxDiscountRupees(e.target.value)}
-                    placeholder={formType === 'PERCENTAGE' ? 'Optional' : 'N/A'}
-                    className="w-full rounded-lg border border-border bg-background px-3 py-2 text-xs text-cocoa disabled:opacity-50 focus:border-primary focus:outline-none"
+                    placeholder="Optional"
+                    className="w-full rounded-lg border border-border bg-background px-3 py-2 text-xs text-cocoa focus:border-primary focus:outline-none"
                   />
                 </div>
               </div>
@@ -1039,9 +1074,9 @@ export default function CouponsPage() {
                   <input
                     type="number"
                     min={1}
-                    required
                     value={formPerCustomerLimit}
                     onChange={(e) => setFormPerCustomerLimit(e.target.value)}
+                    placeholder="Unlimited"
                     className="w-full rounded-lg border border-border bg-background px-3 py-2 text-xs text-cocoa focus:border-primary focus:outline-none"
                   />
                 </div>

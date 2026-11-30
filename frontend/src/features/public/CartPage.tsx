@@ -1,5 +1,5 @@
 import { ArrowRight, Check, CheckCircle2, Copy, Minus, Package, Plus, Trash2, X } from 'lucide-react';
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 import type { RootState } from '@/app/store';
@@ -12,7 +12,7 @@ import { useStorefrontSettings } from '@/services/storefrontSettingsService';
 import { getCheckoutErrorMessage, getCheckoutPaymentLabel, orderService } from '@/services/orderService';
 import { storefrontApi } from '@/services/storefrontApi';
 
-import { CHECKOUT_SHIPPING, checkoutDeliverySchema, formatPrice } from '@circleup/shared';
+import { CHECKOUT_SHIPPING, checkoutDeliverySchema, formatPrice, type CouponValidatePayload } from '@circleup/shared';
 
 type RazorpayCheckout = new (options: unknown) => {
   open(): void;
@@ -100,7 +100,10 @@ export function CartPage() {
     automaticCodes: string[];
     appliedCode?: string;
     subtotal: number;
+    items: CouponValidatePayload['items'];
+    accessToken: string | null;
     discount: number;
+    isEstimate?: boolean;
     message: string;
   }>();
   const [customerNote, setCustomerNote] = useState('');
@@ -126,11 +129,17 @@ export function CartPage() {
   });
 
   const authUser = useSelector((state: RootState) => state.auth.user);
+  const accessToken = useSelector((state: RootState) => state.auth.accessToken);
+  const couponItems = useMemo(() => cart.items.map((item) => ({
+    serialNumber: getCartItemSerialNumber(item),
+    quantity: item.quantity,
+  })), [cart.items]);
   const { automaticCodes, whatsappNumber } = useStorefrontSettings();
   const manualCode = cart.promoCode;
   const { subtotal, itemCount } = bagTotals;
   const currentPromo = itemCount > 0 && promoPreview && promoPreview.requestedCode === manualCode
     && (manualCode || promoPreview.automaticCodes === automaticCodes) && promoPreview.subtotal === subtotal
+    && promoPreview.items === couponItems && promoPreview.accessToken === accessToken
     ? promoPreview : undefined;
   const appliedCode = currentPromo?.appliedCode;
   const totals = currentPromo?.discount
@@ -142,30 +151,21 @@ export function CartPage() {
   const checkoutDialogRef = useRef<HTMLDialogElement>(null);
   const checkoutTitleRef = useRef<HTMLHeadingElement>(null);
 
-  const checkoutEmail = formData.email.trim();
-  const authUserId = authUser?.id;
-  const authUserEmail = authUser?.email;
-  const cartProductIds = cart.items.map((item) => item.productId).filter(Boolean);
-
   useEffect(() => {
     if (itemCount === 0 || (!manualCode && automaticCodes.length === 0)) return;
     const controller = new AbortController();
-    const inputs = { requestedCode: manualCode, automaticCodes, subtotal };
-    const effectiveEmail = checkoutEmail || authUserEmail || undefined;
+    const inputs = { requestedCode: manualCode, automaticCodes, subtotal, items: couponItems, accessToken };
     const validate = async () => {
       try {
         for (const code of manualCode ? [manualCode] : automaticCodes) {
-          const result = await storefrontApi.validateCoupon(code, subtotal, controller.signal, {
-            customerId: authUserId,
-            customerEmail: effectiveEmail,
-            productIds: cartProductIds,
-          });
+          const result = await storefrontApi.validateCoupon(code, couponItems, controller.signal, { accessToken });
           if (controller.signal.aborted) return;
           if (result.valid || manualCode) {
             setPromoPreview({
               ...inputs,
               appliedCode: result.valid ? result.code : undefined,
               discount: result.valid ? result.discountInPaise : 0,
+              isEstimate: result.isEstimate,
               message: result.message,
             });
             return;
@@ -180,7 +180,7 @@ export function CartPage() {
     };
     void validate();
     return () => controller.abort();
-  }, [manualCode, automaticCodes, subtotal, itemCount, authUserId, authUserEmail, checkoutEmail, cartProductIds.join(',')]);
+  }, [manualCode, automaticCodes, subtotal, itemCount, couponItems, accessToken]);
 
   useEffect(() => {
     document.title = 'Shopping Bag — CircleUp';
@@ -702,7 +702,7 @@ export function CartPage() {
             </div>
             {totals.discount > 0 && (
               <div className="flex justify-between text-primary">
-                <span>Discount ({totals.discountLabel})</span>
+                <span>{currentPromo?.isEstimate ? 'Estimated discount' : 'Discount'} ({totals.discountLabel})</span>
                 <span className="tabular-nums font-medium">-{formatPrice(totals.discount)}</span>
               </div>
             )}

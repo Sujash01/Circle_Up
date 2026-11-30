@@ -47,8 +47,9 @@ const db = vi.hoisted(() => {
 vi.mock('@supabase/supabase-js', () => ({ createClient: () => ({ from: db.from }) }));
 
 import { env } from '../../src/config/env.js';
-import { ConflictError, ServiceUnavailableError } from '../../src/errors/AppError.js';
+import { BadRequestError, ConflictError, ServiceUnavailableError } from '../../src/errors/AppError.js';
 import { couponRepository } from '../../src/repositories/coupon.repository.js';
+import { couponAdminUpdateSchema } from '@circleup/shared';
 import { resetSupabaseClientForTesting } from '../../src/services/supabase.service.js';
 
 const oldConfig = { url: env.SUPABASE_URL, key: env.SUPABASE_SERVICE_ROLE_KEY };
@@ -91,5 +92,23 @@ describe('Supabase coupon repository', () => {
   it('reports duplicate codes as conflicts', async () => {
     db.fail({ message: 'duplicate', code: '23505' });
     await expect(couponRepository.create({ code: 'NEW10', discountType: 'PERCENTAGE', value: 10 })).rejects.toBeInstanceOf(ConflictError);
+  });
+
+  it('returns a validation error when a partial edit violates database coupon constraints', async () => {
+    db.fail({ message: 'schedule constraint', code: '23514' });
+    await expect(couponRepository.update('SAVE10', { expiresAt: '2026-12-01T00:00:00.000Z' }))
+      .rejects.toBeInstanceOf(BadRequestError);
+  });
+
+  it('clears limits and caps only when the admin explicitly submits null', async () => {
+    const created = await couponRepository.create({
+      code: 'LIMITED', discountType: 'PERCENTAGE', value: 10, usageLimit: 5, maxDiscountAmount: 2500,
+    });
+    await couponRepository.update(created.id, couponAdminUpdateSchema.parse({ description: 'Keep existing limits' }));
+    expect(db.rows[0]).toMatchObject({ usage_limit: 5, per_customer_limit: 1, max_discount_paise: 2500 });
+    await couponRepository.update(created.id, couponAdminUpdateSchema.parse({
+      usageLimit: null, perCustomerLimit: null, maxDiscountAmount: null,
+    }));
+    expect(db.rows[0]).toMatchObject({ usage_limit: null, per_customer_limit: null, max_discount_paise: null });
   });
 });

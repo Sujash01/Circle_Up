@@ -17,10 +17,11 @@ export const couponSchema = z.object({
   expiresAt: z.string().optional(),
   isActive: z.boolean().default(true),
   description: z.string().optional(),
-  perCustomerLimit: z.number().int().positive().default(1),
+  perCustomerLimit: z.number().int().positive().nullable().default(1),
   targetTier: z.enum(['ALL', 'VIP', 'REGULAR', 'NEW', 'COMMUNITY']).default('ALL'),
   appliesTo: z.enum(['ALL', 'SPECIFIC_PRODUCTS', 'SPECIFIC_COLLECTIONS']).default('ALL'),
   applicableProductIds: z.array(z.string()).default([]),
+  applicableCollectionIds: z.array(z.string().uuid()).default([]),
   canCombineWithOrderDiscounts: z.boolean().default(false),
   canCombineWithShippingDiscounts: z.boolean().default(false),
   showInHeader: z.boolean().default(false),
@@ -48,16 +49,17 @@ const couponAdminFieldsSchema = z.object({
   discountType: couponTypeSchema,
   value: z.number().int().nonnegative(),
   minOrderAmount: moneyPaiseSchema.default(0),
-  maxDiscountAmount: moneyPaiseSchema.optional(),
-  usageLimit: z.number().int().positive().optional(),
-  perCustomerLimit: z.number().int().positive().default(1),
+  maxDiscountAmount: moneyPaiseSchema.nullable().optional(),
+  usageLimit: z.number().int().positive().max(2147483647).nullable().optional(),
+  perCustomerLimit: z.number().int().positive().max(2147483647).nullable().default(1),
   startsAt: z.string().datetime().nullable().optional(),
   expiresAt: z.string().datetime().nullable().optional(),
   isActive: z.boolean().default(true),
   description: z.string().max(2000).optional(),
   targetTier: z.enum(['ALL', 'VIP', 'REGULAR', 'NEW', 'COMMUNITY']).default('ALL'),
   appliesTo: z.enum(['ALL', 'SPECIFIC_PRODUCTS', 'SPECIFIC_COLLECTIONS']).default('ALL'),
-  applicableProductIds: z.array(z.string()).default([]),
+  applicableProductIds: z.array(z.string().uuid()).default([]),
+  applicableCollectionIds: z.array(z.string().uuid()).default([]),
   canCombineWithOrderDiscounts: z.boolean().default(false),
   canCombineWithShippingDiscounts: z.boolean().default(false),
   showInHeader: z.boolean().default(false), headerBannerText: z.string().optional(),
@@ -75,14 +77,12 @@ function normalizeCouponAliases(value: unknown): unknown {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
   const input = value as Record<string, unknown>;
   const output = { ...input };
-  output.discountType ??= input.type;
-  output.value ??= input.discountValue;
-  output.minOrderAmount ??= input.minCartSubtotal;
-  output.maxDiscountAmount ??= input.maxDiscount;
-  delete output.type;
-  delete output.discountValue;
-  delete output.minCartSubtotal;
-  delete output.maxDiscount;
+  for (const [field, alias] of Object.entries({
+    discountType: 'type', value: 'discountValue', minOrderAmount: 'minCartSubtotal', maxDiscountAmount: 'maxDiscount',
+  })) {
+    if (output[field] === undefined && input[alias] !== undefined) output[field] = input[alias];
+    delete output[alias];
+  }
   if (typeof output.discountType === 'string') {
     const type = output.discountType.toUpperCase();
     output.discountType = type === 'FIXED' || type === 'FLAT_AMOUNT' ? 'FLAT' : type;
@@ -160,25 +160,58 @@ export const couponRedemptionSchema = z.object({
   customerId: z.string().nullable().optional(),
   customerEmail: z.string().nullable().optional(),
   customerName: z.string().nullable().optional(),
-  discountPaise: z.number().int().nonnegative(),
-  orderTotalPaise: z.number().int().nonnegative().optional(),
+  discountPaise: moneyPaiseSchema.nullable(),
+  orderTotalPaise: moneyPaiseSchema.nullable().optional(),
   redeemedAt: z.string(),
+  redemptionStatus: z.enum(['ACTIVE', 'RESTORED']),
+  restoredAt: z.string().nullable(),
+  restorationReason: z.enum(['UNPAID_CANCELLATION', 'RESERVATION_EXPIRED']).nullable(),
+  customerActiveUsage: z.number().int().nonnegative(),
 });
 export type CouponRedemption = z.infer<typeof couponRedemptionSchema>;
 
-export const couponValidatePayloadSchema = z.object({
-  code: z.string().min(1).trim(),
-  subtotalInPaise: moneyPaiseSchema,
-  customerId: z.string().uuid().optional(),
-  customerEmail: z.string().trim().email().optional(),
-  productIds: z.array(z.string().min(1)).optional(),
+const redemptionCountsSchema = z.object({
+  total: z.number().int().nonnegative(),
+  active: z.number().int().nonnegative(),
+  restored: z.number().int().nonnegative(),
 });
+
+export const couponRedemptionReportSchema = z.object({
+  totals: redemptionCountsSchema.extend({ activeDiscountPaise: moneyPaiseSchema }),
+  coupons: z.array(redemptionCountsSchema.extend({
+    couponId: z.string().uuid(),
+    committed: z.number().int().nonnegative(),
+    remaining: z.number().int().nonnegative().nullable(),
+  })),
+  redemptions: z.array(couponRedemptionSchema),
+  reviews: z.array(z.object({
+    orderId: z.string().uuid(),
+    orderNumber: z.string(),
+    couponCode: z.string(),
+    reason: z.enum([
+      'REDEMPTION_EVIDENCE_MISSING', 'REDEMPTION_EVIDENCE_INCONSISTENT',
+      'QUOTA_CONSUMPTION_UNVERIFIED', 'QUOTA_EVIDENCE_INCONSISTENT',
+    ]),
+    createdAt: z.string(),
+  })),
+});
+export type CouponRedemptionReport = z.infer<typeof couponRedemptionReportSchema>;
+
+export const couponValidatePayloadSchema = z.object({
+  code: z.string().trim().min(1).max(30),
+  items: z.array(z.object({
+    serialNumber: z.string().trim().regex(/^[A-Za-z0-9_-]{1,64}$/),
+    quantity: z.number().int().min(1).max(10),
+  }).strict()).min(1).max(20),
+  guestEmail: z.string().trim().email().max(254).optional(),
+}).strict();
 export type CouponValidatePayload = z.infer<typeof couponValidatePayloadSchema>;
 
 export const couponValidateResultSchema = z.object({
   valid: z.boolean(),
   code: z.string(),
   discountInPaise: moneyPaiseSchema,
+  isEstimate: z.boolean().optional(),
   message: z.string(),
 });
 export type CouponValidateResult = z.infer<typeof couponValidateResultSchema>;
