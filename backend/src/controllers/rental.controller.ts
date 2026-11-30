@@ -1,6 +1,6 @@
 import type { Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
-import { moneyPaiseSchema } from '@circleup/shared';
+import { moneyPaiseSchema, rentalPhoneSchema } from '@circleup/shared';
 import { rentalRepository } from '../repositories/rental.repository.js';
 import { sendCreated, sendSuccess } from '../utils/apiResponse.js';
 import { BadRequestError } from '../errors/AppError.js';
@@ -11,8 +11,7 @@ export const rentalBookingRequestSchema = z.object({
   rentalProductName: z.string().optional(),
   customerName: z.string().trim().min(2, 'Name is required').max(100),
   customerEmail: z.string().trim().email().optional(),
-  customerPhone: z.string().trim().regex(/^\+?[\d ()-]{8,20}$/)
-    .transform((value) => value.replace(/[ ()-]/g, '')).pipe(z.string().regex(/^\+?\d{8,15}$/)),
+  customerPhone: rentalPhoneSchema,
   size: z.string().trim().min(1).max(80).default('Free Size'),
   startDate: z.string().date(),
   endDate: z.string().date(),
@@ -48,7 +47,7 @@ export const rentalController = {
       const booking = await rentalRepository.submitBooking({ ...parsed, catalogId: id.data });
       return sendCreated(res, {
         id: booking.id,
-        rentalProductId: booking.rentalCatalogId,
+        rentalProductId: booking.rentalCatalogId ?? booking.productId,
         rentalProductName: booking.productName,
         size: booking.size,
         startDate: booking.startDate,

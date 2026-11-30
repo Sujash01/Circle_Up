@@ -71,6 +71,7 @@ export default function RentalsEventsPage() {
           break;
         case 'bookings': {
           const result = await adminApi.getRentalBookings(bookingPage);
+          if (request !== dataRequest.current) break;
           setBookings(result.data);
           setBookingPages(result.meta.totalPages);
           break;

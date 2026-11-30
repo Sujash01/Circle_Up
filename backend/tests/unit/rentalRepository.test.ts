@@ -199,7 +199,7 @@ describe('rentalRepository', () => {
     };
     supabaseState.from.mockImplementation((table: string) =>
       table === 'rental_bookings'
-        ? { select: () => ({ in: () => ({ gte: () => ({ lte: async () => ({ data: [], error: null }) }) }) }) }
+        ? { select: () => ({ in: () => ({ gte: async () => ({ data: [], error: null }) }) }) }
         : chain,
     );
 
@@ -217,8 +217,7 @@ describe('rentalRepository', () => {
       if (table === 'rental_catalog_items') {
         return {
           select: () => ({
-            order: () => ({
-              eq: async () => ({
+            order: async () => ({
                 data: [
                   {
                     id: 'rc-1',
@@ -237,7 +236,6 @@ describe('rentalRepository', () => {
                   },
                 ],
                 error: null,
-              }),
             }),
           }),
         };
@@ -275,14 +273,12 @@ describe('rentalRepository', () => {
       return {
         select: () => ({
           in: () => ({
-            gte: () => ({
-              lte: async () => ({
+            gte: async () => ({
                 data: [
                   { rental_catalog_id: 'rc-1', product_id: null, start_date: d1, end_date: d2 },
                   { rental_catalog_id: null, product_id: 'prod-rent-1', start_date: d1, end_date: d2 },
                 ],
                 error: null,
-              }),
             }),
           }),
         }),

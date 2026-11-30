@@ -1,4 +1,4 @@
-import { adminRentalBookingSchema, type RentalBookingStatus, type RentalCatalogItem } from '@circleup/shared';
+import { adminRentalBookingSchema, rentalBusinessDate, type RentalBookingStatus, type RentalCatalogItem, type RentalDateRange } from '@circleup/shared';
 import { BadRequestError, ConflictError, NotFoundError, ServiceUnavailableError } from '../errors/AppError.js';
 import { getSupabaseServiceClient } from '../services/supabase.service.js';
 
@@ -6,6 +6,7 @@ export interface RentalRecord extends RentalCatalogItem {
   createdAt?: string;
   updatedAt?: string;
   unavailableDates?: string[];
+  unavailableRanges?: RentalDateRange[];
   images?: string[];
   sizes?: string[];
   categoryCode?: string;
@@ -139,19 +140,23 @@ function bookingFailure(error: { code?: string }): never {
 async function withAvailability(records: RentalRecord[]): Promise<RentalRecord[]> {
   if (!records.length) return records;
   const now = new Date();
-  const today = now.toISOString().slice(0, 10);
-  const horizon = new Date(now.getTime() + 365 * 86_400_000).toISOString().slice(0, 10);
+  const today = rentalBusinessDate(now);
+  const horizon = rentalBusinessDate(new Date(now.getTime() + 365 * 86_400_000));
   const { data, error } = await getSupabaseServiceClient().from('rental_bookings')
     .select('rental_catalog_id,product_id,start_date,end_date').in('status', ['CONFIRMED', 'ACTIVE'])
-    .gte('end_date', today).lte('start_date', horizon);
+    .gte('end_date', today);
   if (error) databaseFailure(error);
   const dates = new Map<string, Set<string>>();
+  const ranges = new Map<string, RentalDateRange[]>();
   for (const row of data || []) {
     const targetIds = [row.rental_catalog_id, row.product_id].filter((id): id is string => Boolean(id));
     if (targetIds.length === 0) continue;
     const start = Math.max(Date.parse(today), Date.parse(row.start_date));
     const end = Math.min(Date.parse(horizon), Date.parse(row.end_date));
     for (const targetId of targetIds) {
+      const booked = ranges.get(targetId) ?? [];
+      booked.push({ startDate: row.start_date, endDate: row.end_date });
+      ranges.set(targetId, booked);
       const blocked = dates.get(targetId) ?? new Set<string>();
       for (let day = start; day <= end; day += 86_400_000) {
         blocked.add(new Date(day).toISOString().slice(0, 10));
@@ -159,16 +164,18 @@ async function withAvailability(records: RentalRecord[]): Promise<RentalRecord[]
       dates.set(targetId, blocked);
     }
   }
-  return records.map((record) => ({ ...record, unavailableDates: [...(dates.get(record.id ?? '') ?? [])].sort() }));
+  return records.map((record) => ({
+    ...record,
+    unavailableDates: [...(dates.get(record.id ?? '') ?? [])].sort(),
+    unavailableRanges: ranges.get(record.id ?? '') ?? [],
+  }));
 }
 
 export const rentalRepository = {
   async list(publicOnly = false): Promise<RentalRecord[]> {
     try {
       const client = getSupabaseServiceClient();
-      let query = client.from('rental_catalog_items').select('*').order('created_at', { ascending: false });
-      if (publicOnly) query = query.eq('is_available', true);
-      const { data, error } = await query;
+      const { data, error } = await client.from('rental_catalog_items').select('*').order('created_at', { ascending: false });
       if (error) databaseFailure(error);
       const catalogRecords = (data || []).map((row) => mapRental(row as Record<string, unknown>));
 
@@ -176,7 +183,7 @@ export const rentalRepository = {
         return catalogRecords;
       }
 
-      const merged = [...catalogRecords];
+      const merged = catalogRecords.filter((record) => record.isAvailable);
       const seenIds = new Set(catalogRecords.map((r) => r.id));
       const seenSlugs = new Set(catalogRecords.map((r) => r.slug.toLowerCase()));
 
@@ -185,7 +192,7 @@ export const rentalRepository = {
         .select('*')
         .in('status', [...PUBLIC_RENTAL_PRODUCT_STATUSES])
         .gt('stock', 0)
-        .or('category.eq.rentals,status.eq.RENT,product_type.eq.Rental')
+        .or('category.eq.rentals,categories.cs.{rentals},status.eq.RENT,product_type.eq.Rental')
         .order('created_at', { ascending: false });
 
       if (!productError && Array.isArray(productRows)) {
@@ -208,7 +215,7 @@ export const rentalRepository = {
       const client = getSupabaseServiceClient();
       const isId = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(identifier);
       const lookupValue = isId ? identifier : identifier.trim().toLowerCase();
-      const { data, error } = await client.from('rental_catalog_items').select('*').eq(isId ? 'id' : 'slug', lookupValue).eq('is_available', true).maybeSingle();
+      const { data, error } = await client.from('rental_catalog_items').select('*').eq(isId ? 'id' : 'slug', lookupValue).maybeSingle();
       if (error) databaseFailure(error);
       if (data) {
         const [record] = await withAvailability([mapRental(data)]);
@@ -295,25 +302,7 @@ export const rentalRepository = {
       p_notes: input.notes ?? null,
     };
     const { data, error } = await client.rpc('submit_rental_booking', rpcPayload);
-    if (!error) return mapBooking(data);
-
-    if (error.code === 'P0002') {
-      const { data: productData } = await client
-        .from('products')
-        .select('*')
-        .eq('id', input.catalogId)
-        .maybeSingle();
-      if (productData && isQualifyingProductRental(productData as Record<string, unknown>)) {
-        const mapped = mapProductToRental(productData as Record<string, unknown>);
-        await client.from('rental_catalog_items').upsert({
-          id: mapped.id,
-          ...toRow(mapped),
-        }, { onConflict: 'id' });
-        const retry = await client.rpc('submit_rental_booking', rpcPayload);
-        if (retry.error) bookingFailure(retry.error);
-        return mapBooking(retry.data);
-      }
-    }
-    bookingFailure(error);
+    if (error) bookingFailure(error);
+    return mapBooking(data);
   },
 };

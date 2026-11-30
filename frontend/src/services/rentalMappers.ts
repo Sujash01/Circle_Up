@@ -1,4 +1,4 @@
-import { moneyPaiseSchema } from '@circleup/shared';
+import { moneyPaiseSchema, rentalDateRangeSchema } from '@circleup/shared';
 import type { RentalProduct } from '@/types/storefront';
 
 export function mapApiRentalToProduct(raw: unknown): RentalProduct {
@@ -44,6 +44,7 @@ export function mapApiRentalToProduct(raw: unknown): RentalProduct {
     unavailableDates: Array.isArray(item.unavailableDates)
       ? item.unavailableDates.map(String)
       : [],
+    unavailableRanges: rentalDateRangeSchema.array().catch([]).parse(item.unavailableRanges),
     terms: Array.isArray(item.terms)
       ? item.terms.map(String)
       : ['Dry-cleaned & steamed before dispatch', 'Return in prepaid protective garment bag'],

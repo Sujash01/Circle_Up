@@ -5,6 +5,8 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { storefrontApi } from '../src/services/storefrontApi';
 import { ApiClientError } from '../src/services/apiClient';
 import { rentalService } from '../src/services/rentalService';
+import { mapApiRentalToProduct } from '../src/services/rentalMappers';
+import { rentalBusinessDate } from '@circleup/shared';
 import { RentalsPage } from '../src/features/public/RentalsPage';
 import { RentalDetailPage } from '../src/features/public/RentalDetailPage';
 
@@ -35,6 +37,24 @@ const sampleApiRental = {
 };
 
 describe('Rental Rail & Rental Detail UX', () => {
+  it('quotes inclusive dates, exact package paise, and blocks server ranges outside the displayed calendar', () => {
+    const product = mapApiRentalToProduct({
+      ...sampleApiRental, rentalPrice3Days: 4321, rentalPrice7Days: 9123, securityDeposit: 2345,
+      unavailableRanges: [{ startDate: '2099-03-07', endDate: '2099-03-10' }],
+    });
+    expect(rentalBusinessDate(new Date('2026-11-29T18:30:00Z'))).toBe('2026-11-30');
+    expect(rentalService.evaluateQuote(product, '2099-02-30', '2099-03-03').valid).toBe(false);
+    expect(rentalService.evaluateQuote(product, '2099-02-26', '2099-03-04')).toMatchObject({
+      valid: true, durationDays: 7, estimatedRentalFee: 9123, estimatedTotal: 11468,
+    });
+    expect(rentalService.evaluateQuote(product, '2099-03-03', '2099-03-06')).toMatchObject({
+      valid: true, durationDays: 4, estimatedRentalFee: 5760, estimatedTotal: 8105,
+    });
+    expect(rentalService.evaluateQuote(product, '2099-03-05', '2099-03-07')).toMatchObject({
+      valid: false, conflictingDates: ['2099-03-07'],
+    });
+    expect(rentalService.evaluateQuote(product, '2099-03-01', '2099-05-01').durationDays).toBe(62);
+  });
   beforeEach(() => {
     vi.restoreAllMocks();
     window.localStorage.clear();

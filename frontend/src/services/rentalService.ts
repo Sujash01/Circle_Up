@@ -1,5 +1,7 @@
 import { RENTAL_PRODUCTS } from '@/data/rentalProducts';
+import { rentalBusinessDate } from '@circleup/shared';
 import { storefrontApi } from './storefrontApi';
+import { ApiClientError } from './apiClient';
 import type { RentalProduct, SimulatedRentalRequest } from '@/types/storefront';
 import { readStorage, writeStorage } from './storage';
 
@@ -7,25 +9,8 @@ const RENTAL_REQUESTS_KEY = 'circleup_rental_requests_v1';
 
 function parseIsoDay(dayStr: string): Date | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dayStr)) return null;
-  const [y, m, d] = dayStr.split('-').map(Number);
-  if (!y || !m || !d) return null;
-  return new Date(Date.UTC(y, m - 1, d));
-}
-
-function expandDateKeys(startDate: string, endDate: string): string[] {
-  const start = parseIsoDay(startDate);
-  const end = parseIsoDay(endDate);
-  if (!start || !end || end < start) return [];
-
-  const keys: string[] = [];
-  const cursor = new Date(start);
-  let guard = 0;
-  while (cursor <= end && guard < 60) {
-    keys.push(cursor.toISOString().slice(0, 10));
-    cursor.setUTCDate(cursor.getUTCDate() + 1);
-    guard += 1;
-  }
-  return keys;
+  const date = new Date(`${dayStr}T00:00:00Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === dayStr ? date : null;
 }
 
 export interface RentalQuoteResult {
@@ -58,22 +43,6 @@ export const rentalService = {
     return Array.isArray(data) ? data : [];
   },
 
-  getBlockedDatesForProduct(
-    product: RentalProduct,
-    requestsOverride?: SimulatedRentalRequest[],
-  ): Set<string> {
-    const blocked = new Set(product.unavailableDates);
-    const localRequests = (requestsOverride ?? this.loadSubmittedRequests()).filter(
-      (req) => req.rentalProductId === product.id,
-    );
-    for (const req of localRequests) {
-      for (const day of expandDateKeys(req.startDate, req.endDate)) {
-        blocked.add(day);
-      }
-    }
-    return blocked;
-  },
-
   evaluateQuote(
     product: RentalProduct,
     startDate: string,
@@ -82,7 +51,7 @@ export const rentalService = {
   ): RentalQuoteResult {
     const start = parseIsoDay(startDate);
     const end = parseIsoDay(endDate);
-    const todayIso = new Date().toISOString().slice(0, 10);
+    const todayIso = rentalBusinessDate();
 
     if (!start || !end) {
       return {
@@ -120,8 +89,7 @@ export const rentalService = {
       };
     }
 
-    const days = expandDateKeys(startDate, endDate);
-    const durationDays = days.length;
+    const durationDays = (end.getTime() - start.getTime()) / 86_400_000 + 1;
 
     if (durationDays < product.minDays) {
       return {
@@ -148,7 +116,10 @@ export const rentalService = {
     }
 
     const blocked = blockedOverride ?? new Set(product.unavailableDates);
-    const conflictingDates = days.filter((d) => blocked.has(d));
+    const days = Array.from({ length: durationDays }, (_, index) =>
+      new Date(start.getTime() + index * 86_400_000).toISOString().slice(0, 10));
+    const conflictingDates = days.filter((day) => blocked.has(day)
+      || product.unavailableRanges?.some(({ startDate, endDate }) => startDate <= day && day <= endDate));
     const estimatedRentalFee = durationDays === 3 || durationDays === 7 || durationDays === 14
       ? product.durationRates?.[durationDays] ?? durationDays * product.dailyRate
       : durationDays * product.dailyRate;
@@ -184,7 +155,7 @@ export const rentalService = {
     customerName: string;
     customerPhone: string;
     notes?: string;
-  }): Promise<{ request?: SimulatedRentalRequest; error?: string }> {
+  }): Promise<{ request?: SimulatedRentalRequest; error?: string; code?: string }> {
     const quote = this.evaluateQuote(params.product, params.startDate, params.endDate);
     if (!quote.valid) {
       return { error: quote.error || 'Invalid rental dates.' };
@@ -208,7 +179,10 @@ export const rentalService = {
       writeStorage(RENTAL_REQUESTS_KEY, [persisted, ...this.loadSubmittedRequests().filter((request) => request.id !== persisted.id)]);
       return { request: persisted };
     } catch (error) {
-      return { error: error instanceof Error ? error.message : 'Could not submit your rental request.' };
+      return {
+        error: error instanceof Error ? error.message : 'Could not submit your rental request.',
+        code: error instanceof ApiClientError ? error.code : undefined,
+      };
     }
   },
 };

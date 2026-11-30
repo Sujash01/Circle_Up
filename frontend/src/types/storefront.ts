@@ -2,6 +2,8 @@
  * Frontend storefront domain types structured for straightforward future API integration.
  */
 
+import type { RentalDateRange } from '@circleup/shared';
+
 export type ProductCategorySlug =
   | 'womens-upperwear'
   | 'womens-bottomwear'
@@ -93,6 +95,7 @@ export interface RentalProduct {
   minDays: number;
   maxDays: number;
   unavailableDates: string[]; // YYYY-MM-DD
+  unavailableRanges?: RentalDateRange[];
   terms: string[];
   availabilityLabel: 'Available' | 'Limited Dates';
   isAvailable?: boolean;

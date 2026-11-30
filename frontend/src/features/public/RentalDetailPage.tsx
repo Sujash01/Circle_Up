@@ -1,9 +1,9 @@
 import { ArrowLeft, ZoomIn, ZoomOut } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { EmptyState } from '@/components/storefront/EmptyState';
 import { ProductImageFrame } from '@/components/storefront/ProductImageFrame';
-import { formatPrice } from '@circleup/shared';
+import { formatPrice, rentalBusinessDate, rentalPhoneSchema } from '@circleup/shared';
 import { mapApiRentalToProduct } from '@/services/rentalMappers';
 import { rentalService } from '@/services/rentalService';
 import { storefrontApi } from '@/services/storefrontApi';
@@ -26,7 +26,7 @@ export function RentalDetailPage() {
   const [activeImageIdx, setActiveImageIdx] = useState(0);
   const [isGalleryZoomed, setIsGalleryZoomed] = useState(false);
 
-  const todayIso = new Date().toISOString().slice(0, 10);
+  const todayIso = rentalBusinessDate();
   const [sizeChoice, setSize] = useState('');
   const [startDate, setStartDate] = useState<string>(addDaysIso(todayIso, 2));
   const [endDate, setEndDate] = useState<string>(addDaysIso(todayIso, 4));
@@ -35,6 +35,7 @@ export function RentalDetailPage() {
   const [notes, setNotes] = useState('');
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const submitInFlight = useRef(false);
   const [savedRequests, setSavedRequests] = useState<SimulatedRentalRequest[]>(() =>
     rentalService.loadSubmittedRequests(),
   );
@@ -152,8 +153,17 @@ export function RentalDetailPage() {
     setEndDate(addDaysIso(base, Math.max(0, days - 1)));
   };
 
+  const changeStartDate = (date: string) => {
+    setStartDate(date);
+    if (!date) return;
+    const earliestReturn = addDaysIso(date, rental.minDays - 1);
+    const latestReturn = addDaysIso(date, rental.maxDays - 1);
+    if (endDate < earliestReturn || endDate > latestReturn) setEndDate(earliestReturn);
+  };
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (submitInFlight.current) return;
     setFormError('');
     setLatestRequest(null);
 
@@ -166,11 +176,13 @@ export function RentalDetailPage() {
       setFormError('Please enter your name (at least 2 characters).');
       return;
     }
-    if (!/^[+\d\s-]{8,15}$/.test(customerPhone.trim())) {
+    const phone = rentalPhoneSchema.safeParse(customerPhone);
+    if (!phone.success) {
       setFormError('Please enter a valid contact phone number.');
       return;
     }
 
+    submitInFlight.current = true;
     setSubmitting(true);
     const res = await rentalService.submitBookingRequest({
       product: rental,
@@ -178,13 +190,19 @@ export function RentalDetailPage() {
       startDate,
       endDate,
       customerName,
-      customerPhone,
+      customerPhone: phone.data,
       notes,
     });
+    submitInFlight.current = false;
     setSubmitting(false);
 
     if (res.error || !res.request) {
       setFormError(res.error ?? 'Could not evaluate rental dates.');
+      if (slug && (res.code === 'RENTAL_DATES_UNAVAILABLE' || res.code === 'RENTAL_NOT_FOUND')) {
+        void storefrontApi.getRentalByIdentifier(slug).then((raw) => {
+          setRental((current) => current?.id === rental.id ? mapApiRentalToProduct(raw) : current);
+        }).catch(() => {});
+      }
       return;
     }
 
@@ -320,7 +338,7 @@ export function RentalDetailPage() {
 
           <div className="bg-secondary/70 p-4 space-y-2 text-xs">
             <p className="font-semibold uppercase tracking-wider text-cocoa">
-              Unavailable Dates (Cannot be selected)
+              Unavailable Dates
             </p>
             <p className="text-terracotta leading-relaxed">
               {Array.from(blockedSet).sort().join(', ') || 'No blocked dates'}
@@ -380,7 +398,7 @@ export function RentalDetailPage() {
                   type="date"
                   min={todayIso}
                   value={startDate}
-                  onChange={(e) => setStartDate(e.target.value)}
+                  onChange={(e) => changeStartDate(e.target.value)}
                   required
                   className="w-full border-b border-foreground/30 bg-transparent py-2 text-sm text-cocoa focus:border-primary focus:outline-none"
                 />
@@ -393,7 +411,8 @@ export function RentalDetailPage() {
                 <input
                   id="rental-end"
                   type="date"
-                  min={startDate || todayIso}
+                  min={addDaysIso(startDate || todayIso, rental.minDays - 1)}
+                  max={startDate ? addDaysIso(startDate, rental.maxDays - 1) : undefined}
                   value={endDate}
                   onChange={(e) => setEndDate(e.target.value)}
                   required
@@ -405,8 +424,11 @@ export function RentalDetailPage() {
             <div className="border-y border-foreground/15 py-4 space-y-2 text-sm">
               <div className="flex justify-between">
                 <span className="text-terracotta">
-                  Rental Fee ({quote.durationDays} day{quote.durationDays === 1 ? '' : 's'} ×{' '}
-                  {formatPrice(rental.dailyRate)})
+                  Rental Fee ({quote.durationDays} day{quote.durationDays === 1 ? '' : 's'}
+                  {(quote.durationDays === 3 || quote.durationDays === 7 || quote.durationDays === 14)
+                    && rental.durationRates?.[quote.durationDays] !== undefined
+                    ? ' package'
+                    : ` × ${formatPrice(rental.dailyRate)}`})
                 </span>
                 <span className="font-medium tabular-nums">
                   {formatPrice(quote.estimatedRentalFee)}

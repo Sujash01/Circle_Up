@@ -1138,12 +1138,78 @@ async function rehearseProductionSchema() {
   assert.equal(await sql("select count(*) from public.collection_products where product_id = " + quote(unpurchasedProduct)), '0');
 }
 
+async function runRentalTests() {
+  await sql('create extension btree_gist;'
+    + 'alter table public.rental_catalog_items add name text not null, add size text not null, add is_available boolean not null default true,'
+    + 'add rental_price_3_days_paise bigint not null, add rental_price_7_days_paise bigint not null,'
+    + 'add rental_price_14_days_paise bigint not null, add security_deposit_paise bigint not null;'
+    + "alter table public.rental_bookings add exclude using gist (rental_catalog_id with =, daterange(start_date,end_date,'[]') with &&)"
+    + " where (rental_catalog_id is not null and status in ('CONFIRMED','ACTIVE')),"
+    + " add exclude using gist (product_id with =, daterange(start_date,end_date,'[]') with &&)"
+    + " where (product_id is not null and status in ('CONFIRMED','ACTIVE'));"
+    + 'revoke all on public.rental_bookings, public.rental_catalog_items, public.products from service_role;');
+  await command(db, '-f', 'supabase/patches/production_rental_booking_correction.sql');
+  const item = randomUUID();
+  await sql("insert into public.products (id,serial_number,name,slug,category,categories,price,stock,sizes,status) values ("
+    + quote(item) + ",'RENT-FIXTURE','Rental fixture','rental-fixture','clothing','{rentals}',150001,1,'{S,M}','PUBLISHED');");
+  const today = "(now() at time zone 'Asia/Kolkata')::date";
+  const submit = (size, duration, offset = 2) =>
+    'select public.submit_rental_booking(' + quote(item) + ",'Fixture Customer',null,'9111111111',"
+    + quote(size) + ',' + today + '+' + offset + ',' + today + '+' + (offset + duration - 1) + ",'Fixture notes');";
+  const changeStatus = (booking, status) => 'select public.admin_update_rental_booking('
+    + quote(booking.id) + ',' + quote(status) + ');';
+  await expectError(sql('set role authenticated;' + submit('M', 7)), /permission denied/);
+  await expectError(rpc(submit('L', 7)), /INVALID_RENTAL_BOOKING/);
+  await expectError(rpc(submit('M', 2)), /INVALID_RENTAL_BOOKING/);
+  await expectError(rpc(submit('M', 15)), /INVALID_RENTAL_BOOKING/);
+  await expectError(rpc(submit('M', 7, -1)), /INVALID_RENTAL_BOOKING/);
+
+  const legacy = await json(submit('M', 7).replace(",'Fixture notes');", ');'));
+  assert.equal(legacy.notes, null);
+  assert.equal(legacy.product_id, item);
+  assert.equal(legacy.rental_catalog_id, null);
+  assert.equal(legacy.duration_days, 7);
+  assert.equal(legacy.rental_fee_paise, 270002);
+  assert.equal(legacy.security_deposit_paise, 75001);
+  assert.equal(legacy.total_paise, 345003);
+  assert.equal(legacy.status, 'REQUESTED');
+  assert.equal((await json(submit('M', 7))).id, legacy.id);
+  assert.notEqual((await json(submit('S', 7))).id, legacy.id);
+  assert.equal(await sql('select count(*) from public.rental_catalog_items'), '0');
+
+  // Rehearse a UUID with both a historical product booking and a catalog entry.
+  await sql('insert into public.rental_catalog_items values (' + quote(item)
+    + ",'Catalog rental fixture','M',true,4321,9123,19000,2345);");
+  const catalog = await json(submit('M', 3));
+  assert.equal(catalog.rental_catalog_id, item);
+  assert.equal(catalog.total_paise, 6666);
+  const confirmations = await Promise.allSettled([json(changeStatus(legacy, 'CONFIRMED')), json(changeStatus(catalog, 'CONFIRMED'))]);
+  const winner = confirmations.find((result) => result.status === 'fulfilled');
+  assert.ok(winner);
+  assert.equal(confirmations.filter((result) => result.status === 'fulfilled').length, 1);
+  assert.match(confirmations.find((result) => result.status === 'rejected').reason.stderr, /RENTAL_DATES_UNAVAILABLE/);
+  await expectError(rpc(submit('M', 3, 4)), /RENTAL_DATES_UNAVAILABLE/);
+  assert.equal((await json(changeStatus(winner.value, 'ACTIVE'))).status, 'ACTIVE');
+  assert.equal((await json(changeStatus(winner.value, 'RETURNED'))).status, 'RETURNED');
+  await expectError(rpc(changeStatus(winner.value, 'CONFIRMED')), /INVALID_RENTAL_TRANSITION/);
+  assert.equal((await json(submit('M', 4, 4))).rental_fee_paise, 5760);
+  assert.equal((await json(submit('M', 14, 15))).rental_fee_paise, 19000);
+  await sql('update public.rental_catalog_items set is_available = false where id = ' + quote(item));
+  await expectError(rpc(submit('M', 3, 30)), /RENTAL_UNAVAILABLE/);
+  console.log('PostgreSQL rental submission, pricing, persistence, and concurrent CRM overlap regressions passed.');
+}
+
 await command('postgres', '-c', 'create database ' + db);
 try {
-  await rehearseProductionSchema();
-  await runTests();
-  await runFinancialTests();
-  console.log('PostgreSQL production-contract, inventory, and payment/refund regressions passed.');
+  if (process.argv.includes('--rentals-only')) {
+    await command(db, '-f', 'supabase/tests/inventory_transaction_fixture.sql');
+    await runRentalTests();
+  } else {
+    await rehearseProductionSchema();
+    await runTests();
+    await runFinancialTests();
+    console.log('PostgreSQL production-contract, inventory, and payment/refund regressions passed.');
+  }
 } catch (error) {
   if (error.stderr) console.error(error.stderr.trim());
   throw error;

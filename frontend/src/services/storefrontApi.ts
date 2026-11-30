@@ -323,10 +323,13 @@ export const storefrontApi = {
    * Single rental item by slug or ID.
    */
   async getRentalByIdentifier(identifier: string, signal?: AbortSignal): Promise<unknown> {
-    return fetchWithSwr<unknown>(`/api/rentals/${encodeURIComponent(identifier)}`, {
-      signal,
-      maxAgeMs: 60_000,
-    });
+    try {
+      const res = await axios.get<{ data: unknown }>(`/api/rentals/${encodeURIComponent(identifier)}`, { signal, timeout: 12000 });
+      return res.data.data;
+    } catch (error) {
+      if (axios.isCancel(error)) throw error;
+      throw normalizeApiError(error);
+    }
   },
 
   /**
@@ -418,8 +421,12 @@ export const storefrontApi = {
    * Rental Booking Request submission backed by Supabase with moderation (Resolves P1-8).
    */
   async submitRentalRequest(body: Record<string, unknown>): Promise<import('@/types/storefront').SimulatedRentalRequest> {
-    const res = await axios.post<{ data: import('@/types/storefront').SimulatedRentalRequest }>('/api/rentals/requests', body);
-    return res.data.data;
+    try {
+      const res = await axios.post<{ data: import('@/types/storefront').SimulatedRentalRequest }>('/api/rentals/requests', body, { timeout: 15000 });
+      return res.data.data;
+    } catch (error) {
+      throw normalizeApiError(error);
+    }
   },
 };
 

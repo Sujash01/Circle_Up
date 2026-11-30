@@ -6,7 +6,7 @@ import { userSubmissionRateLimiter } from '../middleware/rateLimiter.js';
 export const rentalRouter = Router();
 
 rentalRouter.get('/', cacheCatalogReads, rentalController.listRentals);
-rentalRouter.get('/:identifier', cacheCatalogReads, rentalController.getRental);
+rentalRouter.get('/:identifier', noStoreCache, rentalController.getRental);
 
 // Rental booking request submission (persists to Supabase with status 'REQUESTED')
 rentalRouter.post('/requests', userSubmissionRateLimiter, noStoreCache, rentalController.submitBookingRequest);

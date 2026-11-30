@@ -1,10 +1,20 @@
 import { z } from 'zod';
-import { moneyPaiseSchema, normalizePriceToPaise } from './money.js';
+import { moneyPaiseSchema } from './money.js';
 
-const coercedPaiseSchema = z.preprocess(
-  (val) => (typeof val === 'number' && Number.isSafeInteger(val) && val >= 5000 ? val : normalizePriceToPaise(val)),
-  moneyPaiseSchema,
-);
+const rentalDateFormatter = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
+});
+
+export function rentalBusinessDate(now = new Date()): string {
+  const date = Object.fromEntries(rentalDateFormatter.formatToParts(now).map(({ type, value }) => [type, value]));
+  return `${date.year}-${date.month}-${date.day}`;
+}
+
+export const rentalPhoneSchema = z.string().trim().regex(/^\+?[\d ()-]{8,20}$/)
+  .transform((value) => value.replace(/[ ()-]/g, '')).pipe(z.string().regex(/^\+?\d{8,15}$/));
+
+export const rentalDateRangeSchema = z.object({ startDate: z.string().date(), endDate: z.string().date() });
+export type RentalDateRange = z.infer<typeof rentalDateRangeSchema>;
 
 // Existing rental data contract retained for storefront callers.
 export const rentalItemSchema = z.object({
@@ -13,10 +23,10 @@ export const rentalItemSchema = z.object({
   slug: z.string().min(1),
   category: z.string().default('rentals'),
   image: z.string(),
-  rentalPrice3Days: coercedPaiseSchema,
-  rentalPrice7Days: coercedPaiseSchema,
-  rentalPrice14Days: coercedPaiseSchema,
-  securityDeposit: coercedPaiseSchema,
+  rentalPrice3Days: moneyPaiseSchema,
+  rentalPrice7Days: moneyPaiseSchema,
+  rentalPrice14Days: moneyPaiseSchema,
+  securityDeposit: moneyPaiseSchema,
   condition: z.string().default('Mint'),
   size: z.string().default('One Size'),
   isAvailable: z.boolean().default(true),
