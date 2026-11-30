@@ -1,4 +1,6 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { z } from 'zod';
+import { moneyPaiseSchema, paymentMethodSchema } from '@circleup/shared';
 import { env } from '../config/env.js';
 import {
   BadRequestError,
@@ -47,6 +49,10 @@ export const isSupabaseBackendConfigured = isSupabaseConfigured;
  */
 export function isSupabaseCheckoutConfigured(): boolean {
   if (!isSupabaseConfigured()) return false;
+
+  if (env.NODE_ENV === 'production' && !env.STOREFRONT_CHECKOUT_ENABLED) {
+    return false;
+  }
 
   // Monetary-Unit Safety Gate:
   // CircleUp canonical unit is integer paise (1 INR = 100 paise).
@@ -169,43 +175,53 @@ export interface StorefrontCheckoutRpcParams {
   p_order_number?: string | null;
 }
 
-export interface StorefrontCheckoutRpcResponse {
-  id: string;
-  orderNumber: string;
-  customerId?: string | null;
-  customer: {
-    name: string;
-    email: string;
-    phone: string;
-  };
-  shippingAddress: {
-    addressLine: string;
-    city: string;
-    state: string;
-    postalCode: string;
-  };
-  items: Array<{
-    productId: string;
-    serialNumber: string;
-    name: string;
-    price: number;
-    quantity: number;
-    size: string;
-    image: string;
-    slug?: string;
-  }>;
-  subtotal: number;
-  discount: number;
-  deliveryFee: number;
-  totalAmount: number;
-  status: 'PENDING' | 'CONFIRMED';
-  paymentMethod: string;
-  paymentStatus: 'PENDING' | 'PAID';
-  promoCode?: string | null;
-  notes?: string | null;
-  guestAccessToken?: string | null;
-  createdAt: string;
-}
+const storefrontCheckoutRpcResponseSchema = z.object({
+  id: z.string().min(1),
+  orderNumber: z.string().min(1),
+  customerId: z.string().nullable().optional(),
+  customer: z.object({
+    name: z.string().min(1),
+    email: z.string().email(),
+    phone: z.string().min(1),
+  }),
+  shippingAddress: z.object({
+    addressLine: z.string().min(1),
+    city: z.string().min(1),
+    state: z.string().min(1),
+    postalCode: z.string().min(1),
+  }),
+  items: z.array(z.object({
+    productId: z.string().min(1),
+    serialNumber: z.string().min(1),
+    name: z.string().min(1),
+    price: moneyPaiseSchema,
+    quantity: z.number().int().min(1).max(10),
+    size: z.string(),
+    image: z.string(),
+    slug: z.string().optional(),
+  })).min(1),
+  subtotal: moneyPaiseSchema,
+  discount: moneyPaiseSchema,
+  deliveryFee: moneyPaiseSchema,
+  totalAmount: moneyPaiseSchema,
+  status: z.enum(['PENDING', 'CONFIRMED']),
+  paymentMethod: paymentMethodSchema,
+  paymentStatus: z.enum(['PENDING', 'PAID']),
+  promoCode: z.string().nullable().optional(),
+  notes: z.string().nullable().optional(),
+  guestAccessToken: z.string().nullable().optional(),
+  createdAt: z.string().datetime(),
+}).superRefine((order, context) => {
+  const itemSubtotal = order.items.reduce((sum, item) => sum + item.price * item.quantity, 0);
+  if (!Number.isSafeInteger(itemSubtotal) || itemSubtotal !== order.subtotal) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['subtotal'], message: 'Checkout subtotal does not match its items.' });
+  }
+  if (order.discount > order.subtotal || order.totalAmount !== order.subtotal - order.discount + order.deliveryFee) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['totalAmount'], message: 'Checkout total is inconsistent.' });
+  }
+});
+
+export type StorefrontCheckoutRpcResponse = z.infer<typeof storefrontCheckoutRpcResponseSchema>;
 
 export async function executeStorefrontCheckoutRpc(
   params: StorefrontCheckoutRpcParams,
@@ -226,14 +242,15 @@ export async function executeStorefrontCheckoutRpc(
     handlePostgresCheckoutError(error);
   }
 
-  if (!data || typeof data !== 'object') {
+  const parsedResponse = storefrontCheckoutRpcResponseSchema.safeParse(data);
+  if (!parsedResponse.success) {
     throw new ServiceUnavailableError(
-      'Checkout transaction did not commit.',
-      'CHECKOUT_NOT_COMMITTED',
+      'Checkout transaction returned an invalid response.',
+      'CHECKOUT_RESPONSE_INVALID',
     );
   }
 
-  return data as StorefrontCheckoutRpcResponse;
+  return parsedResponse.data;
 }
 
 interface PostgresRpcError {

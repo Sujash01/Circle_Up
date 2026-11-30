@@ -64,6 +64,8 @@ const envSchema = z.object({
   // products table has been audited and verified to use paise (e.g. 400000 for ₹4,000).
   // Strictly parsed boolean: "true" -> true, "false" -> false, missing/empty -> false.
   MONETARY_RECONCILIATION_VERIFIED: strictBooleanEnvSchema,
+  // Independent production kill switch for the storefront RPC contract and payment readiness.
+  STOREFRONT_CHECKOUT_ENABLED: strictBooleanEnvSchema,
   COOKIE_DOMAIN: z.string().optional(),
   CORS_ALLOWED_ORIGINS: z
     .string()

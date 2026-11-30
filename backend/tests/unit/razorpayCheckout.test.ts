@@ -144,7 +144,9 @@ describe('Razorpay Direct Checkout & Verification Lifecycle', () => {
     };
 
     expect(envSchema.parse(baseProdEnv).RAZORPAY_ENABLED).toBe(false);
+    expect(envSchema.parse(baseProdEnv).STOREFRONT_CHECKOUT_ENABLED).toBe(false);
     expect(envSchema.parse({ ...baseProdEnv, RAZORPAY_ENABLED: 'true' }).RAZORPAY_ENABLED).toBe(true);
+    expect(envSchema.parse({ ...baseProdEnv, STOREFRONT_CHECKOUT_ENABLED: 'true' }).STOREFRONT_CHECKOUT_ENABLED).toBe(true);
     expect(envSchema.safeParse({ ...baseProdEnv, RAZORPAY_ENABLED: '1' }).success).toBe(false);
     expect(envSchema.safeParse({ ...baseProdEnv, JWT_ADMIN_ACCESS_SECRET: '' }).success).toBe(false);
   });
@@ -179,6 +181,7 @@ describe('Razorpay Direct Checkout & Verification Lifecycle', () => {
     env.RAZORPAY_KEY_ID = 'rzp_test_synthetic_fixture_only';
     env.RAZORPAY_KEY_SECRET = undefined;
     env.MONETARY_RECONCILIATION_VERIFIED = true;
+    env.STOREFRONT_CHECKOUT_ENABLED = false;
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('No external requests in this test')));
     const path = '/api/v1/payments/razorpay/availability';
 
@@ -188,6 +191,8 @@ describe('Razorpay Direct Checkout & Verification Lifecycle', () => {
     expect(unavailable.headers['cache-control']).toContain('no-store');
 
     env.RAZORPAY_KEY_SECRET = 'synthetic-test-secret-fixture-only';
+    expect((await request(app).get(path)).body.data).toEqual({ available: false });
+    env.STOREFRONT_CHECKOUT_ENABLED = true;
     expect((await request(app).get(path)).body.data).toEqual({ available: true });
     env.MONETARY_RECONCILIATION_VERIFIED = false;
     expect((await request(app).get(path)).body.data).toEqual({ available: false });

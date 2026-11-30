@@ -96,6 +96,20 @@ async function runTests() {
   assert.equal(await sql('select count(*) from public.inventory_reservations'), '0');
   assert.equal(await sql('select count(*) from public.orders'), '2');
   assert.equal(await stock('RACE'), '3:1,2');
+  await expectError(checkout('unknown-product', [line('MISSING', 'MISSING-0')]), /PRODUCT_NOT_ORDERABLE/);
+  await expectError(checkout('zero-quantity', [line('RACE', 'RACE-0', 0)]), /VALIDATION_ERROR/);
+  await expectError(checkout('excess-quantity', [line('RACE', 'RACE-0', 11)]), /VALIDATION_ERROR/);
+  assert.equal(await sql("select count(*) from public.checkout_idempotency_keys where key_hash in "
+    + "('unknown-product','zero-quantity','excess-quantity')"), '0');
+
+  const priceOverride = await adminJson(checkoutSql('client-price-override',
+    [{ ...line('RACE', 'RACE-0'), price: 1 }]));
+  assert.equal(priceOverride.items[0].price, 150000);
+  assert.equal(priceOverride.subtotal, 150000);
+  assert.equal(await sql('select price from public.order_items where order_id = ' + orderId(priceOverride)), '150000');
+  assert.equal((await cancel(priceOverride.id)).restored_items_count, 1);
+  assert.equal(await stock('RACE'), '3:1,2');
+
   const race = await Promise.allSettled([
     sql('begin;' + checkoutSql('race-a', [line('RACE', 'RACE-0')]) + 'select pg_sleep(0.35); commit;'),
     checkout('race-b', [line('RACE', 'RACE-0')]),
@@ -724,6 +738,7 @@ async function runFinancialTests() {
   assert.equal(retry.outcome, 'CANCELLED');
   assert.equal(retry.idempotent, true);
   assert.equal(retry.refund_required, false);
+  assert.equal(await sql('select count(*) from public.order_cancellation_reconciliations' + missingProductWhere), '1');
   assert.equal(await sql('select count(*) from public.inventory_reservations' + missingProductWhere), '0');
   assert.equal(await sql('select count(*) from public.inventory_movements' + missingProductWhere), '0');
   assert.equal(await sql('select count(*) from public.refunds' + missingProductWhere), '0');
@@ -933,13 +948,27 @@ async function runCouponTests({ payInFull, reconcileCancellation }) {
   assert.equal(await redemption(paid), 'ACTIVE');
   assert.equal(await usage('QUOTA-LIFECYCLE'), '1');
 
+  const shipped = await adminJson(request('quota-shipped-order', 'QUOTA-LIFECYCLE', itemsA));
+  const setStatus = (status) => json('select public.admin_update_order_status(' + orderId(shipped)
+    + ', ' + quote(status) + ', ' + quote(owner) + ", 'owner@example.test', 'owner');");
+  assert.equal((await setStatus('CONFIRMED')).order.status, 'CONFIRMED');
+  await sql('insert into public.fulfillments (order_id,shipped_at,status) values ('
+    + orderId(shipped) + ",now(),'SHIPPED');");
+  assert.equal((await setStatus('SHIPPED')).order.status, 'SHIPPED');
+  const shippedUsage = await usage('QUOTA-LIFECYCLE');
+  assert.equal((await cancel(shipped.id)).outcome, 'RETURN_REVIEW');
+  assert.equal(await redemption(shipped), 'ACTIVE');
+  assert.equal(await usage('QUOTA-LIFECYCLE'), shippedUsage);
+  assert.equal(await sql('select status from public.inventory_reservations where order_id = '
+    + orderId(shipped)), 'CONSUMED');
+
   const missingStock = await adminJson(request('quota-manual-cancel', 'QUOTA-LIFECYCLE', itemsD));
   await sql('delete from public.inventory_movements where order_id = ' + orderId(missingStock) + ';'
     + 'delete from public.inventory_reservations where order_id = ' + orderId(missingStock));
   assert.equal((await cancel(missingStock.id)).outcome, 'INVENTORY_REVIEW');
   assert.equal((await reconcileCancellation(missingStock, 'NO_STOCK_CHANGE', 'Historical stock was not deducted.')).outcome, 'CANCELLED');
   assert.equal(await redemption(missingStock), 'RESTORED');
-  assert.equal(await usage('QUOTA-LIFECYCLE'), '1');
+  assert.equal(await usage('QUOTA-LIFECYCLE'), shippedUsage);
 
   assert.equal((await reconcileCancellation(historical, 'NO_STOCK_CHANGE', 'Historical order had no stock reservation.')).outcome, 'CANCELLED');
   // Even an eligibility snapshot plus sufficient aggregate usage cannot prove
@@ -1015,14 +1044,7 @@ async function loadProductionFunctions() {
     ['derive_product_category_code', migrations + '20261117_inventory_design_schema.sql'],
   ];
   for (const [name, file, target = name] of definitions) {
-    const source = (await readFile(file, 'utf8')).replace(/\r\n/g, '\n');
-    const start = source.indexOf('create or replace function public.' + name + '(');
-    assert.notEqual(start, -1, file + ' is missing ' + name);
-    const delimiter = source.slice(start).match(/\bas\s+(\$[a-z0-9_]*\$)/i)?.[1];
-    const end = source.indexOf('\n' + delimiter + ';', start);
-    assert.ok(delimiter && end !== -1, file + ' is missing the end of ' + name);
-    const definition = source.slice(start, end + delimiter.length + 2);
-    await sql(definition.replace('public.' + name + '(', 'public.' + target + '('));
+    await installFunctionFromFile(file, name, target);
   }
 
   await sql('revoke all on all functions in schema public from public, anon, authenticated, service_role;'
@@ -1038,6 +1060,17 @@ async function loadProductionFunctions() {
     + ' for each row execute function public.fn_activity_audit_log();'
     + 'create trigger trg_audit_orders after insert or update or delete on public.orders'
     + ' for each row execute function public.fn_activity_audit_log();');
+}
+
+async function installFunctionFromFile(file, name, target = name) {
+  const source = (await readFile(file, 'utf8')).replace(/\r\n/g, '\n');
+  const start = source.indexOf('create or replace function public.' + name + '(');
+  assert.notEqual(start, -1, file + ' is missing ' + name);
+  const delimiter = source.slice(start).match(/\bas\s+(\$[a-z0-9_]*\$)/i)?.[1];
+  const end = delimiter ? source.indexOf('\n' + delimiter + ';', start) : -1;
+  assert.ok(delimiter && end !== -1, file + ' is missing the end of ' + name);
+  const definition = source.slice(start, end + delimiter.length + 2);
+  await sql(definition.replace('public.' + name + '(', 'public.' + target + '('));
 }
 
 async function seedProductionHistory() {
@@ -1139,16 +1172,46 @@ async function rehearseProductionSchema() {
 }
 
 async function runRentalTests() {
-  await sql('create extension btree_gist;'
-    + 'alter table public.rental_catalog_items add name text not null, add size text not null, add is_available boolean not null default true,'
-    + 'add rental_price_3_days_paise bigint not null, add rental_price_7_days_paise bigint not null,'
-    + 'add rental_price_14_days_paise bigint not null, add security_deposit_paise bigint not null;'
-    + "alter table public.rental_bookings add exclude using gist (rental_catalog_id with =, daterange(start_date,end_date,'[]') with &&)"
-    + " where (rental_catalog_id is not null and status in ('CONFIRMED','ACTIVE')),"
-    + " add exclude using gist (product_id with =, daterange(start_date,end_date,'[]') with &&)"
-    + " where (product_id is not null and status in ('CONFIRMED','ACTIVE'));"
-    + 'revoke all on public.rental_bookings, public.rental_catalog_items, public.products from service_role;');
-  await command(db, '-f', 'supabase/patches/production_rental_booking_correction.sql');
+  const batch1 = 'supabase/migrations/20261214000000_batch1_crm_integrity_and_indexes.sql';
+  await sql('drop table public.rental_bookings; drop table public.rental_catalog_items;');
+  await command(db, '-f', 'supabase/migrations/20261127_rental_catalog.sql');
+  await sql("create table public.rental_bookings ("
+    + 'id uuid primary key default gen_random_uuid(),'
+    + 'product_id uuid not null references public.products(id) on delete cascade,'
+    + 'customer_name text not null,customer_email text not null,customer_phone text not null,size text not null,'
+    + 'start_date date not null,end_date date not null,duration_days integer not null check (duration_days > 0),'
+    + 'rental_fee_paise bigint not null check (rental_fee_paise >= 0),'
+    + 'security_deposit_paise bigint not null check (security_deposit_paise >= 0),'
+    + 'total_paise bigint not null check (total_paise >= 0),'
+    + "status text not null default 'REQUESTED' check (status in ('REQUESTED','CONFIRMED','ACTIVE','RETURNED','CANCELLED')),"
+    + 'created_at timestamptz not null default timezone(\'utc\',now())'
+    + ');'
+    + 'create index on public.rental_bookings(product_id);'
+    + 'alter table public.rental_bookings enable row level security;'
+    + 'alter table public.rental_bookings add column rental_catalog_id uuid references public.rental_catalog_items(id) on delete set null,'
+    + 'add column product_name text, add column notes text;'
+    + 'alter table public.rental_bookings alter column customer_email drop not null, alter column product_id drop not null;'
+    + 'create index on public.rental_bookings(rental_catalog_id,start_date,end_date) where rental_catalog_id is not null;'
+    + 'alter table public.rental_bookings add constraint rental_exactly_one_item'
+    + ' check (num_nonnulls(product_id,rental_catalog_id) = 1),'
+    + ' add constraint rental_valid_dates check (isfinite(start_date) and isfinite(end_date) and end_date >= start_date);'
+    + 'create policy "Public can submit rental bookings" on public.rental_bookings'
+    + " for insert with check (status = 'REQUESTED');"
+    + 'grant insert on public.rental_bookings to anon, authenticated;'
+    + 'grant all on public.rental_bookings to service_role;');
+  await installFunctionFromFile(batch1, 'admin_update_rental_booking');
+  await installFunctionFromFile(batch1, 'submit_rental_booking');
+  await command(db, '-f', 'supabase/migrations/20261217100000_rental_booking_integrity_and_pricing.sql');
+  await command(db, '-f', 'supabase/migrations/20261218100000_revoke_public_rental_booking_inserts.sql');
+  assert.equal(await sql("select has_table_privilege('anon','public.rental_bookings','INSERT')"), 'f');
+  assert.equal(await sql("select has_table_privilege('authenticated','public.rental_bookings','INSERT')"), 'f');
+  assert.equal(await sql("select has_table_privilege('service_role','public.rental_bookings','INSERT')"), 't');
+  assert.equal(await sql("select has_function_privilege('anon','public.submit_rental_booking(uuid,text,text,text,text,date,date,text)','EXECUTE')"), 'f');
+  assert.equal(await sql("select has_function_privilege('authenticated','public.admin_update_rental_booking(uuid,text)','EXECUTE')"), 'f');
+  assert.equal(await sql("select count(*) from pg_policies where schemaname = 'public' and tablename = 'rental_bookings' "
+    + "and policyname = 'Public can submit rental bookings'"), '0');
+  await expectError(sql('set role anon; insert into public.rental_bookings default values;'), /permission denied/);
+  await expectError(sql('set role authenticated; insert into public.rental_bookings default values;'), /permission denied/);
   const item = randomUUID();
   await sql("insert into public.products (id,serial_number,name,slug,category,categories,price,stock,sizes,status) values ("
     + quote(item) + ",'RENT-FIXTURE','Rental fixture','rental-fixture','clothing','{rentals}',150001,1,'{S,M}','PUBLISHED');");
@@ -1178,8 +1241,10 @@ async function runRentalTests() {
   assert.equal(await sql('select count(*) from public.rental_catalog_items'), '0');
 
   // Rehearse a UUID with both a historical product booking and a catalog entry.
-  await sql('insert into public.rental_catalog_items values (' + quote(item)
-    + ",'Catalog rental fixture','M',true,4321,9123,19000,2345);");
+  await sql('insert into public.rental_catalog_items '
+    + '(id,name,slug,image_url,size,is_available,rental_price_3_days_paise,rental_price_7_days_paise,'
+    + 'rental_price_14_days_paise,security_deposit_paise) values (' + quote(item)
+    + ",'Catalog rental fixture','catalog-rental-fixture','/fixture.webp','M',true,4321,9123,19000,2345);");
   const catalog = await json(submit('M', 3));
   assert.equal(catalog.rental_catalog_id, item);
   assert.equal(catalog.total_paise, 6666);
@@ -1192,11 +1257,14 @@ async function runRentalTests() {
   assert.equal((await json(changeStatus(winner.value, 'ACTIVE'))).status, 'ACTIVE');
   assert.equal((await json(changeStatus(winner.value, 'RETURNED'))).status, 'RETURNED');
   await expectError(rpc(changeStatus(winner.value, 'CONFIRMED')), /INVALID_RENTAL_TRANSITION/);
+  const cancelled = await json(submit('M', 3, 35));
+  assert.equal((await json(changeStatus(cancelled, 'CANCELLED'))).status, 'CANCELLED');
+  assert.equal((await json(changeStatus(cancelled, 'CANCELLED'))).status, 'CANCELLED');
   assert.equal((await json(submit('M', 4, 4))).rental_fee_paise, 5760);
   assert.equal((await json(submit('M', 14, 15))).rental_fee_paise, 19000);
   await sql('update public.rental_catalog_items set is_available = false where id = ' + quote(item));
   await expectError(rpc(submit('M', 3, 30)), /RENTAL_UNAVAILABLE/);
-  console.log('PostgreSQL rental submission, pricing, persistence, and concurrent CRM overlap regressions passed.');
+  console.log('PostgreSQL rental migrations, access controls, pricing, transitions, and concurrency regressions passed.');
 }
 
 await command('postgres', '-c', 'create database ' + db);

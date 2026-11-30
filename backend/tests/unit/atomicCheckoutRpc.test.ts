@@ -288,7 +288,15 @@ describe('Milestone 1, Step 2: Atomic Checkout RPC Unit & Verification Test Suit
       customerId: null,
       customer: dummyPayload.p_customer,
       shippingAddress: dummyPayload.p_shipping_address,
-      items: [],
+      items: [{
+        productId: 'prod-uuid-1',
+        serialNumber: 'CU-001',
+        name: 'Vintage Silk Shirt',
+        price: 250000,
+        quantity: 1,
+        size: 'M',
+        image: 'https://cdn.circleup.in/shirt.jpg',
+      }],
       subtotal: 250000,
       discount: 0,
       deliveryFee: 0,
@@ -390,7 +398,15 @@ describe('Milestone 1, Step 2: Atomic Checkout RPC Unit & Verification Test Suit
       customerId: null,
       customer: dummyPayload.p_customer,
       shippingAddress: dummyPayload.p_shipping_address,
-      items: [],
+      items: [{
+        productId: 'prod-uuid-1',
+        serialNumber: 'CU-001',
+        name: 'Vintage Silk Shirt',
+        price: 100000,
+        quantity: 1,
+        size: 'M',
+        image: 'https://cdn.circleup.in/shirt.jpg',
+      }],
       subtotal: 100000,
       discount: 0,
       deliveryFee: 9000,
@@ -408,6 +424,53 @@ describe('Milestone 1, Step 2: Atomic Checkout RPC Unit & Verification Test Suit
 
     const res = await executeStorefrontCheckoutRpc(dummyPayload, mockClient);
     expect(res.guestAccessToken).toBeNull();
+  });
+
+  it('rejects malformed success responses', async () => {
+    const mockClient = {
+      rpc: vi.fn().mockResolvedValue({ data: {}, error: null }),
+    } as unknown as SupabaseClient;
+
+    await expect(executeStorefrontCheckoutRpc(dummyPayload, mockClient)).rejects.toMatchObject({
+      code: 'CHECKOUT_RESPONSE_INVALID',
+      statusCode: 503,
+    });
+  });
+
+  it('rejects internally inconsistent checkout totals', async () => {
+    const mockClient = {
+      rpc: vi.fn().mockResolvedValue({
+        data: {
+          id: 'order-1',
+          orderNumber: 'ORD-1',
+          customer: dummyPayload.p_customer,
+          shippingAddress: dummyPayload.p_shipping_address,
+          items: [{
+            productId: 'product-1',
+            serialNumber: 'CU-001',
+            name: 'Vintage Silk Shirt',
+            price: 100000,
+            quantity: 1,
+            size: 'M',
+            image: '',
+          }],
+          subtotal: 100000,
+          discount: 0,
+          deliveryFee: 0,
+          totalAmount: 1,
+          status: 'PENDING',
+          paymentMethod: 'RAZORPAY',
+          paymentStatus: 'PENDING',
+          createdAt: new Date().toISOString(),
+        },
+        error: null,
+      }),
+    } as unknown as SupabaseClient;
+
+    await expect(executeStorefrontCheckoutRpc(dummyPayload, mockClient)).rejects.toMatchObject({
+      code: 'CHECKOUT_RESPONSE_INVALID',
+      statusCode: 503,
+    });
   });
 
   // 16. Guest token verification
@@ -643,10 +706,12 @@ describe('Milestone 1, Step 2: Atomic Checkout RPC Unit & Verification Test Suit
     // In production without verified monetary units, isSupabaseCheckoutConfigured must return false
     const originalEnv = env.NODE_ENV;
     const originalGate = env.MONETARY_RECONCILIATION_VERIFIED;
+    const originalCheckoutEnabled = env.STOREFRONT_CHECKOUT_ENABLED;
 
     try {
-      (env as any).NODE_ENV = 'production';
-      (env as any).MONETARY_RECONCILIATION_VERIFIED = false;
+      env.NODE_ENV = 'production';
+      env.MONETARY_RECONCILIATION_VERIFIED = false;
+      env.STOREFRONT_CHECKOUT_ENABLED = true;
 
       expect(isSupabaseCheckoutConfigured()).toBe(false);
 
@@ -658,8 +723,29 @@ describe('Milestone 1, Step 2: Atomic Checkout RPC Unit & Verification Test Suit
         ServiceUnavailableError,
       );
     } finally {
-      (env as any).NODE_ENV = originalEnv;
-      (env as any).MONETARY_RECONCILIATION_VERIFIED = originalGate;
+      env.NODE_ENV = originalEnv;
+      env.MONETARY_RECONCILIATION_VERIFIED = originalGate;
+      env.STOREFRONT_CHECKOUT_ENABLED = originalCheckoutEnabled;
+    }
+  });
+
+  it('keeps production checkout unavailable until its RPC and payment readiness are explicitly enabled', () => {
+    const originalEnv = env.NODE_ENV;
+    const originalMonetaryGate = env.MONETARY_RECONCILIATION_VERIFIED;
+    const originalCheckoutEnabled = env.STOREFRONT_CHECKOUT_ENABLED;
+
+    try {
+      env.NODE_ENV = 'production';
+      env.MONETARY_RECONCILIATION_VERIFIED = true;
+      env.STOREFRONT_CHECKOUT_ENABLED = false;
+      expect(isSupabaseCheckoutConfigured()).toBe(false);
+
+      env.STOREFRONT_CHECKOUT_ENABLED = true;
+      expect(isSupabaseCheckoutConfigured()).toBe(true);
+    } finally {
+      env.NODE_ENV = originalEnv;
+      env.MONETARY_RECONCILIATION_VERIFIED = originalMonetaryGate;
+      env.STOREFRONT_CHECKOUT_ENABLED = originalCheckoutEnabled;
     }
   });
 
