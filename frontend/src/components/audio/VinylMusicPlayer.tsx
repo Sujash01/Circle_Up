@@ -1,7 +1,23 @@
-import { useEffect, useState } from 'react';
-import { ChevronDown, Disc, Music, Pause, Play, SkipForward, Volume2, VolumeX, Sparkles } from 'lucide-react';
-import { lofiAudio, type AudioEngineState } from '@/lib/lofiAudioEngine';
+import { useEffect, useRef, useState } from 'react';
+import { ChevronDown, Disc, Music, Pause, Play, SkipForward, Volume2, VolumeX } from 'lucide-react';
+import electricGuitar from '@/assets/mystic-groove-electric-guitar.mp3';
+import hypnotic from '@/assets/mystic-groove-hypnotic.mp3';
 import { cn } from '@/lib/utils';
+
+const tracks = [
+  { title: 'Mystic Groove – Electric Guitar Desert Funk', src: electricGuitar },
+  { title: 'Mystic Groove – Hypnotic Instrumental Desert Funk', src: hypnotic },
+] as const;
+
+const pauseKey = 'circleup_music_paused';
+const defaultVolume = 0.45;
+
+function playTrack(audio: HTMLAudioElement, src: string) {
+  if (audio.getAttribute('src') !== src) audio.src = src;
+  else if (audio.error) audio.load();
+  // Browsers can reject playback without a trusted gesture. The play button stays available.
+  void audio.play().catch(() => {});
+}
 
 /**
  * 2D Vinyl Record Component
@@ -28,7 +44,7 @@ function VinylDisc({
       <div
         className={cn(
           'w-full h-full rounded-full relative overflow-hidden transition-transform duration-700 ease-out',
-          isPlaying ? 'animate-vinyl-spin' : 'motion-reduce:animate-none',
+          isPlaying && 'animate-vinyl-spin motion-reduce:animate-none',
         )}
         style={{
           background: 'radial-gradient(circle, #242524 0%, #151615 65%, #0e0f0e 100%)',
@@ -155,61 +171,103 @@ function Soundwave({ isPlaying }: { isPlaying: boolean }) {
  * Floating dock widget with expandable turntable console.
  */
 export function VinylMusicPlayer() {
-  const [state, setState] = useState<AudioEngineState>(lofiAudio.getState());
+  const playerRef = useRef<HTMLElement>(null);
+  const audioRef = useRef<HTMLAudioElement>(null);
+  const previousVolume = useRef(defaultVolume);
+  const handledPlayback = useRef(false);
+  const [trackIndex, setTrackIndex] = useState(0);
+  const [isPlaying, setIsPlaying] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
-  const [muted, setMuted] = useState(false);
-  const [prevVolume, setPrevVolume] = useState(0.45);
+  const [volume, setVolume] = useState(defaultVolume);
+  const [playbackError, setPlaybackError] = useState(false);
 
   useEffect(() => {
-    if (!lofiAudio.isUserExplicitlyPaused()) {
-      lofiAudio.attachGestureUnlock();
-      void lofiAudio.start(false);
-    }
-    const unsubscribe = lofiAudio.subscribe((newState) => {
-      setState(newState);
-    });
+    const audio = audioRef.current!;
+    audio.volume = defaultVolume;
+
+    const startOnInteraction = (event: Event) => {
+      if (playerRef.current && event.composedPath().includes(playerRef.current)) return;
+      removeListeners();
+      if (handledPlayback.current) return;
+      try {
+        if (sessionStorage.getItem(pauseKey) === 'true') return;
+      } catch {
+        // Storage may be restricted.
+      }
+      playTrack(audio, audio.getAttribute('src') ?? tracks[0].src);
+    };
+
+    const removeListeners = () => {
+      window.removeEventListener('click', startOnInteraction);
+      window.removeEventListener('keydown', startOnInteraction);
+    };
+
+    window.addEventListener('click', startOnInteraction);
+    window.addEventListener('keydown', startOnInteraction);
     return () => {
-      unsubscribe();
-      lofiAudio.stop(false);
+      removeListeners();
+      if (!audio.paused) audio.pause();
     };
   }, []);
 
-  const handleTogglePlay = async (e?: React.MouseEvent) => {
-    e?.stopPropagation();
-    e?.preventDefault();
-    await lofiAudio.toggle();
-  };
-
-  const handleToggleMute = () => {
-    if (muted) {
-      setMuted(false);
-      lofiAudio.setVolume(prevVolume || 0.45);
+  const handleTogglePlay = () => {
+    const audio = audioRef.current!;
+    handledPlayback.current = true;
+    try {
+      if (audio.paused) sessionStorage.removeItem(pauseKey);
+      else sessionStorage.setItem(pauseKey, 'true');
+    } catch {
+      // Storage may be restricted.
+    }
+    if (audio.paused) {
+      setPlaybackError(false);
+      playTrack(audio, tracks[trackIndex]!.src);
     } else {
-      setPrevVolume(state.volume);
-      setMuted(true);
-      lofiAudio.setVolume(0);
+      audio.pause();
     }
   };
 
-  const handleVolumeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const val = parseFloat(e.target.value);
-    lofiAudio.setVolume(val);
-    if (val > 0 && muted) setMuted(false);
+  const changeVolume = (value: number) => {
+    if (value === 0 && volume > 0) previousVolume.current = volume;
+    const audio = audioRef.current!;
+    audio.volume = value;
+    audio.muted = value === 0;
+    setVolume(value);
   };
 
-  const handleNextTrack = () => {
-    lofiAudio.nextTrack();
+  const handleToggleMute = () => {
+    changeVolume(volume === 0 ? previousVolume.current : 0);
   };
 
-  const handleToggleCrackle = () => {
-    lofiAudio.toggleCrackle();
+  const selectTrack = (index: number) => {
+    const track = tracks[index];
+    if (!track || index === trackIndex) return;
+    const audio = audioRef.current!;
+    const wasPlaying = !audio.paused;
+    setIsPlaying(false);
+    setPlaybackError(false);
+    setTrackIndex(index);
+    audio.src = track.src;
+    if (wasPlaying) playTrack(audio, track.src);
   };
 
   return (
     <aside
+      ref={playerRef}
       aria-label="CircleUp Vinyl Background Music Player"
       className="fixed bottom-5 right-5 sm:bottom-6 sm:right-6 z-40 select-none print:hidden font-body"
     >
+      <audio
+        ref={audioRef}
+        preload="none"
+        loop
+        onPlaying={() => setIsPlaying(true)}
+        onPause={() => setIsPlaying(false)}
+        onError={() => {
+          setIsPlaying(false);
+          setPlaybackError(true);
+        }}
+      />
       {/* EXPANDED VINTAGE TURNTABLE CARD */}
       {isExpanded ? (
         <div
@@ -231,7 +289,7 @@ export function VinylMusicPlayer() {
                 <p className="text-[10px] uppercase font-bold tracking-widest text-terracotta leading-none">
                   CircleUp Radio
                 </p>
-                <p className="text-xs font-serif font-bold text-forest-deep">Thrift Store Lo-Fi</p>
+                <p className="text-xs font-serif font-bold text-forest-deep">Mystic Groove</p>
               </div>
             </div>
 
@@ -253,10 +311,10 @@ export function VinylMusicPlayer() {
               <div className="absolute inset-1 rounded-full border border-amber-800/30 bg-[#2d2e2c] shadow-md" />
 
               {/* 2D Vinyl Disc */}
-              <VinylDisc isPlaying={state.isPlaying} size={128} />
+              <VinylDisc isPlaying={isPlaying} size={128} />
 
               {/* 2D Tone Arm */}
-              <ToneArm isPlaying={state.isPlaying} />
+              <ToneArm isPlaying={isPlaying} />
             </div>
 
             {/* Live Indicator Pill */}
@@ -264,22 +322,31 @@ export function VinylMusicPlayer() {
               <span
                 className={cn(
                   'w-1.5 h-1.5 rounded-full',
-                  state.isPlaying ? 'bg-emerald-400 animate-pulse' : 'bg-neutral-400',
+                  isPlaying ? 'bg-emerald-400 animate-pulse motion-reduce:animate-none' : 'bg-neutral-400',
                 )}
               />
-              {state.isPlaying ? 'Playing • 33⅓' : 'Resting'}
+              {isPlaying ? 'Playing • 33⅓' : 'Resting'}
             </div>
           </div>
 
-          {/* Track Info */}
-          <div className="text-center space-y-0.5 mb-3">
-            <p className="font-serif font-bold text-base text-forest-deep truncate px-2">
-              {state.currentTrack.title}
-            </p>
-            <p className="text-[11px] text-foreground/70 font-medium">
-              {state.currentTrack.subtitle}
-            </p>
-          </div>
+          <fieldset className="mb-3 space-y-1">
+            <legend className="text-xs font-bold text-forest-deep">Tracks</legend>
+            {tracks.map((track, index) => (
+              <label key={track.src} className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1 text-xs text-forest-deep hover:bg-forest/10">
+                <input
+                  type="radio"
+                  name="circleup-music-track"
+                  checked={trackIndex === index}
+                  onChange={() => selectTrack(index)}
+                  className="shrink-0 accent-forest-deep"
+                />
+                {track.title}
+              </label>
+            ))}
+          </fieldset>
+          {playbackError && (
+            <p role="status" className="mb-3 text-xs text-foreground">Music could not load. Try playing again.</p>
+          )}
 
           {/* Primary Controls */}
           <div className="flex items-center justify-center gap-4 mb-3">
@@ -288,13 +355,13 @@ export function VinylMusicPlayer() {
               onClick={handleTogglePlay}
               className={cn(
                 'w-12 h-12 rounded-full flex items-center justify-center shadow-md transition-transform duration-150 active:scale-95',
-                state.isPlaying
+                isPlaying
                   ? 'bg-forest-deep text-white hover:bg-forest'
                   : 'bg-terracotta text-white hover:opacity-95',
               )}
-              aria-label={state.isPlaying ? 'Pause music' : 'Play vinyl music'}
+              aria-label={isPlaying ? 'Pause music' : 'Play vinyl music'}
             >
-              {state.isPlaying ? (
+              {isPlaying ? (
                 <Pause className="w-5 h-5 fill-current" />
               ) : (
                 <Play className="w-5 h-5 fill-current ml-0.5" />
@@ -303,25 +370,24 @@ export function VinylMusicPlayer() {
 
             <button
               type="button"
-              onClick={handleNextTrack}
+              onClick={() => selectTrack((trackIndex + 1) % tracks.length)}
               className="p-2.5 rounded-full bg-forest/10 text-forest-deep hover:bg-forest/20 transition-colors active:scale-95"
-              aria-label="Next mood track"
-              title="Change mood"
+              aria-label="Next track"
             >
               <SkipForward className="w-4 h-4" />
             </button>
           </div>
 
-          {/* Volume and Needle Crackle Controls */}
+          {/* Volume controls */}
           <div className="pt-2 border-t border-forest/15 flex items-center justify-between text-xs text-foreground/80">
             <div className="flex items-center gap-2 flex-1 max-w-[170px]">
               <button
                 type="button"
                 onClick={handleToggleMute}
                 className="text-forest hover:text-forest-deep transition-colors"
-                aria-label={muted || state.volume === 0 ? 'Unmute' : 'Mute'}
+                aria-label={volume === 0 ? 'Unmute' : 'Mute'}
               >
-                {muted || state.volume === 0 ? (
+                {volume === 0 ? (
                   <VolumeX className="w-4 h-4" />
                 ) : (
                   <Volume2 className="w-4 h-4" />
@@ -332,28 +398,12 @@ export function VinylMusicPlayer() {
                 min="0"
                 max="1"
                 step="0.05"
-                value={muted ? 0 : state.volume}
-                onChange={handleVolumeChange}
+                value={volume}
+                onChange={(event) => changeVolume(event.currentTarget.valueAsNumber)}
                 className="w-full h-1.5 bg-forest/20 rounded-lg appearance-none cursor-pointer accent-forest-deep"
                 aria-label="Music volume"
               />
             </div>
-
-            {/* Vinyl crackle toggle */}
-            <button
-              type="button"
-              onClick={handleToggleCrackle}
-              className={cn(
-                'px-2 py-1 rounded-md text-[10px] font-bold uppercase tracking-wider flex items-center gap-1 border transition-colors',
-                state.crackleEnabled
-                  ? 'border-terracotta text-terracotta bg-terracotta/10'
-                  : 'border-forest/20 text-foreground/50 hover:bg-forest/5',
-              )}
-              title="Toggle authentic needle dust & crackle"
-            >
-              <Sparkles className="w-2.5 h-2.5" />
-              Crackle
-            </button>
           </div>
         </div>
       ) : (
@@ -365,26 +415,26 @@ export function VinylMusicPlayer() {
             onClick={handleTogglePlay}
             className={cn(
               'flex items-center gap-2.5 pl-1.5 pr-3.5 py-1.5 rounded-full bg-[#fbf7ed]/95 border-2 border-forest/25 shadow-[0_6px_22px_rgba(20,30,20,0.18)] hover:shadow-[0_8px_26px_rgba(20,30,20,0.25)] hover:border-forest/40 transition-all duration-300 backdrop-blur-sm',
-              state.isPlaying && 'ring-2 ring-terracotta/30',
+              isPlaying && 'ring-2 ring-terracotta/30',
             )}
             aria-label={
-              state.isPlaying
+              isPlaying
                 ? 'Pause background vinyl music'
                 : 'Play background vinyl music (CircleUp Radio)'
             }
           >
             {/* Spinning 2D Vinyl Disc */}
             <div className="relative">
-              <VinylDisc isPlaying={state.isPlaying} size={42} />
+              <VinylDisc isPlaying={isPlaying} size={42} />
 
               {/* Tiny Play/Pause overlay badge */}
               <span
                 className={cn(
                   'absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full flex items-center justify-center text-[8px] text-white shadow-sm border border-[#fbf7ed]',
-                  state.isPlaying ? 'bg-forest-deep' : 'bg-terracotta',
+                  isPlaying ? 'bg-forest-deep' : 'bg-terracotta',
                 )}
               >
-                {state.isPlaying ? (
+                {isPlaying ? (
                   <Pause className="w-2 h-2 fill-current" />
                 ) : (
                   <Play className="w-2 h-2 fill-current ml-0.5" />
@@ -399,9 +449,9 @@ export function VinylMusicPlayer() {
               </span>
               <div className="flex items-center gap-1.5">
                 <span className="text-xs font-serif font-bold text-forest-deep">
-                  {state.isPlaying ? 'Thrift Radio' : 'Play Music'}
+                  {isPlaying ? 'Thrift Radio' : 'Play Music'}
                 </span>
-                <Soundwave isPlaying={state.isPlaying} />
+                <Soundwave isPlaying={isPlaying} />
               </div>
             </div>
           </button>
