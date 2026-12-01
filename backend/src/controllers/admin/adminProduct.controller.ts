@@ -174,11 +174,8 @@ export const adminProductController = {
         ...payload,
         category: normalizedCats.category,
         categories: normalizedCats.categories,
-        productType: payload.productType === 'Rental'
-          ? 'Rental'
-          : isBrandNewProduct({ condition: payload.condition })
-            ? payload.productType === 'Handcrafted' ? 'Handcrafted' : 'Fresh Find'
-            : payload.productType || 'Pre-Loved',
+        productType: payload.productType ??
+          (isBrandNewProduct({ condition: payload.condition }) ? 'Fresh Find' : 'Pre-Loved'),
       };
       const totalStock =
         normalizedPayload.variants.length > 0

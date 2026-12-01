@@ -1,6 +1,13 @@
 import { z } from 'zod';
 import { moneyPaiseSchema } from './money.js';
 
+export const productImageFramingSchema = z.object({
+  focusX: z.number().min(0).max(100),
+  focusY: z.number().min(0).max(100),
+  zoom: z.number().min(1).max(2),
+});
+export type ProductImageFraming = z.infer<typeof productImageFramingSchema>;
+
 export const productImageSchema = z.object({
   url: z.string().min(1),
   originalUrl: z.string().url().optional(),
@@ -9,11 +16,24 @@ export const productImageSchema = z.object({
   height: z.number().int().positive().optional(),
   isCover: z.boolean().default(false),
   order: z.number().int().nonnegative().default(0),
-  focusX: z.number().min(0).max(100).default(50),
-  focusY: z.number().min(0).max(100).default(50),
-  zoom: z.number().min(1).max(2).default(1),
-});
+}).merge(productImageFramingSchema.partial());
 export type ProductImage = z.infer<typeof productImageSchema>;
+
+// Order belongs to the image list. Metadata follows the URL across cover changes.
+export function alignProductImageDetails(images: readonly string[], details: unknown): ProductImage[] {
+  if (!Array.isArray(details)) return [];
+  const byUrl = new Map<string, ProductImage>();
+  for (const detail of details) {
+    const parsed = productImageSchema.safeParse(detail);
+    if (parsed.success && !byUrl.has(parsed.data.url)) byUrl.set(parsed.data.url, parsed.data);
+  }
+  return images.flatMap((url, order) => {
+    const detail = byUrl.get(url);
+    if (!detail) return [];
+    byUrl.delete(url);
+    return [{ ...detail, order, isCover: order === 0 }];
+  });
+}
 
 export const productMeasurementsSchema = z.object({
   bust: z.string().optional(),
@@ -79,17 +99,16 @@ export function isBrandNewProduct(product: {
   productType?: string | null;
   condition?: string | null;
 }): boolean {
-  if (product.productType === 'Rental') return false;
-  return product.productType === 'Fresh Find' ||
-    product.productType === 'Handcrafted' ||
-    BRAND_NEW_CONDITIONS.some((condition) => condition === product.condition);
+  const type = productTypeSchema.safeParse(product.productType);
+  if (type.success) return type.data === 'Fresh Find' || type.data === 'Handcrafted';
+  return BRAND_NEW_CONDITIONS.some((condition) => condition === product.condition);
 }
 
 export function isThriftedProduct(product: {
   productType?: string | null;
   condition?: string | null;
 }): boolean {
-  return product.productType === 'Pre-Loved' && !isBrandNewProduct(product);
+  return product.productType === 'Pre-Loved';
 }
 
 export function isBrandNewLowStock(product: {

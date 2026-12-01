@@ -60,7 +60,7 @@ export function WishlistPage() {
                 <ProductImageFrame
                   src={product.images[0]}
                   alt={product.name}
-                  framing={product.imageDetails?.[0]}
+                  framing={product.imageDetails?.find((detail) => detail.url === product.images[0])}
                   ratio="4/5"
                   focus="top"
                   rounded="xl"

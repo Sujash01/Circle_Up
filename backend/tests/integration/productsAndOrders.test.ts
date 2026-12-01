@@ -168,7 +168,7 @@ const checkoutState = vi.hoisted(() => {
       const subtotal = items.reduce((sum: number, item: Record<string, any>) => sum + item.price * item.quantity, 0);
       const deliveryFee = subtotal >= 150000 ? 0 : 9000;
       const orderNumber = params.p_order_number;
-      const createdAt = new Date().toISOString();
+      const createdAt = new Date().toISOString().replace(/Z$/, '+00:00');
       const response = {
         id: `order-${orderNumber}`, orderNumber, customerId: params.p_customer_id,
         customer: params.p_customer, shippingAddress: params.p_shipping_address, items,
@@ -198,7 +198,16 @@ const checkoutState = vi.hoisted(() => {
 });
 vi.mock('../../src/services/supabase.service.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/services/supabase.service.js')>();
-  return { ...actual, getSupabaseAdminClient: () => checkoutState.client, isSupabaseConfigured: () => true, isSupabaseCheckoutConfigured: () => true, executeStorefrontCheckoutRpc: checkoutState.execute };
+  return {
+    ...actual,
+    getSupabaseAdminClient: () => checkoutState.client,
+    isSupabaseConfigured: () => true,
+    isSupabaseCheckoutConfigured: () => true,
+    executeStorefrontCheckoutRpc: (params: Parameters<typeof actual.executeStorefrontCheckoutRpc>[0]) =>
+      actual.executeStorefrontCheckoutRpc(params, {
+        rpc: async () => ({ data: await checkoutState.execute(params), error: null }),
+      } as unknown as NonNullable<Parameters<typeof actual.executeStorefrontCheckoutRpc>[1]>),
+  };
 });
 vi.mock('../../src/services/supabaseCatalog.service.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/services/supabaseCatalog.service.js')>();

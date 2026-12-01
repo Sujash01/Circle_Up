@@ -31,7 +31,7 @@ describe('Multi-category products & Brand New condition (shared & backend)', () 
     });
   });
 
-  it('treats new condition labels as Brand New regardless of stale product type', () => {
+  it('uses new condition labels for classification only when the product type is missing', () => {
     expect(productConditionSchema.safeParse('Brand New').success).toBe(true);
     expect(productConditionSchema.safeParse('New With Tags').success).toBe(true);
     expect(productConditionSchema.safeParse('Mint').success).toBe(true);
@@ -51,7 +51,8 @@ describe('Multi-category products & Brand New condition (shared & backend)', () 
 
     expect(parsed.categories).toEqual(['mens-upperwear', 'womens-upperwear']);
     expect(parsed.condition).toBe('Brand New');
-    expect(isBrandNewProduct(parsed)).toBe(true);
+    expect(isBrandNewProduct(parsed)).toBe(false);
+    expect(isBrandNewProduct({ condition: parsed.condition })).toBe(true);
   });
 
   it('round-trips multi-category rows via createProduct and falls back safely for legacy single-category rows', async () => {

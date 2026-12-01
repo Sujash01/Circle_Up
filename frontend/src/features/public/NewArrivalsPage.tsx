@@ -98,7 +98,7 @@ export function NewArrivalsPage() {
               <ProductImageFrame
                 src={spotlight.images[0]}
                 alt={spotlight.name}
-                framing={spotlight.imageDetails?.[0]}
+                framing={spotlight.imageDetails?.find((detail) => detail.url === spotlight.images[0])}
                 ratio="4/4.2"
                 focus="top"
                 rounded="none"

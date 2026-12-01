@@ -4,6 +4,7 @@ import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 import { apiClient } from '@/services/apiClient';
 import { clearStorefrontCache } from '@/services/storefrontApi';
 import {
+  alignProductImageDetails,
   INVENTORY_CATEGORIES,
   extractCategoryCodeFromSerial,
   normalizePriceToPaise,
@@ -229,6 +230,7 @@ export function mapRawProductToStorefront(row: Record<string, unknown>): Product
   const categories = Array.from(new Set([category, ...rawCategories.map((value) => normalizeCategorySlug(String(value || ''), rawSerial))]));
   const productType = (row.product_type || row.productType) as Product['productType'] | undefined;
   const condition = (row.condition as ProductCondition) || 'Gently Used';
+  const imageDetails = row.image_details ?? row.imageDetails;
 
   return {
     id: (row.id as string) || (row.serial_number as string) || (row.serialNumber as string) || 'cu-unknown',
@@ -246,16 +248,14 @@ export function mapRawProductToStorefront(row: Record<string, unknown>): Product
     compareAtPrice: compPrice != null ? normalizePriceToPaise(compPrice) : undefined,
     stock,
     images,
-    imageDetails: Array.isArray(row.image_details ?? row.imageDetails)
-      ? (row.image_details ?? row.imageDetails) as Product['imageDetails']
-      : undefined,
+    imageDetails: Array.isArray(imageDetails) ? alignProductImageDetails(images, imageDetails) : undefined,
     sizes: sizes.length > 0 ? sizes : ['One Size'],
     variants: resolvedVariants,
     category,
     categories,
     categoryLabel: (row.category_label as string) || (row.categoryLabel as string) || (row.category as string) || 'Curated Piece',
     subcategory: (row.subcategory as string) || '',
-    productType: productType || 'Pre-Loved',
+    productType: productType || (isBrandNewProduct({ condition }) ? 'Fresh Find' : 'Pre-Loved'),
     condition,
     gender: (row.gender as GenderTag) || 'Unisex',
     measurements: cleanMeasurementsText,
@@ -332,7 +332,7 @@ export const productService = {
   async initLiveSync(): Promise<void> {
     if (liveSyncPromise) return liveSyncPromise;
     const syncColumns =
-      'id, serial_number, category_code, size_category, name, slug, description, price, original_price, compare_at_price, stock, images, sizes, variants, category, categories, category_label, subcategory, product_type, condition, gender, tags, featured, chest_pick, is_new_arrival, badge, status, created_at, updated_at';
+      'id, serial_number, category_code, size_category, name, slug, description, price, original_price, compare_at_price, stock, images, image_details, sizes, variants, category, categories, category_label, subcategory, product_type, condition, gender, tags, featured, chest_pick, is_new_arrival, badge, status, created_at, updated_at';
 
     const run = (async () => {
       try {

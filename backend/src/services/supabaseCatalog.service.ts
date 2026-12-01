@@ -13,6 +13,7 @@ function catalogDbError(
 }
 import { buildPaginationMeta, parsePagination } from '../utils/pagination.js';
 import {
+  alignProductImageDetails,
   extractCategoryCodeFromSerial,
   HOMEPAGE_RAILS,
   isBrandNewProduct,
@@ -160,7 +161,9 @@ function buildProductRow(
     compare_at_price: data.compareAtPrice != null ? normalizePriceToPaise(data.compareAtPrice) : null,
     stock: data.stock ?? 1,
     images: Array.isArray(data.images) ? data.images : [],
-    ...(Array.isArray(data.imageDetails) ? { image_details: data.imageDetails } : {}),
+    ...(Array.isArray(data.imageDetails)
+      ? { image_details: alignProductImageDetails(data.images ?? [], data.imageDetails) }
+      : {}),
     sizes: Array.isArray(data.sizes) ? data.sizes : [],
     variants: Array.isArray(data.variants) ? data.variants : [],
     ...normalizeProductCategories(data.category, data.categories),
@@ -210,9 +213,7 @@ export function mapSupabaseRowToProductItem(row: Record<string, unknown>): IProd
     compareAtPrice: row.compare_at_price != null ? normalizePriceToPaise(row.compare_at_price) : undefined,
     stock,
     images,
-    imageDetails: Array.isArray(row.image_details)
-      ? row.image_details as ProductType['imageDetails']
-      : undefined,
+    imageDetails: Array.isArray(row.image_details) ? alignProductImageDetails(images, row.image_details) : undefined,
     sizes,
     variants:
       Array.isArray(row.variants) && row.variants.length > 0
@@ -230,7 +231,8 @@ export function mapSupabaseRowToProductItem(row: Record<string, unknown>): IProd
     ),
     categoryLabel: (row.category_label as string) || undefined,
     subcategory: (row.subcategory as string) || undefined,
-    productType: (row.product_type as ProductType['productType']) || 'Pre-Loved',
+    productType: (row.product_type as ProductType['productType']) ||
+      (isBrandNewProduct({ condition: row.condition as string }) ? 'Fresh Find' : 'Pre-Loved'),
     condition: (row.condition as ProductType['condition']) || 'Gently Used',
     gender: (row.gender as ProductType['gender']) || 'Unisex',
     measurements:
@@ -582,7 +584,7 @@ export const supabaseCatalogService = {
       query = query.eq('product_type', productType);
     } else {
       query = query.or(
-        'product_type.in.("Fresh Find","Handcrafted"),condition.in.("Brand New","New With Tags","New Without Tags")',
+        'product_type.in.("Fresh Find","Handcrafted"),and(product_type.is.null,condition.in.("Brand New","New With Tags","New Without Tags"))',
       );
     }
     const { data, error } = await query
@@ -656,7 +658,7 @@ export const supabaseCatalogService = {
     let dbQuery = client
       .from('products')
       .select(
-        'id, serial_number, category_code, size_category, name, slug, price, original_price, compare_at_price, stock, images, sizes, variants, category, categories, category_label, subcategory, product_type, condition, gender, featured, chest_pick, is_new_arrival, badge, status, created_at, updated_at',
+        'id, serial_number, category_code, size_category, name, slug, price, original_price, compare_at_price, stock, images, image_details, sizes, variants, category, categories, category_label, subcategory, product_type, condition, gender, featured, chest_pick, is_new_arrival, badge, status, created_at, updated_at',
         { count: 'exact' },
       );
 
@@ -851,6 +853,14 @@ export const supabaseCatalogService = {
 
     const existingRow = await getAnyProductRowByIdentifier(trimmed, client);
     const existing = mapSupabaseRowToProductItem(existingRow);
+    const changesImages = updates.images !== undefined || updates.imageDetails !== undefined;
+    const hadImageDetails = Array.isArray(existingRow.image_details) && existingRow.image_details.length > 0;
+    if (updates.imageDetails !== undefined || (updates.images !== undefined && hadImageDetails)) {
+      rowUpdates.image_details = alignProductImageDetails(updates.images ?? existing.images, [
+        ...(updates.imageDetails ?? []),
+        ...(existing.imageDetails ?? []),
+      ]);
+    }
     if (updates.variants !== undefined && updates.stock === undefined) {
       rowUpdates.stock = updates.variants.reduce((sum, v) => sum + Math.max(0, Number(v.stock ?? 0)), 0);
     }
@@ -865,7 +875,8 @@ export const supabaseCatalogService = {
     }
     const query = client.from('products').update(rowUpdates).eq('id', existing.id);
     const changesStock = updates.stock !== undefined || updates.variants !== undefined;
-    if (changesStock && typeof existingRow.updated_at === 'string') {
+    const checksVersion = (changesStock || changesImages) && typeof existingRow.updated_at === 'string';
+    if (checksVersion) {
       query.eq('updated_at', existingRow.updated_at);
     }
     const { data: updated, error } = await query.select('*').maybeSingle();
@@ -879,6 +890,9 @@ export const supabaseCatalogService = {
     }
     if (!updated && changesStock) {
       throw new ConflictError('Stock changed while saving this product. Reload it and retry.', 'INVENTORY_CONFLICT');
+    }
+    if (!updated && checksVersion) {
+      throw new ConflictError('This product changed while saving its photos. Reload it and retry.', 'PRODUCT_UPDATE_CONFLICT');
     }
     if (!updated) throw new NotFoundError(`Product "${id}" not found.`, 'PRODUCT_NOT_FOUND');
     return mapSupabaseRowToProductItem(updated);

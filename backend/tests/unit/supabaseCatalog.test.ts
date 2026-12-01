@@ -358,6 +358,7 @@ describe('Supabase Catalog Service - Unit Tests', () => {
           price: 199900,
           serialNumber: 'CU-099',
           stock: 5,
+          images: ['https://example.com/product-800.webp'],
           imageDetails: [{
             url: 'https://example.com/product-800.webp',
             originalUrl: 'https://example.com/product-original.png',
@@ -498,6 +499,61 @@ describe('Supabase Catalog Service - Unit Tests', () => {
         price: 250000,
         images: ['https://circleup.supabase.co/storage/v1/object/public/product-images/products/hash/uuid/800w.webp'],
       }));
+    });
+
+    it('persists framing, keeps it with the image on reorder, and removes metadata on replacement', async () => {
+      const first = '/first.webp';
+      const second = '/second.webp';
+      const replacement = '/replacement.webp';
+      const firstDetail = { url: first, alt: 'First', isCover: true, order: 0, width: 800 };
+      const secondDetail = {
+        url: second, alt: 'Second', isCover: false, order: 1,
+        originalUrl: 'https://example.com/second.png', focusX: 30, focusY: 60, zoom: 1.5,
+      };
+      let row = {
+        id: '33333333-4444-5555-6666-777777777777',
+        serial_number: 'CU-010',
+        name: 'Silk Top',
+        price: 250000,
+        stock: 2,
+        status: 'AVAILABLE',
+        product_type: 'Handcrafted',
+        images: [first, second],
+        image_details: [firstDetail],
+      };
+      const read = () => ({ eq: () => ({ maybeSingle: async () => ({ data: row, error: null }) }) });
+      const update = vi.fn((data: Partial<typeof row>) => {
+        const query = {
+          eq: () => query,
+          select: () => ({
+            maybeSingle: async () => {
+              row = { ...row, ...data };
+              return { data: row, error: null };
+            },
+          }),
+        };
+        return query;
+      });
+      const client = { from: () => ({ select: read, update }) } as never;
+
+      await supabaseCatalogService.updateProduct('CU-010', {
+        imageDetails: [secondDetail], condition: 'Brand New',
+      }, client);
+      const reopened = await supabaseCatalogService.getAdminProduct('CU-010', client);
+      expect(reopened.imageDetails).toEqual([firstDetail, secondDetail]);
+      expect(reopened.productType).toBe('Handcrafted');
+      expect(update.mock.calls[0]?.[0]).not.toHaveProperty('product_type');
+
+      await supabaseCatalogService.updateProduct('CU-010', { images: [second, first] }, client);
+      expect(row.image_details).toEqual([
+        { ...secondDetail, isCover: true, order: 0 },
+        { ...firstDetail, isCover: false, order: 1 },
+      ]);
+
+      const replaced = await supabaseCatalogService.updateProduct('CU-010', { images: [replacement, first] }, client);
+      expect(replaced.images).toEqual([replacement, first]);
+      expect(replaced.imageDetails).toEqual([{ ...firstDetail, isCover: false, order: 1 }]);
+      expect(row.image_details).toEqual(replaced.imageDetails);
     });
 
     describe('permanentDeleteProduct', () => {

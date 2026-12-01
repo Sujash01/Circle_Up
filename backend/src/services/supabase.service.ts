@@ -210,7 +210,7 @@ const storefrontCheckoutRpcResponseSchema = z.object({
   promoCode: z.string().nullable().optional(),
   notes: z.string().nullable().optional(),
   guestAccessToken: z.string().nullable().optional(),
-  createdAt: z.string().datetime(),
+  createdAt: z.string().datetime({ offset: true }).regex(/(?:Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)$/),
 }).superRefine((order, context) => {
   const itemSubtotal = order.items.reduce((sum, item) => sum + item.price * item.quantity, 0);
   if (!Number.isSafeInteger(itemSubtotal) || itemSubtotal !== order.subtotal) {

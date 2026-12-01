@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProductDetailPage } from '../src/features/public/ProductDetailPage';
+import { ProductImageFrame } from '../src/components/storefront/ProductImageFrame';
 import type { Product } from '../src/types/storefront';
 
 const { mockProduct } = vi.hoisted(() => ({
@@ -28,9 +29,8 @@ const { mockProduct } = vi.hoisted(() => ({
       'https://cdn.example.com/gown-landscape.webp',
     ],
     imageDetails: [
-      { url: 'https://cdn.example.com/gown-portrait.webp', originalUrl: 'https://cdn.example.com/gown-original.png', alt: 'Portrait', isCover: true, order: 0, focusX: 35, focusY: 28, zoom: 1.2 },
       { url: 'https://cdn.example.com/gown-square.webp', originalUrl: 'https://cdn.example.com/gown-square-original.png', alt: 'Square', isCover: false, order: 1, focusX: 60, focusY: 42, zoom: 1.4 },
-      { url: 'https://cdn.example.com/gown-landscape.webp', originalUrl: 'https://cdn.example.com/gown-landscape-original.png', alt: 'Landscape', isCover: false, order: 2, focusX: 50, focusY: 50, zoom: 1 },
+      { url: 'https://cdn.example.com/gown-portrait.webp', originalUrl: 'https://cdn.example.com/gown-original.png', alt: 'Portrait', isCover: true, order: 0, focusX: 35, focusY: 28, zoom: 1.2 },
     ],
     tags: ['gown'],
     featured: false,
@@ -134,10 +134,42 @@ describe('ProductDetailPage Image Presentation', () => {
       (viewer?.querySelector('[aria-label="Close image viewer"]') as HTMLButtonElement).click();
     });
 
+    await act(async () => {
+      (container.querySelector('[aria-label="View image 3"]') as HTMLButtonElement).click();
+    });
+    const legacy = container.querySelector<HTMLImageElement>('img[alt="Crimson Evening Gown view 3"]');
+    expect(legacy?.className).toContain('object-top');
+    expect(legacy?.style.objectPosition).toBe('');
+    await act(async () => {
+      (container.querySelector('[aria-label="View full-size product image"]') as HTMLButtonElement).click();
+    });
+    expect(document.querySelector('[role="dialog"] img')?.getAttribute('src'))
+      .toBe('https://cdn.example.com/gown-landscape.webp');
+
     act(() => {
       root.unmount();
     });
     container.remove();
+  });
+
+  it('lets caller crop styles apply for absent, partial, and invalid framing', async () => {
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <>
+          <ProductImageFrame src="/legacy.webp" alt="Top crop" focus="top" />
+          <ProductImageFrame src="/legacy.webp" alt="Garment crop" framing={{ focusX: 40 }} />
+          <ProductImageFrame src="/legacy.webp" alt="Custom crop" imageClassName="object-[50%_62%]" framing={{ focusX: -1, focusY: 50, zoom: 1 }} />
+        </>,
+      );
+    });
+    const images = [...container.querySelectorAll('img')];
+    expect(images.map((img) => img.style.objectPosition)).toEqual(['', '', '']);
+    expect(images[0]?.classList.contains('object-top')).toBe(true);
+    expect(images[1]?.classList.contains('object-[center_25%]')).toBe(true);
+    expect(images[2]?.classList.contains('object-[50%_62%]')).toBe(true);
+    act(() => root.unmount());
   });
 
   it('shows the Brand New badge on details from the persisted Fresh Find classification', async () => {

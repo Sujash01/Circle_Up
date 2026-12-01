@@ -152,10 +152,12 @@ describe('Multi-category storefront & CRM + Brand New condition', () => {
     productService.setProducts([
       makeProduct({ id: 'new', productType: 'Fresh Find', condition: 'Brand New' }),
       makeProduct({ id: 'thrift', productType: 'Pre-Loved', condition: 'Mint', isNewArrival: true }),
-      makeProduct({ id: 'misclassified', productType: 'Pre-Loved', condition: 'Brand New' }),
+      makeProduct({ id: 'pre-loved-with-tags', productType: 'Pre-Loved', condition: 'Brand New' }),
+      makeProduct({ id: 'handcrafted', productType: 'Handcrafted', condition: 'Mint' }),
+      makeProduct({ id: 'rental', productType: 'Rental', condition: 'Brand New' }),
     ]);
-    expect(productService.getBrandNewProducts().map(({ id }) => id).sort()).toEqual(['misclassified', 'new']);
-    expect(productService.getThriftedProducts().map(({ id }) => id)).toEqual(['thrift']);
+    expect(productService.getBrandNewProducts().map(({ id }) => id).sort()).toEqual(['handcrafted', 'new']);
+    expect(productService.getThriftedProducts().map(({ id }) => id).sort()).toEqual(['pre-loved-with-tags', 'thrift']);
   });
 
   it('renders the Brand New card badge only for persisted Fresh Find classification', async () => {
@@ -177,7 +179,7 @@ describe('Multi-category storefront & CRM + Brand New condition', () => {
         </MemoryRouter>,
       );
     });
-    expect(host.querySelector('[aria-label="Brand New product"]')?.textContent).toBe('Brand New');
+    expect(host.querySelector('[aria-label="Brand New product"]')).toBeNull();
     act(() => root.unmount());
   });
 });

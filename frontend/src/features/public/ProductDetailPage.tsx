@@ -315,6 +315,8 @@ export function ProductDetailPage() {
     );
   }
 
+  const activeImage = product.images[activeImageIdx] ?? product.images[0];
+  const activeImageDetails = product.imageDetails?.find((detail) => detail.url === activeImage);
   const selectedVariant = availableVariants.find((v) => v.id === selectedVariantId);
   const activePrice = selectedVariant?.priceOverride ?? product.price;
   const maxStock = selectedVariant ? selectedVariant.stock : product.stock;
@@ -381,10 +383,10 @@ export function ProductDetailPage() {
             return (
               <>
                 <ProductImageFrame
-                  src={product.images[activeImageIdx] ?? product.images[0]}
+                  src={activeImage}
                   alt={`${product.name} view ${activeImageIdx + 1}`}
                   ratio={isThriftedTreasure ? 'square' : '4/5'}
-                  framing={product.imageDetails?.[activeImageIdx]}
+                  framing={activeImageDetails}
                   focus={isThriftedTreasure ? 'center' : 'top'}
                   rounded="2xl"
                   priority
@@ -439,7 +441,7 @@ export function ProductDetailPage() {
                           src={imgSrc}
                           alt=""
                           ratio={isThriftedTreasure ? 'square' : '4/5'}
-                          framing={product.imageDetails?.[idx]}
+                          framing={product.imageDetails?.find((detail) => detail.url === imgSrc)}
                           focus={isThriftedTreasure ? 'center' : 'top'}
                           rounded="lg"
                         />
@@ -754,7 +756,7 @@ export function ProductDetailPage() {
           </div>
           <div className="max-h-[88vh] max-w-[94vw] overflow-auto">
             <img
-              src={product.imageDetails?.[activeImageIdx]?.originalUrl ?? product.images[activeImageIdx] ?? product.images[0]}
+              src={activeImageDetails?.originalUrl ?? activeImage}
               alt={`${product.name} full-size view`}
               className="mx-auto block"
               style={{

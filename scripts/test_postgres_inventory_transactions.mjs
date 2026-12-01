@@ -7,7 +7,10 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { promisify } from 'node:util';
+import supertest from 'supertest';
+import { tsImport } from 'tsx/esm/api';
 
 const exec = promisify(execFile);
 const psql = process.env.CIRCLEUP_TEST_PSQL || 'psql';
@@ -762,6 +765,68 @@ async function runFinancialTests() {
   await runCouponTests({ payInFull, reconcileCancellation });
 }
 
+async function verifyCheckoutApiReplay(items, promoCode) {
+  const rpcResponses = [];
+  const rpcServer = createServer(async (req, res) => {
+    res.setHeader('content-type', 'application/json');
+    if (req.method === 'GET' && req.url.startsWith('/rest/v1/site_settings?')) {
+      res.end(JSON.stringify([{ whatsapp_number: '+919111111111', is_whatsapp_verified: true }]));
+      return;
+    }
+    if (req.method !== 'POST' || req.url !== '/rest/v1/rpc/process_storefront_checkout') {
+      res.writeHead(404).end('{}');
+      return;
+    }
+    try {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      const params = JSON.parse(body);
+      const args = [
+        'p_key_hash', 'p_fingerprint', 'p_customer_id', 'p_customer', 'p_shipping_address', 'p_items',
+        'p_payment_method', 'p_promo_code', 'p_notes', 'p_guest_access_token_hash',
+        'p_guest_access_expires_at', 'p_order_number',
+      ].map((key) => {
+        const value = params[key];
+        if (value == null) return 'null';
+        return quote(typeof value === 'object' ? JSON.stringify(value) : value);
+      });
+      // The deployed public RPC stays blocked. Exercise its underlying transaction in this disposable fixture.
+      const result = await adminJson("set time zone 'Asia/Kolkata'; select public.inventory_process_checkout(" + args.join(',') + ');');
+      rpcResponses.push(result);
+      res.end(JSON.stringify(result));
+    } catch (error) {
+      res.writeHead(500).end(JSON.stringify({ message: error.stderr ?? error.message }));
+    }
+  });
+  await new Promise((resolve, reject) => rpcServer.once('error', reject).listen(0, '127.0.0.1', resolve));
+  try {
+    Object.assign(process.env, {
+      NODE_ENV: 'test', LOG_LEVEL: 'silent',
+      SUPABASE_URL: `http://127.0.0.1:${rpcServer.address().port}`,
+      SUPABASE_SERVICE_ROLE_KEY: 'circleup-disposable-test-key-0001',
+      STOREFRONT_CHECKOUT_ENABLED: 'false', RAZORPAY_ENABLED: 'false',
+      MONETARY_RECONCILIATION_VERIFIED: 'false', UPSTASH_REDIS_REST_URL: '',
+    });
+    const { createApp } = await tsImport('../backend/src/app.ts', import.meta.url);
+    const app = createApp();
+    const checkoutRequest = () => supertest(app).post('/api/v1/orders')
+      .set('Idempotency-Key', 'postgres-api-replay-key')
+      .send({ customer, shippingAddress: shipping, items, paymentMethod: 'WHATSAPP_UPI', promoCode });
+    const first = await checkoutRequest();
+    assert.equal(first.status, 201, JSON.stringify(first.body));
+    const retry = await checkoutRequest();
+    assert.equal(retry.status, 201, JSON.stringify(retry.body));
+    assert.deepEqual(first.body.data, retry.body.data);
+    assert.equal(rpcResponses.length, 2);
+    assert.deepEqual(rpcResponses[0], rpcResponses[1]);
+    assert.equal(first.body.data.id, rpcResponses[0].id);
+    assert.equal(first.body.data.createdAt, rpcResponses[0].createdAt);
+    return first.body.data;
+  } finally {
+    await new Promise((resolve, reject) => rpcServer.close((error) => error ? reject(error) : resolve()));
+  }
+}
+
 async function runCouponTests({ payInFull, reconcileCancellation }) {
   const authId = '10000000-0000-0000-0000-000000000011';
   const crmId = '10000000-0000-0000-0000-000000000012';
@@ -896,11 +961,25 @@ async function runCouponTests({ payInFull, reconcileCancellation }) {
   assert.equal(guestQuote.valid, true);
   assert.equal(guestQuote.isEstimate, true);
   await expectError(adminJson(request('quota-guest-rejected', 'QUOTA-CUSTOMER', itemsC, null, verifiedEmail)), /COUPON_VERIFIED_CUSTOMER_REQUIRED/);
-  const replaySql = request('quota-idempotent-replay', 'QUOTA-REPLAY', itemsD);
-  const [original, replay] = await Promise.all([adminJson(replaySql), adminJson(replaySql)]);
-  assert.equal(original.id, replay.id);
+  const stockBeforeReplay = await stock('QUOTA-D');
+  const original = await verifyCheckoutApiReplay(itemsD, 'QUOTA-REPLAY');
+  assert.equal(stockBeforeReplay, '12:12');
+  assert.equal(await stock('QUOTA-D'), '11:11');
+  assert.match(original.createdAt, /\+05:30$/);
   assert.equal(await usage('QUOTA-REPLAY'), '1');
   assert.equal(await sql("select count(*) from public.coupon_redemptions where coupon_code = 'QUOTA-REPLAY'"), '1');
+
+  await sql("insert into public.coupons (code,discount_type,discount_value,usage_limit) values ('QUOTA-UTC','FIXED',1000,1);");
+  const utc = await adminJson("set time zone 'UTC';" + request('quota-utc', 'QUOTA-UTC', itemsD, authId, verifiedEmail));
+  assert.match(utc.createdAt, /\+00:00$/);
+  const { executeStorefrontCheckoutRpc } = await tsImport('../backend/src/services/supabase.service.ts', import.meta.url);
+  for (const response of [utc, { ...utc, createdAt: utc.createdAt.replace(/\+00:00$/, 'Z') }]) {
+    const received = await executeStorefrontCheckoutRpc({}, {
+      rpc: async () => ({ data: response, error: null }),
+    });
+    assert.equal(received.id, response.id);
+    assert.equal(received.createdAt, response.createdAt);
+  }
 
   const collection = await sql("insert into public.collections (title,slug) values ('Quota collection','quota-collection') returning id;");
   await sql("insert into public.collection_products (collection_id,product_id) select "
@@ -1115,6 +1194,16 @@ async function rehearseProductionSchema() {
   await command(db, '-f', 'supabase/tests/inventory_transaction_fixture.sql');
   await loadProductionFunctions();
   await seedProductionHistory();
+  const imagePatch = 'supabase/patches/production_product_image_framing.sql';
+  const historicalImages = await sql('select to_jsonb(images) from public.products where id = ' + quote(historicalProduct));
+  await command(db, '-f', imagePatch);
+  assert.equal(await sql('select image_details from public.products where id = ' + quote(historicalProduct)), '[]');
+  await sql("update public.products set image_details = '[{\"url\":\"/historical.webp\",\"zoom\":1.25}]' where id = " + quote(historicalProduct));
+  await command(db, '-f', imagePatch);
+  assert.equal(await sql('select to_jsonb(images) from public.products where id = ' + quote(historicalProduct)), historicalImages);
+  assert.equal(await sql('select image_details->0->>\'zoom\' from public.products where id = ' + quote(historicalProduct)), '1.25');
+  await expectError(sql("update public.products set image_details = '{}' where id = " + quote(historicalProduct)),
+    /products_image_details_array_check/);
 
   await sql('alter table public.order_items rename column quantity to incompatible_quantity');
   await expectError(installedPatch(), /Incompatible production columns/);
@@ -1202,7 +1291,10 @@ async function runRentalTests() {
   await installFunctionFromFile(batch1, 'admin_update_rental_booking');
   await installFunctionFromFile(batch1, 'submit_rental_booking');
   await command(db, '-f', 'supabase/migrations/20261217100000_rental_booking_integrity_and_pricing.sql');
+  await command(db, '-f', 'supabase/patches/production_rental_booking_correction.sql');
   await command(db, '-f', 'supabase/migrations/20261218100000_revoke_public_rental_booking_inserts.sql');
+  assert.equal(await sql("select prosecdef and pronargdefaults = 1 from pg_proc where oid = "
+    + "'public.submit_rental_booking(uuid,text,text,text,text,date,date,text)'::regprocedure"), 't');
   assert.equal(await sql("select has_table_privilege('anon','public.rental_bookings','INSERT')"), 'f');
   assert.equal(await sql("select has_table_privilege('authenticated','public.rental_bookings','INSERT')"), 'f');
   assert.equal(await sql("select has_table_privilege('service_role','public.rental_bookings','INSERT')"), 't');

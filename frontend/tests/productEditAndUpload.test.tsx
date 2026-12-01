@@ -420,13 +420,15 @@ describe('Product Edit & Image Upload Flow', () => {
         url: uploadedUrl,
         originalUrl,
         focusX: 65,
-        focusY: 50,
+        focusY: 0,
         zoom: 1.6,
       }),
     ]);
   });
 
-  it('replaces image on existing product, deletes removed image, and saves updated image array', async () => {
+  it.each(['Handcrafted', 'Rental', 'Fresh Find', 'Pre-Loved'] as const)(
+    'replaces an image without carrying framing to the replacement or changing the stored %s type',
+    async (productType) => {
     const oldUrl = 'https://circleup.supabase.co/storage/v1/object/public/product-images/products/old/old/800w.webp';
     const newUrl = 'https://circleup.supabase.co/storage/v1/object/public/product-images/products/new/new/800w.webp';
 
@@ -439,7 +441,10 @@ describe('Product Edit & Image Upload Flow', () => {
       stock: 1,
       status: 'AVAILABLE',
       category: 'womens-one-piece',
+      productType,
+      condition: 'Brand New',
       images: [oldUrl],
+      imageDetails: [{ url: oldUrl, originalUrl: 'https://example.com/old.png', focusX: 25, focusY: 40, zoom: 1.4 }],
     } as unknown as Product;
 
     vi.spyOn(adminApi, 'getProduct').mockResolvedValue(mockProduct);
@@ -507,6 +512,10 @@ describe('Product Edit & Image Upload Flow', () => {
     expect(updateSpy).toHaveBeenCalledTimes(1);
     const calledPayload = updateSpy.mock.calls[0]![1];
     expect(calledPayload.images).toEqual([newUrl]);
+    expect(calledPayload).not.toHaveProperty('productType');
+    expect(calledPayload.imageDetails).toEqual([
+      expect.objectContaining({ url: newUrl, originalUrl: newUrl, focusX: undefined, focusY: undefined, zoom: undefined }),
+    ]);
 
     // Verify that old unreferenced image was removed via deleteMedia
     expect(deleteMediaSpy).toHaveBeenCalledWith(oldUrl);

@@ -21,7 +21,10 @@ import {
   resolveSizeChartForCategory,
   extractCategoryCodeFromSerial,
   convertRupeesToPaise,
-  isBrandNewProduct,
+  alignProductImageDetails,
+  productImageFramingSchema,
+  productImageSchema,
+  type ProductImage,
   THRIFTED_TREASURE_SUBCATEGORIES,
   normalizeProductCategories,
 } from '@circleup/shared';
@@ -77,14 +80,15 @@ interface ProductDraftSnapshot {
   images: ImageItem[];
 }
 
-interface ImageItem {
-  url: string;
-  originalUrl: string;
+interface ImageItem extends Omit<ProductImage, 'alt' | 'order'> {
   altText: string;
-  isCover: boolean;
-  focusX: number;
-  focusY: number;
-  zoom: number;
+}
+
+function getPreviewFramingStyle(image: ImageItem) {
+  const framing = productImageFramingSchema.safeParse(image).data;
+  if (!framing) return undefined;
+  const position = `${framing.focusX}% ${framing.focusY}%`;
+  return { objectPosition: position, transform: `scale(${framing.zoom})`, transformOrigin: position };
 }
 
 export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' | 'thrifted' } = {}) {
@@ -278,18 +282,17 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
 
           if (found.images && found.images.length > 0) {
             setPersistedImageUrls(found.images);
-            const imageDetails = Array.isArray(found.imageDetails) ? found.imageDetails : [];
+            const imageDetails = alignProductImageDetails(found.images, found.imageDetails);
             setImages(
-              found.images.map((img: string, idx: number) => ({
-                url: img,
-                originalUrl: imageDetails.find((detail) => detail.url === img)?.originalUrl ?? img,
-                altText: imageDetails.find((detail) => detail.url === img)?.alt
-                  || `${found.name} preview photo ${idx + 1}`,
-                isCover: imageDetails.find((detail) => detail.url === img)?.isCover ?? idx === 0,
-                focusX: imageDetails.find((detail) => detail.url === img)?.focusX ?? 50,
-                focusY: imageDetails.find((detail) => detail.url === img)?.focusY ?? 50,
-                zoom: imageDetails.find((detail) => detail.url === img)?.zoom ?? 1,
-              })),
+              found.images.map((url, idx) => {
+                const detail = imageDetails.find((image) => image.url === url);
+                return {
+                  ...detail,
+                  url,
+                  altText: detail?.alt || `${found.name} preview photo ${idx + 1}`,
+                  isCover: idx === 0,
+                };
+              }),
             );
           } else {
             setPersistedImageUrls([]);
@@ -464,10 +467,7 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
     setImages(Array.isArray(pendingDraft.images)
       ? pendingDraft.images.map((image) => ({
           ...image,
-          originalUrl: image.originalUrl ?? image.url,
-          focusX: image.focusX ?? 50,
-          focusY: image.focusY ?? 50,
-          zoom: image.zoom ?? 1,
+          originalUrl: productImageSchema.shape.originalUrl.safeParse(image.originalUrl).data,
         }))
       : []);
     setPendingDraft(null);
@@ -499,9 +499,6 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
           originalUrl: r.original,
           altText: `${name || 'Product'} photo ${prev.length + i + 1}`,
           isCover: !hasCoverAlready && i === 0,
-          focusX: 50,
-          focusY: 50,
-          zoom: 1,
         }));
         return [...prev, ...newItems];
       });
@@ -523,6 +520,18 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
       }
       return next;
     });
+    setIsDirty(true);
+  };
+
+  const defaultFocusY = category === 'thrifted-treasure' ? 50 : 0;
+  const updateImageFraming = (index: number, field: 'focusX' | 'focusY' | 'zoom', value: number) => {
+    setImages((prev) => prev.map((item, i) => i === index ? {
+      ...item,
+      focusX: item.focusX ?? 50,
+      focusY: item.focusY ?? defaultFocusY,
+      zoom: item.zoom ?? 1,
+      [field]: value,
+    } : item));
     setIsDirty(true);
   };
 
@@ -665,9 +674,7 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
       category: normalizedCats.category,
       categories: normalizedCats.categories,
       subcategory: subcategory.trim(),
-      productType: isBrandNewProduct({ productType: creationType, condition })
-        ? 'Fresh Find'
-        : creationType,
+      ...(creationType ? { productType: creationType } : {}),
       condition,
       ...(makerNote.trim() ? { makerNote: makerNote.trim() } : {}),
       gender,
@@ -683,6 +690,8 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
       imageDetails: sortedImageItems.map((img, order) => ({
         url: img.url,
         originalUrl: img.originalUrl,
+        width: img.width,
+        height: img.height,
         alt: img.altText.trim(),
         isCover: order === 0,
         order,
@@ -1181,12 +1190,8 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
                     <img
                       src={img.url}
                       alt={img.altText}
-                      className="size-full object-cover"
-                      style={{
-                        objectPosition: `${img.focusX}% ${img.focusY}%`,
-                        transform: `scale(${img.zoom})`,
-                        transformOrigin: `${img.focusX}% ${img.focusY}%`,
-                      }}
+                      className={`size-full object-cover ${defaultFocusY === 0 ? 'object-top' : 'object-center'}`}
+                      style={getPreviewFramingStyle(img)}
                     />
                     {img.isCover && (
                       <span className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-[#1e2a1c] text-[#f8f4e2] text-[0.65rem] font-bold uppercase tracking-wider shadow-xs flex items-center gap-1">
@@ -1202,7 +1207,7 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
                       <X className="size-3" />
                     </button>
                     <a
-                      href={img.originalUrl}
+                      href={img.originalUrl ?? img.url}
                       target="_blank"
                       rel="noopener noreferrer"
                       aria-label={`View original image ${idx + 1}`}
@@ -1237,53 +1242,41 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
                       Storefront framing
                     </legend>
                     <label className="block text-[0.65rem] text-[#1e2a1c]/75">
-                      Horizontal position: {img.focusX}%
+                      Horizontal position: {img.focusX ?? 50}%
                       <input
                         type="range"
                         min="0"
                         max="100"
                         step="1"
-                        value={img.focusX}
+                        value={img.focusX ?? 50}
                         aria-label={`Image ${idx + 1} horizontal framing`}
-                        onChange={(e) => {
-                          const focusX = Number(e.target.value);
-                          setImages((prev) => prev.map((item, i) => i === idx ? { ...item, focusX } : item));
-                          setIsDirty(true);
-                        }}
+                        onChange={(e) => updateImageFraming(idx, 'focusX', Number(e.target.value))}
                         className="mt-1 block w-full accent-primary"
                       />
                     </label>
                     <label className="block text-[0.65rem] text-[#1e2a1c]/75">
-                      Vertical position: {img.focusY}%
+                      Vertical position: {img.focusY ?? defaultFocusY}%
                       <input
                         type="range"
                         min="0"
                         max="100"
                         step="1"
-                        value={img.focusY}
+                        value={img.focusY ?? defaultFocusY}
                         aria-label={`Image ${idx + 1} vertical framing`}
-                        onChange={(e) => {
-                          const focusY = Number(e.target.value);
-                          setImages((prev) => prev.map((item, i) => i === idx ? { ...item, focusY } : item));
-                          setIsDirty(true);
-                        }}
+                        onChange={(e) => updateImageFraming(idx, 'focusY', Number(e.target.value))}
                         className="mt-1 block w-full accent-primary"
                       />
                     </label>
                     <label className="block text-[0.65rem] text-[#1e2a1c]/75">
-                      Zoom: {img.zoom.toFixed(2)}×
+                      Zoom: {(img.zoom ?? 1).toFixed(2)}×
                       <input
                         type="range"
                         min="1"
                         max="2"
                         step="0.05"
-                        value={img.zoom}
+                        value={img.zoom ?? 1}
                         aria-label={`Image ${idx + 1} framing zoom`}
-                        onChange={(e) => {
-                          const zoom = Number(e.target.value);
-                          setImages((prev) => prev.map((item, i) => i === idx ? { ...item, zoom } : item));
-                          setIsDirty(true);
-                        }}
+                        onChange={(e) => updateImageFraming(idx, 'zoom', Number(e.target.value))}
                         className="mt-1 block w-full accent-primary"
                       />
                     </label>

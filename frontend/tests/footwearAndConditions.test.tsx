@@ -56,7 +56,7 @@ describe('Footwear category & New Without Tags / Minor Defects conditions (front
         category: 'jewellery',
         categoryLabel: 'Jewellery',
         subcategory: 'Earrings',
-        productType: 'Pre-Loved',
+        productType: 'Fresh Find',
         condition: 'New Without Tags',
         gender: 'Women',
         tags: ['jewellery'],

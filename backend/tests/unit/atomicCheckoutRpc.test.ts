@@ -390,8 +390,11 @@ describe('Milestone 1, Step 2: Atomic Checkout RPC Unit & Verification Test Suit
     expect(ephemeralToken).toBe(expectedToken);
   });
 
-  // 15. Guest token never appearing in cached JSON
-  it('15. [MOCKED / UNIT] Strictly guarantees guestAccessToken is null in database response_payload', async () => {
+  it.each([
+    '2026-12-01T18:04:56.123456+05:30',
+    '2026-12-01T12:34:56.123456+00:00',
+    '2026-12-01T12:34:56.123456Z',
+  ])('accepts checkout createdAt %s without altering the cached response', async (createdAt) => {
     const mockResponse: StorefrontCheckoutRpcResponse = {
       id: 'uuid-secure-order',
       orderNumber: 'ORD-261122-A1B2C3D4',
@@ -415,15 +418,22 @@ describe('Milestone 1, Step 2: Atomic Checkout RPC Unit & Verification Test Suit
       paymentMethod: 'CASH_ON_DELIVERY',
       paymentStatus: 'PENDING',
       guestAccessToken: null, // ZERO PLAINTEXT TOKEN IN DB
-      createdAt: new Date().toISOString(),
+      createdAt,
     };
 
     const mockClient = {
       rpc: vi.fn().mockResolvedValue({ data: mockResponse, error: null }),
     } as unknown as SupabaseClient;
 
-    const res = await executeStorefrontCheckoutRpc(dummyPayload, mockClient);
-    expect(res.guestAccessToken).toBeNull();
+    await expect(executeStorefrontCheckoutRpc(dummyPayload, mockClient)).resolves.toEqual(mockResponse);
+    await expect(executeStorefrontCheckoutRpc(dummyPayload, mockClient)).resolves.toEqual(mockResponse);
+
+    for (const timezone of ['', '+25:00', '+00:60']) {
+      mockResponse.createdAt = '2026-12-01T12:34:56.123456' + timezone;
+      await expect(executeStorefrontCheckoutRpc(dummyPayload, mockClient)).rejects.toMatchObject({
+        code: 'CHECKOUT_RESPONSE_INVALID',
+      });
+    }
   });
 
   it('rejects malformed success responses', async () => {

@@ -758,7 +758,7 @@ export function HomePage() {
       tag: p.sizes?.[0] ? `Size ${p.sizes[0]}` : p.condition || 'Curated find',
       bg: backgrounds[idx % backgrounds.length]!,
       img: p.images[0] || bag1,
-      framing: p.imageDetails?.[0],
+      framing: p.imageDetails?.find((detail) => detail.url === p.images[0]),
       to: `/product/${p.slug}`,
     }));
   }, [allProducts]);
@@ -776,7 +776,7 @@ export function HomePage() {
     .map((p) => ({
       id: p.id,
       img: p.images[0] || rtw1,
-      framing: p.imageDetails?.[0],
+      framing: p.imageDetails?.find((detail) => detail.url === p.images[0]),
       name: p.name,
       price: formatPrice(p.price),
       width: 912,
@@ -791,7 +791,7 @@ export function HomePage() {
     .map((p) => ({
       id: p.id,
       img: p.images[0] || bag1,
-      framing: p.imageDetails?.[0],
+      framing: p.imageDetails?.find((detail) => detail.url === p.images[0]),
       name: p.name,
       price: formatPrice(p.price),
       width: 1008,
@@ -845,7 +845,7 @@ export function HomePage() {
     .map((product) => ({
       id: product.id,
       img: product.images[0] || rtw1,
-      framing: product.imageDetails?.[0],
+      framing: product.imageDetails?.find((detail) => detail.url === product.images[0]),
       name: product.name,
       price: formatPrice(product.price),
       badge: 'Brand New',
@@ -874,7 +874,7 @@ export function HomePage() {
     .map((product) => ({
       id: product.id,
       img: product.images[0] || rtw1,
-      framing: product.imageDetails?.[0],
+      framing: product.imageDetails?.find((detail) => detail.url === product.images[0]),
       name: product.name,
       price: formatPrice(product.price),
       width: 912,
