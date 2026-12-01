@@ -419,6 +419,9 @@ describe('Rental Rail & Rental Detail UX', () => {
     expect(selectEl!.className).toContain('text-cocoa');
     expect(container.querySelector('.dark')).toBeNull();
     expect(container.querySelector('.bg-black')).toBeNull();
+    expect(container.textContent).toContain('Rentals are available exclusively through WhatsApp enquiries');
+    expect(container.textContent).toContain('picked up from and returned to the store');
+    expect(container.textContent).not.toContain('prepaid protective garment bag');
 
     await act(async () => root.unmount());
     container.remove();

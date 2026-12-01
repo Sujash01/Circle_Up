@@ -1096,7 +1096,11 @@ export function CartPage() {
                   </button>
                 </div>
 
-                <p className="text-[0.68rem] text-muted-foreground text-center pt-2">
+                <p className="text-[0.68rem] text-muted-foreground text-center pt-1">
+                  Orders are confirmed only after full payment has been received (Cash on Delivery is not available). Cancellation requests must be raised within 48 hours of placing your order and cannot be accommodated once dispatched.
+                </p>
+
+                <p className="text-[0.68rem] text-muted-foreground text-center pt-1">
                   By placing your order, you agree to our{' '}
                   <Link to="/terms" className="text-primary hover:underline">Terms & Conditions</Link>,{' '}
                   <Link to="/privacy-policy" className="text-primary hover:underline">Privacy Policy</Link>,{' '}

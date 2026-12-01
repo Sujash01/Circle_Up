@@ -47,7 +47,11 @@ export function mapApiRentalToProduct(raw: unknown): RentalProduct {
     unavailableRanges: rentalDateRangeSchema.array().catch([]).parse(item.unavailableRanges),
     terms: Array.isArray(item.terms)
       ? item.terms.map(String)
-      : ['Dry-cleaned & steamed before dispatch', 'Return in prepaid protective garment bag'],
+      : [
+          'Rentals are available exclusively through WhatsApp enquiries',
+          'All rental items must be picked up from and returned to the store',
+          'Rental duration, charges, security deposit (if applicable), and return dates will be confirmed over WhatsApp before the booking is finalised',
+        ],
     availabilityLabel:
       (item.availabilityLabel as RentalProduct['availabilityLabel']) ||
       (item.isAvailable !== false ? 'Available' : 'Limited Dates'),

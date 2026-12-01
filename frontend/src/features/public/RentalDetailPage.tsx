@@ -1,12 +1,14 @@
-import { ArrowLeft, ZoomIn, ZoomOut } from 'lucide-react';
+import { ArrowLeft, MessageCircle, ZoomIn, ZoomOut } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { EmptyState } from '@/components/storefront/EmptyState';
 import { ProductImageFrame } from '@/components/storefront/ProductImageFrame';
 import { formatPrice, rentalBusinessDate, rentalPhoneSchema } from '@circleup/shared';
+import { cartService } from '@/services/cartService';
 import { mapApiRentalToProduct } from '@/services/rentalMappers';
 import { rentalService } from '@/services/rentalService';
 import { storefrontApi } from '@/services/storefrontApi';
+import { useStorefrontSettings } from '@/services/storefrontSettingsService';
 import type { RentalProduct, SimulatedRentalRequest } from '@/types/storefront';
 
 function addDaysIso(startIso: string, deltaDays: number): string {
@@ -18,6 +20,7 @@ function addDaysIso(startIso: string, deltaDays: number): string {
 
 export function RentalDetailPage() {
   const { slug } = useParams<{ slug: string }>();
+  const { whatsappNumber } = useStorefrontSettings();
 
   const [rental, setRental] = useState<RentalProduct | null>(null);
   const [status, setStatus] = useState<'loading' | 'ready' | 'not-found' | 'error'>('loading');
@@ -213,6 +216,16 @@ export function RentalDetailPage() {
 
   const isUnavailable = rental.isAvailable === false;
   const codeBadge = rental.categoryCode || rental.serialNumber;
+  const whatsappEnquiryUrl = cartService.buildRentalWhatsAppUrl(
+    {
+      name: rental.name,
+      slug: rental.slug,
+      categoryCode: rental.categoryCode,
+      serialNumber: rental.serialNumber,
+    },
+    whatsappNumber,
+    { size, startDate, endDate },
+  );
 
   return (
     <div className="space-y-12 max-w-7xl mx-auto">
@@ -304,7 +317,7 @@ export function RentalDetailPage() {
                 {formatPrice(rental.dailyRate)} / day
               </span>
               <span className="text-xs text-terracotta">
-                Deposit: {formatPrice(rental.securityDeposit)} ·{' '}
+                Security Deposit (if applicable): {formatPrice(rental.securityDeposit)} ·{' '}
                 {isUnavailable ? 'Currently Unavailable' : rental.availabilityLabel}
               </span>
             </div>
@@ -328,13 +341,36 @@ export function RentalDetailPage() {
 
           {isUnavailable && (
             <div role="status" className="border border-destructive/30 bg-destructive/5 p-3 text-xs text-destructive">
-              This rental piece is currently unavailable for booking. Browse other pieces on the{' '}
+              This rental piece is currently unavailable for enquiries. Browse other pieces on the{' '}
               <Link to="/rentals" className="underline font-semibold">
                 Rental Rail
               </Link>
               .
             </div>
           )}
+
+          <div className="border border-primary/25 bg-accent/50 p-4 space-y-2 text-xs">
+            <p className="font-semibold uppercase tracking-wider text-forest-deep">
+              WhatsApp Enquiry &amp; In-Store Rentals
+            </p>
+            <p className="text-cocoa/85 leading-relaxed">
+              Rentals are available exclusively through WhatsApp enquiries. All rental items must be
+              picked up from and returned to the store. Rental duration, charges, security deposit
+              (if applicable), and return dates will be confirmed over WhatsApp before the booking
+              is finalised.
+            </p>
+            {whatsappEnquiryUrl && (
+              <a
+                href={whatsappEnquiryUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex w-full items-center justify-center gap-2 bg-[#25D366] hover:bg-[#20bd5a] text-white px-5 py-3 text-xs font-bold uppercase tracking-widest transition-colors shadow-xs"
+              >
+                <MessageCircle className="size-4" />
+                <span>Enquire on WhatsApp</span>
+              </a>
+            )}
+          </div>
 
           <div className="bg-secondary/70 p-4 space-y-2 text-xs">
             <p className="font-semibold uppercase tracking-wider text-cocoa">
@@ -435,7 +471,7 @@ export function RentalDetailPage() {
                 </span>
               </div>
               <div className="flex justify-between">
-                <span className="text-terracotta">Refundable Security Deposit</span>
+                <span className="text-terracotta">Security Deposit (if applicable)</span>
                 <span className="font-medium tabular-nums">
                   {formatPrice(quote.securityDeposit)}
                 </span>
@@ -491,14 +527,14 @@ export function RentalDetailPage() {
                 type="text"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                placeholder="Any fit or pickup timing notes"
+                placeholder="Any fit or in-store pickup timing notes"
                 className="w-full border-b border-foreground/30 bg-transparent py-2 text-sm text-cocoa focus:border-primary focus:outline-none"
               />
             </div>
 
             <div className="text-xs text-foreground/80 space-y-1">
               <p className="font-semibold uppercase tracking-wider text-terracotta">
-                Rental Terms &amp; Care
+                Rentals Policy
               </p>
               <ul className="list-disc pl-4 space-y-1">
                 {rental.terms.map((term) => (
@@ -518,22 +554,24 @@ export function RentalDetailPage() {
               disabled={isUnavailable || !quote.valid || submitting}
               className="w-full bg-primary py-3.5 text-xs font-semibold uppercase tracking-widest text-primary-foreground transition-colors hover:bg-forest-deep disabled:opacity-45"
             >
-              Submit Rental Request
+              Send Rental Enquiry
             </button>
           </form>
 
           {latestRequest && (
             <div className="border border-primary/40 bg-accent/60 p-4 text-xs space-y-1">
               <p className="font-bold text-primary">
-                Rental Request Submitted ({latestRequest.id})
+                Rental Enquiry Noted ({latestRequest.id})
               </p>
               <p className="text-cocoa">
                 {latestRequest.rentalProductName} ({latestRequest.size}) · {latestRequest.startDate}{' '}
                 to {latestRequest.endDate} ({latestRequest.durationDays} days)
               </p>
               <p className="text-terracotta">
-                Estimated total: {formatPrice(latestRequest.estimatedTotal)} (incl. deposit). Our
-                team will review availability and contact you shortly.
+                Estimated total: {formatPrice(latestRequest.estimatedTotal)} (incl. deposit if
+                applicable). Rental duration, charges, security deposit (if applicable), and return
+                dates will be confirmed over WhatsApp before the booking is finalised, with in-store
+                pickup and return.
               </p>
             </div>
           )}

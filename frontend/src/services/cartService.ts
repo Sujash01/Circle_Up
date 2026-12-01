@@ -239,5 +239,26 @@ export const cartService = {
     ];
     return buildBusinessWhatsappUrl(businessNumber, lines.join('\n'));
   },
+
+  buildRentalWhatsAppUrl(
+    rental: { name: string; slug: string; categoryCode?: string; serialNumber?: string },
+    businessNumber?: string,
+    selection?: { size?: string; startDate?: string; endDate?: string },
+  ): string | undefined {
+    const ref = rental.categoryCode || rental.serialNumber;
+    const lines = [
+      'Hi CircleUp! I would like to enquire about renting this piece:',
+      `• ${rental.name}`,
+      ...(ref ? [`• Ref: ${ref}`] : []),
+      ...(selection?.size ? [`• Size: ${selection.size}`] : []),
+      ...(selection?.startDate && selection?.endDate
+        ? [`• Preferred Dates: ${selection.startDate} to ${selection.endDate}`]
+        : []),
+      `• Link: ${typeof window !== 'undefined' ? window.location.href : `https://circleuponline.com/rentals/${rental.slug}`}`,
+      '',
+      'Please share availability, charges, security deposit (if applicable), and in-store pickup/return details.',
+    ];
+    return buildBusinessWhatsappUrl(businessNumber, lines.join('\n'));
+  },
 };
 

@@ -1,4 +1,5 @@
 import { Truck, MapPin, Gift, Clock } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { CHECKOUT_SHIPPING, formatPrice } from '@circleup/shared';
 
 export function ShippingPolicyPage() {
@@ -19,7 +20,7 @@ export function ShippingPolicyPage() {
       <div className="space-y-6 text-xs sm:text-sm leading-relaxed">
         <section className="space-y-3">
           <h2 className="font-display text-lg font-bold text-forest-deep flex items-center gap-2">
-            <Gift className="size-4 text-forest" />
+            <Gift className="size-4 text-forest shrink-0" />
             1. Free Shipping & Delivery Rates
           </h2>
           <p>
@@ -30,29 +31,40 @@ export function ShippingPolicyPage() {
 
         <section className="space-y-3">
           <h2 className="font-display text-lg font-bold text-forest-deep flex items-center gap-2">
-            <Clock className="size-4 text-forest" />
-            2. Dispatch & Delivery Estimates
+            <Clock className="size-4 text-forest shrink-0" />
+            2. Shipping & Delivery Estimates
           </h2>
           <ul className="list-disc pl-5 space-y-1.5 text-cocoa/85">
-            <li><strong>Processing:</strong> Orders are hand-packed at our studio within 24 to 48 business hours after order verification.</li>
-            <li><strong>Metro Cities:</strong> Delivery typically arrives within 3 to 5 business days following dispatch.</li>
-            <li><strong>Rest of India:</strong> Delivery typically arrives within 5 to 7 business days depending on local courier coverage.</li>
+            <li>Shipping timelines are estimates and may vary depending on the courier and location.</li>
+            <li>Courier delays may occasionally be beyond our control.</li>
+            <li>CircleUp will assist customers with tracking their orders and keeping them updated.</li>
           </ul>
         </section>
 
         <section className="space-y-3">
           <h2 className="font-display text-lg font-bold text-forest-deep flex items-center gap-2">
-            <Truck className="size-4 text-forest" />
-            3. Order Tracking
+            <Truck className="size-4 text-forest shrink-0" />
+            3. Order Tracking & Delivery Issues
           </h2>
           <p>
-            As soon as your package is dispatched with our courier partner, you will receive an email update with your official tracking number and carrier link. You can also view live fulfillment progress anytime from the <a href="/account" className="text-forest underline font-semibold">Customer Portal</a>.
+            As soon as your package is dispatched with our courier partner, we share your tracking details so you can follow your shipment. You can also view order progress in the{' '}
+            <Link to="/account" className="text-forest underline font-semibold">
+              Customer Portal
+            </Link>
+            , and our team will assist with tracking and keeping you updated.
+          </p>
+          <p>
+            If your order arrives damaged, incorrect, or missing an item, please contact CircleUp within <strong>24 hours</strong> of delivery with an unboxing video and photographs of the item and packaging. Review full details in our{' '}
+            <Link to="/returns-refunds" className="text-forest underline font-semibold">
+              Returns &amp; Refunds Policy
+            </Link>
+            .
           </p>
         </section>
 
         <section className="space-y-3">
           <h2 className="font-display text-lg font-bold text-forest-deep flex items-center gap-2">
-            <MapPin className="size-4 text-forest" />
+            <MapPin className="size-4 text-forest shrink-0" />
             4. Eco-Friendly Packaging
           </h2>
           <p>
