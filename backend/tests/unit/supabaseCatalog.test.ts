@@ -401,6 +401,54 @@ describe('Supabase Catalog Service - Unit Tests', () => {
       });
     });
 
+    it('auto-generates unique prefixed serial numbers when given a bare prefix like EX- or FW-', async () => {
+      const insertedSerials: string[] = [];
+      const mockClient = {
+        from: vi.fn().mockReturnValue({
+          select: vi.fn((cols: string) => {
+            if (cols === 'serial_number') {
+              return {
+                ilike: vi.fn().mockReturnValue({
+                  limit: vi.fn().mockResolvedValue({
+                    data: [{ serial_number: 'EX-001' }],
+                    error: null,
+                  }),
+                }),
+              };
+            }
+            return {};
+          }),
+          insert: vi.fn((row: Record<string, unknown>) => {
+            insertedSerials.push(String(row.serial_number));
+            return {
+              select: vi.fn().mockReturnValue({
+                single: vi.fn().mockResolvedValue({
+                  data: {
+                    ...row,
+                    id: '99999999-1111-2222-3333-444444444444',
+                  },
+                  error: null,
+                }),
+              }),
+            };
+          }),
+        }),
+      } as any;
+
+      const created = await supabaseCatalogService.createProduct(
+        {
+          name: 'Vintage Book',
+          price: 45000,
+          serialNumber: 'EX-',
+          category: 'thrifted-treasure',
+        },
+        mockClient,
+      );
+
+      expect(insertedSerials).toEqual(['EX-002']);
+      expect(created.serialNumber).toBe('EX-002');
+    });
+
     it('rejects non-integer monetary values before writing', async () => {
       await expect(supabaseCatalogService.createProduct({ name: 'Fractional', price: 1.5 }, {} as any)).rejects.toThrow(BadRequestError);
     });

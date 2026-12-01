@@ -121,6 +121,8 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
   const [categories, setCategories] = useState<string[]>(['womens-one-piece']);
   const [subcategory, setSubcategory] = useState('Co-ords');
   const [condition, setCondition] = useState(creationType === 'Fresh Find' ? 'Brand New' : 'Mint');
+  const [productType, setProductType] = useState<string>(creationType || 'Pre-Loved');
+  const [productTypeModified, setProductTypeModified] = useState(false);
   const [makerNote, setMakerNote] = useState('');
   const [gender, setGender] = useState('Women');
   const [badge, setBadge] = useState('');
@@ -207,6 +209,8 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
           setCategories(normalizedCats.categories);
           setSubcategory(found.subcategory || '');
           setCondition(found.condition || 'Mint');
+          setProductType(found.productType || 'Pre-Loved');
+          setProductTypeModified(false);
           setMakerNote((found as { makerNote?: string }).makerNote || '');
           setGender(found.gender || 'Women');
           setBadge(found.badge || '');
@@ -219,10 +223,14 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
           if (code && INVENTORY_CATEGORIES[code]) {
             setCategoryCode(code);
           }
+          const isThriftedItem =
+            found.category === 'thrifted-treasure' ||
+            normalizedCats.categories.includes('thrifted-treasure') ||
+            code === 'EX';
           const rawSizeCat =
             (found as { sizeCategory?: string }).sizeCategory ||
             resolveSizeChartForCategory(code || found.category || '')?.id ||
-            'top-bralette';
+            (isThriftedItem ? 'none' : 'top-bralette');
           const sizeCat =
             rawSizeCat === 'men-blazer'
               ? 'mens-blazer'
@@ -550,8 +558,20 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
           : [meta.defaultCategorySlug],
       );
       setSubcategory(meta.name);
-      if (meta.sizeChartType) {
-        setSizeCategory(meta.sizeChartType);
+      const nextSizeCat = meta.sizeChartType || 'none';
+      setSizeCategory(nextSizeCat);
+      if (nextSizeCat === 'none') {
+        setMeasurementsData({});
+        setVariantMeasurements({});
+      }
+      if (!isEditing && selectedSizes.length === 1 && selectedSizes[0] === 'M') {
+        if (nextSizeCat === 'footwear') {
+          setSelectedSizes(['UK 7']);
+          setSizeStocks({ 'UK 7': Math.max(0, Number(stock) || 1) });
+        } else if (nextSizeCat === 'none') {
+          setSelectedSizes(['One Size']);
+          setSizeStocks({ 'One Size': Math.max(0, Number(stock) || 1) });
+        }
       }
       if (meta.department === 'Men') setGender('Men');
       else if (meta.department === 'Women') setGender('Women');
@@ -652,11 +672,13 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
     const sortedImages = sortedImageItems.map((img) => img.url);
 
     // Compile clean measurements string e.g. "Bust: 34" · Waist: 28""
-    const measurementsSummary = Object.entries(measurementsData)
+    const effectiveMeasurementsData = sizeCategory === 'none' ? {} : measurementsData;
+    const measurementsSummary = Object.entries(effectiveMeasurementsData)
       .filter(([_, val]) => Boolean(val && val.trim()))
       .map(([k, v]) => `${k}: ${v.trim().endsWith('"') ? v.trim() : `${v.trim()}"`}`)
       .join(' · ');
 
+    const resolvedProductType = productTypeModified ? productType : creationType;
     const normalizedCats = normalizeProductCategories(category, categories);
     const payload: AdminProductFormValues = {
       name: name.trim(),
@@ -664,7 +686,7 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
       serialNumber: serialNumber.trim() || undefined,
       categoryCode,
       sizeCategory,
-      measurementsData: Object.keys(measurementsData).length > 0 ? measurementsData : undefined,
+      measurementsData: Object.keys(effectiveMeasurementsData).length > 0 ? effectiveMeasurementsData : undefined,
       measurements: measurementsSummary || undefined,
       description: description.trim(),
       price: priceInPaise,
@@ -674,7 +696,7 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
       category: normalizedCats.category,
       categories: normalizedCats.categories,
       subcategory: subcategory.trim(),
-      ...(creationType ? { productType: creationType } : {}),
+      ...(resolvedProductType ? { productType: resolvedProductType } : {}),
       condition,
       ...(makerNote.trim() ? { makerNote: makerNote.trim() } : {}),
       gender,
@@ -719,7 +741,7 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
     try {
       setIsSaving(true);
       if (isEditing && id) {
-        await adminApi.updateProduct(serialNumber || id, payload);
+        await adminApi.updateProduct(id || serialNumber, payload);
       } else {
         await adminApi.createProduct(payload);
       }
@@ -761,7 +783,16 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
 
   const STANDARD_SIZES = ['XXS', 'XS', 'S', 'M', 'L', 'XL', 'XXL', 'Free Size', 'One Size'];
   const NUMERIC_SIZES = ['28', '30', '32', '34', '36', '38'];
-  const PRESET_SIZES = [...STANDARD_SIZES, ...NUMERIC_SIZES];
+  const FOOTWEAR_SIZES = ['UK 3', 'UK 4', 'UK 5', 'UK 6', 'UK 7', 'UK 8', 'UK 9', 'UK 10', 'UK 11', 'One Size'];
+  const ITEM_DIMENSIONS_FIELDS = ['Length', 'Width', 'Height'];
+  const isFootwearProduct = sizeCategory === 'footwear' || category === 'footwear' || categories.includes('footwear');
+  const activeMeasurementDimensions =
+    sizeCategory === 'none'
+      ? []
+      : sizeCategory === 'item-dimensions'
+        ? ITEM_DIMENSIONS_FIELDS
+        : (SIZE_CHARTS[sizeCategory]?.dimensions ?? []);
+  const PRESET_SIZES = isFootwearProduct ? FOOTWEAR_SIZES : [...STANDARD_SIZES, ...NUMERIC_SIZES];
   const CUSTOM_SELECTED_SIZES = selectedSizes.filter((s) => !PRESET_SIZES.includes(s));
   const ALL_SIZES = [...PRESET_SIZES, ...CUSTOM_SELECTED_SIZES];
 
@@ -817,7 +848,7 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
         <div className="p-6 sm:p-8 rounded-3xl border border-[#1e2a1c]/10 bg-white/80 shadow-xs space-y-6">
           <div className="flex items-center justify-between border-b border-[#1e2a1c]/10 pb-2">
             <h3 className="font-serif text-lg font-bold text-[#1e2a1c]">
-              1. Garment Details &amp; Thrift Inventory Code
+              1. Item Details &amp; Thrift Inventory Code
             </h3>
             <span className="text-xs uppercase tracking-wider font-semibold text-[#8b5a3e]">
               31 Standard Codes
@@ -1067,9 +1098,9 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
                         className="w-full px-2 py-1 rounded-lg border border-[#1e2a1c]/20 bg-white text-xs font-semibold"
                       />
                     </div>
-                    {SIZE_CHARTS[sizeCategory] && (
+                    {activeMeasurementDimensions.length > 0 && (
                       <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-[#1e2a1c]/10">
-                        {SIZE_CHARTS[sizeCategory].dimensions.map((dim) => (
+                        {activeMeasurementDimensions.map((dim) => (
                           <div key={dim}>
                             <label className="block text-[0.6rem] uppercase font-bold text-[#1e2a1c]/60">
                               {dim}
@@ -1085,7 +1116,7 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
                                 }));
                                 setIsDirty(true);
                               }}
-                              placeholder={measurementsData[dim] || 'in'}
+                              placeholder={measurementsData[dim] || (sizeCategory === 'item-dimensions' ? 'cm / in' : 'in')}
                               className="w-full px-1.5 py-0.5 rounded border border-[#1e2a1c]/15 bg-white text-[0.68rem] font-mono"
                             />
                           </div>
@@ -1097,19 +1128,35 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
               </div>
             )}
 
-            {/* Exact Flat-Lay Garment Measurements (Inches) */}
+            {/* Exact Measurements (Clothing, Footwear, Item Dimensions, or Not Applicable) */}
             <div className="pt-4 border-t border-[#1e2a1c]/10 space-y-3">
               <div className="flex items-center justify-between flex-wrap gap-2">
                 <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#1e2a1c]">
                   <Ruler className="size-4 text-[#8b5a3e]" />
-                  <span>{sizeCategory === 'footwear' ? 'Exact Footwear Measurements (Inches)' : 'Exact Flat-Lay Garment Measurements (Inches)'}</span>
+                  <span>
+                    {sizeCategory === 'footwear'
+                      ? 'Exact Footwear Measurements (Inches)'
+                      : sizeCategory === 'item-dimensions'
+                        ? 'Exact Item Dimensions (Inches / cm)'
+                        : sizeCategory === 'none'
+                          ? 'Measurements & Fit Guide'
+                          : 'Exact Flat-Lay Garment Measurements (Inches)'}
+                  </span>
                 </div>
                 <div className="flex items-center gap-2">
-                  <span className="text-[0.68rem] text-[#1e2a1c]/70 font-medium">Silhouette:</span>
+                  <label htmlFor="product-silhouette-select" className="text-[0.68rem] text-[#1e2a1c]/70 font-medium">
+                    Silhouette:
+                  </label>
                   <select
+                    id="product-silhouette-select"
                     value={sizeCategory}
                     onChange={(e) => {
-                      setSizeCategory(e.target.value);
+                      const nextVal = e.target.value;
+                      setSizeCategory(nextVal);
+                      if (nextVal === 'none') {
+                        setMeasurementsData({});
+                        setVariantMeasurements({});
+                      }
                       setIsDirty(true);
                     }}
                     className="px-2 py-1 rounded-lg border border-[#1e2a1c]/20 bg-white text-xs font-semibold"
@@ -1121,30 +1168,45 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
                     <option value="dress">Dresses (Bust, Waist, Hip, Shoulder)</option>
                     <option value="skirt">Skirts (Waist, Hip)</option>
                     <option value="footwear">Footwear (Insole, Ball Width, Heel, Shaft)</option>
+                    <option value="item-dimensions">Item Dimensions (Length, Width, Height)</option>
+                    <option value="none">Not applicable / No measurements</option>
                   </select>
                 </div>
               </div>
 
-              {SIZE_CHARTS[sizeCategory] && (
+              {sizeCategory === 'none' ? (
+                <p className="rounded-2xl border border-[#1e2a1c]/10 bg-[#faf7ee] px-3.5 py-2.5 text-xs text-[#1e2a1c]/75">
+                  No garment measurements required for this item type. The clothing Size Guide link will stay hidden on its storefront page.
+                </p>
+              ) : activeMeasurementDimensions.length > 0 && (
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-[#faf7ee] p-3.5 rounded-2xl border border-[#1e2a1c]/10">
-                  {SIZE_CHARTS[sizeCategory].dimensions.map((dim) => (
-                    <div key={dim} className="space-y-1">
-                      <label className="block text-[0.68rem] font-bold uppercase tracking-wider text-[#1e2a1c]/80">
-                        {dim} (in)
-                      </label>
-                      <input
-                        type="text"
-                        value={measurementsData[dim] || ''}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setMeasurementsData((prev) => ({ ...prev, [dim]: val }));
-                          setIsDirty(true);
-                        }}
-                        placeholder='e.g. 34"'
-                        className="w-full px-2.5 py-1.5 rounded-lg border border-[#1e2a1c]/20 bg-white text-xs font-mono font-medium focus:outline-none focus:ring-1 focus:ring-[#1e2a1c]"
-                      />
-                    </div>
-                  ))}
+                  {activeMeasurementDimensions.map((dim) => {
+                    const dimPlaceholder =
+                      dim === 'Insole Length' ? 'e.g. 9.5"' :
+                      dim === 'Ball Width' ? 'e.g. 3.5"' :
+                      dim === 'Heel Height' ? 'e.g. 1.5"' :
+                      dim === 'Shaft Height' ? 'e.g. 5"' :
+                      sizeCategory === 'item-dimensions' ? 'e.g. 12' :
+                      'e.g. 34"';
+                    return (
+                      <div key={dim} className="space-y-1">
+                        <label className="block text-[0.68rem] font-bold uppercase tracking-wider text-[#1e2a1c]/80">
+                          {dim} ({sizeCategory === 'item-dimensions' ? 'in/cm' : 'in'})
+                        </label>
+                        <input
+                          type="text"
+                          value={measurementsData[dim] || ''}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setMeasurementsData((prev) => ({ ...prev, [dim]: val }));
+                            setIsDirty(true);
+                          }}
+                          placeholder={dimPlaceholder}
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-[#1e2a1c]/20 bg-white text-xs font-mono font-medium focus:outline-none focus:ring-1 focus:ring-[#1e2a1c]"
+                        />
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -1370,6 +1432,18 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
                             const next = [...categories, opt.value];
                             setCategories(next);
                             setCategory(next[0]!);
+                            if (
+                              opt.value === 'footwear' &&
+                              !next.some((c) => ['menswear', 'womens-one-piece', 'womenswear', 'tops', 'bottoms', 'dresses', 'outerwear'].includes(c))
+                            ) {
+                              setSizeCategory('footwear');
+                            } else if (
+                              opt.value === 'thrifted-treasure' &&
+                              sizeCategory === 'top-bralette' &&
+                              Object.values(measurementsData).every((v) => !v?.trim())
+                            ) {
+                              setSizeCategory('none');
+                            }
                           }
                           setIsDirty(true);
                         }}
@@ -1417,6 +1491,27 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
                   ))}
                 </div>
               )}
+            </div>
+
+            <div>
+              <label htmlFor="product-classification-select" className="block text-xs font-bold uppercase tracking-wider text-[#1e2a1c]/80 mb-1">
+                Classification
+              </label>
+              <select
+                id="product-classification-select"
+                value={productType}
+                onChange={(e) => {
+                  setProductType(e.target.value);
+                  setProductTypeModified(true);
+                  setIsDirty(true);
+                }}
+                className="w-full px-3 py-2 rounded-xl border border-[#1e2a1c]/20 bg-white text-xs font-semibold focus:outline-none"
+              >
+                <option value="Pre-Loved">Pre-Loved (Curated Thrift)</option>
+                <option value="Fresh Find">Fresh Find (Brand New)</option>
+                <option value="Handcrafted">Handcrafted</option>
+                <option value="Rental">Rental</option>
+              </select>
             </div>
 
             <div>

@@ -587,10 +587,11 @@ export const supabaseCatalogService = {
         'product_type.in.("Fresh Find","Handcrafted"),and(product_type.is.null,condition.in.("Brand New","New With Tags","New Without Tags"))',
       );
     }
+    const fetchLimit = productType === 'Fresh Find' ? Math.max(limit * 5, 20) : limit;
     const { data, error } = await query
       .in('status', ['AVAILABLE', 'ACTIVE', 'PUBLISHED'])
       .order('created_at', { ascending: false })
-      .limit(limit);
+      .limit(fetchLimit);
 
     if (error) {
       throw catalogDbError('Failed to fetch classified homepage products.', error, 'DATABASE_UNAVAILABLE');
@@ -600,7 +601,7 @@ export const supabaseCatalogService = {
       .map(mapSupabaseRowToProductItem)
       .filter((product) => productType === 'Pre-Loved'
         ? isThriftedProduct(product)
-        : isBrandNewProduct(product))
+        : product.productType === 'Fresh Find' && isBrandNewProduct(product))
       .slice(0, limit);
   },
 
@@ -726,13 +727,16 @@ export const supabaseCatalogService = {
       throw new BadRequestError('Valid non-negative product stock is required.', 'INVALID_STOCK');
     }
 
-    const autoGenerateSerial = !data.serialNumber?.trim();
+    const rawSerial = data.serialNumber?.trim().toUpperCase() || '';
+    const isBarePrefix = /^[A-Z0-9]{1,8}(?:-[A-Z0-9]{1,8})*[-_]$/.test(rawSerial);
+    const autoGenerateSerial = !rawSerial || isBarePrefix;
+    const preferredPrefix = isBarePrefix ? rawSerial : 'CU-';
     const maxAttempts = autoGenerateSerial ? 3 : 1;
 
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
       const serialNumber = autoGenerateSerial
-        ? await generateUniqueSerialNumber(client)
-        : data.serialNumber!.trim().toUpperCase();
+        ? await generateUniqueSerialNumber(client, preferredPrefix)
+        : rawSerial;
 
       const slug =
         data.slug?.trim().toLowerCase() ||

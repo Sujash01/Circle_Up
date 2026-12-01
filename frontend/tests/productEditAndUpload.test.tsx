@@ -647,4 +647,86 @@ describe('Product Edit & Image Upload Flow', () => {
     expect(container.querySelector(`img[src="${img2}"]`)).not.toBeNull();
     expect(cardsAfter[0]?.textContent).toContain('Cover');
   });
+
+  it('edits serial number using original loaded id, switches EX/FW measurement profiles, and updates productType only when changed', async () => {
+    const img1 = 'https://circleup.supabase.co/storage/v1/object/public/product-images/products/h1/u1/800w.webp';
+    const mockProduct = {
+      id: 'uuid-edit-1',
+      serialNumber: 'CU-100',
+      name: 'Collector Art Book',
+      slug: 'collector-art-book',
+      price: 120000,
+      stock: 1,
+      status: 'AVAILABLE',
+      category: 'thrifted-treasure',
+      categories: ['thrifted-treasure'],
+      productType: 'Pre-Loved',
+      images: [img1],
+      imageDetails: [{ url: img1, alt: 'Cover image', isCover: true, order: 0 }],
+    } as unknown as Product;
+
+    vi.spyOn(adminApi, 'getProduct').mockResolvedValue(mockProduct);
+    const updateSpy = vi.spyOn(adminApi, 'updateProduct').mockResolvedValue({
+      ...mockProduct,
+      serialNumber: 'EX-012',
+      productType: 'Fresh Find',
+      sizeCategory: 'footwear',
+    } as unknown as Product);
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/admin/products/uuid-edit-1/edit']}>
+          <AdminToastProvider>
+            <Routes>
+              <Route path="/admin/products/:id/edit" element={<ProductFormPage />} />
+            </Routes>
+          </AdminToastProvider>
+        </MemoryRouter>,
+      );
+    });
+
+    for (let i = 0; i < 20; i++) {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+      if (container.querySelector(`img[src="${img1}"]`)) break;
+    }
+
+    // Legacy thrifted-treasure without saved sizeCategory should default to 'none' (no clothing measurements shown)
+    const silhouetteSelect = container.querySelector('#product-silhouette-select') as HTMLSelectElement;
+    expect(silhouetteSelect.value).toBe('none');
+    expect(container.textContent).not.toContain('Bust (in)');
+
+    // Edit serial number and classification
+    const serialInput = container.querySelector('input[placeholder="Auto-generated (e.g. CU-042)"]') as HTMLInputElement;
+    const classificationSelect = container.querySelector('#product-classification-select') as HTMLSelectElement;
+    const categoryCodeSelect = container.querySelectorAll('select')[0] as HTMLSelectElement;
+
+    const nativeInputSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!;
+    await act(async () => {
+      nativeInputSetter.call(serialInput, 'EX-012');
+      serialInput.dispatchEvent(new Event('input', { bubbles: true }));
+      serialInput.dispatchEvent(new Event('change', { bubbles: true }));
+      classificationSelect.value = 'Fresh Find';
+      classificationSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      categoryCodeSelect.value = 'FW';
+      categoryCodeSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+
+    // Footwear code activates UK shoe size buttons and Insole Length measurement
+    expect(container.textContent).toContain('UK 7');
+    expect(container.textContent).toContain('Insole Length');
+
+    const form = container.querySelector('form') as HTMLFormElement;
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+
+    expect(updateSpy).toHaveBeenCalledTimes(1);
+    const [targetId, payload] = updateSpy.mock.calls[0]!;
+    expect(targetId).toBe('uuid-edit-1');
+    expect(payload.serialNumber).toBe('EX-012');
+    expect(payload.productType).toBe('Fresh Find');
+    expect(payload.sizeCategory).toBe('footwear');
+  });
 });

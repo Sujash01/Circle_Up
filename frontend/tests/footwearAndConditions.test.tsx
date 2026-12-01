@@ -90,4 +90,28 @@ describe('Footwear category & New Without Tags / Minor Defects conditions (front
     expect(detailSrc).toContain("product.condition === 'New Without Tags'");
     expect(detailSrc).toContain("product.condition === 'Minor Defects'");
   });
+
+  it('supports item-dimensions / none measurement profiles, UK footwear presets, and full-image viewer on rentals', () => {
+    const formSrc = fs.readFileSync(
+      path.resolve(__dirname, '../src/admin/pages/ProductFormPage.tsx'),
+      'utf8',
+    );
+    expect(formSrc).toContain("const FOOTWEAR_SIZES = ['UK 3', 'UK 4', 'UK 5', 'UK 6', 'UK 7', 'UK 8', 'UK 9', 'UK 10', 'UK 11', 'One Size'];");
+    expect(formSrc).toContain('<option value="item-dimensions">Item Dimensions (Length, Width, Height)</option>');
+    expect(formSrc).toContain('<option value="none">Not applicable / No measurements</option>');
+    expect(formSrc).toContain('id="product-classification-select"');
+
+    const rentalSrc = fs.readFileSync(
+      path.resolve(__dirname, '../src/features/public/RentalDetailPage.tsx'),
+      'utf8',
+    );
+    expect(rentalSrc).toContain('FullImageViewerModal');
+    expect(rentalSrc).not.toContain('object-contain');
+
+    const categoryControllerSrc = fs.readFileSync(
+      path.resolve(__dirname, '../../backend/src/controllers/category.controller.ts'),
+      'utf8',
+    );
+    expect(categoryControllerSrc).toContain("'Sneakers', 'Boots', 'Loafers & Heels', 'Sandals'");
+  });
 });

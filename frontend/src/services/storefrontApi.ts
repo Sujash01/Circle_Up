@@ -6,6 +6,7 @@ import type {
   CouponValidatePayload,
   Order,
   Product,
+  ProductImageFraming,
 } from '@circleup/shared';
 
 export interface HomepagePayload {
@@ -18,12 +19,14 @@ export interface HomepagePayload {
     productType: 'Pre-Loved';
     bg: [string, string];
     img: string;
+    framing?: ProductImageFraming;
     to: string;
   }>;
   collections: {
     readyToWear: Array<{
       id: string;
       img: string;
+      framing?: ProductImageFraming;
       name: string;
       price: string;
       rawPrice: number;
@@ -33,6 +36,7 @@ export interface HomepagePayload {
     handbags: Array<{
       id: string;
       img: string;
+      framing?: ProductImageFraming;
       name: string;
       price: string;
       rawPrice: number;
@@ -42,6 +46,7 @@ export interface HomepagePayload {
     freshFinds: Array<{
       id: string;
       img: string;
+      framing?: ProductImageFraming;
       name: string;
       price: string;
       rawPrice: number;
@@ -51,6 +56,7 @@ export interface HomepagePayload {
     curatedThrifted: Array<{
       id: string;
       img: string;
+      framing?: ProductImageFraming;
       name: string;
       price: string;
       rawPrice: number;

@@ -1,9 +1,9 @@
 import { Heart, Minus, Plus, Ruler, ZoomIn, ZoomOut } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { createPortal } from 'react-dom';
 import type { Product, ProductVariant } from '@/types/storefront';
 import { Link, useParams } from 'react-router-dom';
 import { EmptyState } from '@/components/storefront/EmptyState';
+import { FullImageViewerModal } from '@/components/storefront/FullImageViewerModal';
 import { ProductCard } from '@/components/storefront/ProductCard';
 import { ProductImageFrame } from '@/components/storefront/ProductImageFrame';
 import { SizeGuideModal } from '@/components/storefront/SizeGuideModal';
@@ -42,7 +42,6 @@ export function ProductDetailPage() {
   const [fetchError, setFetchError] = useState(false);
   const [fetchAttempt, setFetchAttempt] = useState(0);
   const [isImageViewerOpen, setIsImageViewerOpen] = useState(false);
-  const [isViewerZoomed, setIsViewerZoomed] = useState(false);
 
   const memoryProduct = useMemo(() => {
     void catalogVersion;
@@ -92,20 +91,6 @@ export function ProductDetailPage() {
 
   const [activeImageIdx, setActiveImageIdx] = useState(0);
   const [isGalleryZoomed, setIsGalleryZoomed] = useState(false);
-
-  useEffect(() => {
-    if (!isImageViewerOpen) return;
-    const previousOverflow = document.body.style.overflow;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setIsImageViewerOpen(false);
-    };
-    document.body.style.overflow = 'hidden';
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.body.style.overflow = previousOverflow;
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [isImageViewerOpen]);
   const [selectedVariantId, setSelectedVariantId] = useState<string>('');
   const [quantity, setQuantity] = useState(1);
   const [validationError, setValidationError] = useState<string>('');
@@ -398,8 +383,14 @@ export function ProductDetailPage() {
                 >
                   <button
                     type="button"
-                    onClick={() => {
-                      setIsViewerZoomed(false);
+                    onClick={() => setIsImageViewerOpen(true)}
+                    aria-label={`Open full-size view of ${product.name}`}
+                    className="absolute inset-0 z-[5] cursor-zoom-in bg-transparent"
+                  />
+                  <button
+                    type="button"
+                    onClick={(event) => {
+                      event.stopPropagation();
                       setIsImageViewerOpen(true);
                     }}
                     aria-label="View full-size product image"
@@ -411,7 +402,10 @@ export function ProductDetailPage() {
                   {isThriftedTreasure && (
                     <button
                       type="button"
-                      onClick={() => setIsGalleryZoomed((z) => !z)}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setIsGalleryZoomed((z) => !z);
+                      }}
                       aria-label={isGalleryZoomed ? 'Reset image zoom' : 'Zoom in on product'}
                       aria-pressed={isGalleryZoomed}
                       className="absolute bottom-3 right-3 z-10 inline-flex items-center gap-1 rounded-full border border-foreground/15 bg-card/90 px-2.5 py-1.5 text-[0.7rem] font-semibold text-cocoa shadow-xs backdrop-blur-xs transition hover:bg-card"
@@ -592,15 +586,19 @@ export function ProductDetailPage() {
                 Select Size / Option
               </span>
 
-              {/* Interactive Size Guide Modal Trigger */}
-              <button
-                type="button"
-                onClick={() => setIsSizeGuideOpen(true)}
-                className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary hover:text-forest-deep underline underline-offset-4 transition-colors"
-              >
-                <Ruler className="size-3.5" />
-                <span>View Size Guide &amp; Measurements</span>
-              </button>
+              {/* Interactive Size Guide Modal Trigger (shown for garments and footwear) */}
+              {product.sizeCategory !== 'none' &&
+                product.sizeCategory !== 'item-dimensions' &&
+                !(product.category === 'thrifted-treasure' && !product.sizeCategory) && (
+                <button
+                  type="button"
+                  onClick={() => setIsSizeGuideOpen(true)}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary hover:text-forest-deep underline underline-offset-4 transition-colors"
+                >
+                  <Ruler className="size-3.5" />
+                  <span>View Size Guide &amp; Measurements</span>
+                </button>
+              )}
             </div>
 
             <div className="flex flex-wrap gap-2.5">
@@ -723,53 +721,23 @@ export function ProductDetailPage() {
         </div>
       </section>
 
-      {isImageViewerOpen && createPortal(
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={`${product.name} image viewer`}
-          className="fixed inset-0 z-[100] flex items-center justify-center bg-cocoa/95 p-4 text-card"
-          onClick={(event) => {
-            if (event.target === event.currentTarget) setIsImageViewerOpen(false);
-          }}
-        >
-          <div className="absolute right-4 top-4 z-10 flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setIsViewerZoomed((zoomed) => !zoomed)}
-              aria-label={isViewerZoomed ? 'Show image at fit size' : 'Zoom in on full-size image'}
-              aria-pressed={isViewerZoomed}
-              className="inline-flex min-h-11 items-center gap-2 rounded-full border border-card/35 bg-cocoa px-4 py-2 text-sm font-semibold text-card"
-            >
-              {isViewerZoomed ? <ZoomOut className="size-4" /> : <ZoomIn className="size-4" />}
-              <span>{isViewerZoomed ? 'Fit image' : 'Zoom'}</span>
-            </button>
-            <button
-              type="button"
-              autoFocus
-              onClick={() => setIsImageViewerOpen(false)}
-              aria-label="Close image viewer"
-              className="inline-flex size-11 items-center justify-center rounded-full border border-card/35 bg-cocoa text-card"
-            >
-              <span aria-hidden="true" className="text-xl leading-none">×</span>
-            </button>
-          </div>
-          <div className="max-h-[88vh] max-w-[94vw] overflow-auto">
-            <img
-              src={activeImageDetails?.originalUrl ?? activeImage}
-              alt={`${product.name} full-size view`}
-              className="mx-auto block"
-              style={{
-                objectFit: 'contain',
-                maxHeight: isViewerZoomed ? 'none' : '88vh',
-                maxWidth: isViewerZoomed ? 'none' : '94vw',
-                height: isViewerZoomed ? '120vh' : undefined,
-              }}
-            />
-          </div>
-        </div>,
-        document.body,
-      )}
+      <FullImageViewerModal
+        isOpen={isImageViewerOpen}
+        onClose={() => setIsImageViewerOpen(false)}
+        title={product.name}
+        images={product.images.map((imgUrl, idx) => {
+          const detail = product.imageDetails?.find((item) => item.url === imgUrl);
+          return {
+            url: detail?.originalUrl ?? imgUrl,
+            alt:
+              idx === activeImageIdx
+                ? `${product.name} full-size view`
+                : `${product.name} full-size view ${idx + 1}`,
+          };
+        })}
+        activeIndex={activeImageIdx}
+        onChangeIndex={setActiveImageIdx}
+      />
 
       {/* Related products */}
       {related.length > 0 && (

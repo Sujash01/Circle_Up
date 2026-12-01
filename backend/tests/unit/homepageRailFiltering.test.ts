@@ -324,4 +324,77 @@ describe('Backend Homepage Rail Filtering', () => {
     expect(result.map((product) => product.productType)).toEqual(['Pre-Loved']);
     expect(result.map((product) => product.id)).toEqual(['pre-loved']);
   });
+
+  it('does not allow newer Handcrafted rows to starve Fresh Find homepage rail queries', async () => {
+    const mockClient = createMockSupabaseForProductType([
+      {
+        id: 'hc-1',
+        serial_number: 'HC-001',
+        name: 'Handcrafted Scarf 1',
+        slug: 'hc-1',
+        product_type: 'Handcrafted',
+        condition: 'Artisan Made',
+        category: 'handcrafted',
+        price: 120000,
+        images: ['/hc1.webp'],
+        stock: 2,
+        status: 'ACTIVE',
+      },
+      {
+        id: 'hc-2',
+        serial_number: 'HC-002',
+        name: 'Handcrafted Scarf 2',
+        slug: 'hc-2',
+        product_type: 'Handcrafted',
+        condition: 'Artisan Made',
+        category: 'handcrafted',
+        price: 120000,
+        images: ['/hc2.webp'],
+        stock: 2,
+        status: 'ACTIVE',
+      },
+      {
+        id: 'hc-3',
+        serial_number: 'HC-003',
+        name: 'Handcrafted Scarf 3',
+        slug: 'hc-3',
+        product_type: 'Handcrafted',
+        condition: 'Artisan Made',
+        category: 'handcrafted',
+        price: 120000,
+        images: ['/hc3.webp'],
+        stock: 2,
+        status: 'ACTIVE',
+      },
+      {
+        id: 'hc-4',
+        serial_number: 'HC-004',
+        name: 'Handcrafted Scarf 4',
+        slug: 'hc-4',
+        product_type: 'Handcrafted',
+        condition: 'Artisan Made',
+        category: 'handcrafted',
+        price: 120000,
+        images: ['/hc4.webp'],
+        stock: 2,
+        status: 'ACTIVE',
+      },
+      {
+        id: 'fresh-5',
+        serial_number: 'CU-FRESH-5',
+        name: 'Fresh Find Linen Shirt',
+        slug: 'fresh-find-linen-shirt',
+        product_type: 'Fresh Find',
+        condition: 'Brand New',
+        category: 'mens-upperwear',
+        price: 220000,
+        images: ['/fresh5.webp'],
+        stock: 2,
+        status: 'ACTIVE',
+      },
+    ]);
+
+    const freshFinds = await supabaseCatalogService.findHomepageProductsByType('Fresh Find', 4, mockClient as never);
+    expect(freshFinds.map((p) => p.id)).toEqual(['fresh-5']);
+  });
 });

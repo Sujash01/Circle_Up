@@ -292,4 +292,92 @@ describe('ProductDetailPage Image Presentation', () => {
     });
     container.remove();
   });
+
+  it('opens the uncropped full-image viewer modal on main image click with Prev/Next and Escape close', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/product/crimson-evening-gown']}>
+          <Routes>
+            <Route path="/product/:slug" element={<ProductDetailPage />} />
+          </Routes>
+        </MemoryRouter>,
+      );
+      await Promise.resolve();
+    });
+
+    const zoomTrigger = container.querySelector('button[aria-label="Open full-size view of Crimson Evening Gown"]') as HTMLButtonElement | null;
+    expect(zoomTrigger).not.toBeNull();
+    expect(container.querySelector('button[aria-label="View full-size product image"]')).not.toBeNull();
+
+    await act(async () => {
+      zoomTrigger!.click();
+    });
+
+    const dialog = document.body.querySelector('[role="dialog"][aria-label="Crimson Evening Gown image viewer"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog?.textContent).toContain('1 / 3');
+    const modalImg = dialog?.querySelector('img') as HTMLImageElement | null;
+    expect(modalImg?.style.objectFit).toBe('contain');
+
+    const nextBtn = dialog?.querySelector('button[aria-label="Next image"]') as HTMLButtonElement | null;
+    expect(nextBtn).not.toBeNull();
+    await act(async () => {
+      nextBtn!.click();
+    });
+    expect(dialog?.textContent).toContain('2 / 3');
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    });
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  it('hides the clothing Size Guide modal trigger for non-apparel thrifted treasures', async () => {
+    const bookItem: Product = {
+      ...mockProduct,
+      id: 'prod-ex-book',
+      serialNumber: 'EX-001',
+      name: 'Collector Design Book',
+      slug: 'collector-design-book',
+      category: 'thrifted-treasure',
+      categories: ['thrifted-treasure'],
+      subcategory: 'Books',
+      sizeCategory: 'none',
+      sizes: ['One Size'],
+      variants: [{ id: 'v-os', label: 'One Size', size: 'One Size', stock: 1 }],
+    };
+
+    const { productService } = await import('../src/services/productService');
+    const spy = vi.spyOn(productService, 'getProductBySlug').mockReturnValue(bookItem);
+    const { storefrontApi } = await import('../src/services/storefrontApi');
+    vi.mocked(storefrontApi.getProductBySlug).mockResolvedValueOnce(bookItem as never);
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/product/collector-design-book']}>
+          <Routes>
+            <Route path="/product/:slug" element={<ProductDetailPage />} />
+          </Routes>
+        </MemoryRouter>,
+      );
+      await Promise.resolve();
+    });
+
+    expect(container.textContent).not.toContain('View Size Guide & Measurements');
+
+    spy.mockRestore();
+    act(() => root.unmount());
+    container.remove();
+  });
 });

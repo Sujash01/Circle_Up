@@ -1,7 +1,15 @@
 import { productRepository } from '../repositories/product.repository.js';
 import { settingsRepository } from '../repositories/settings.repository.js';
-import { formatPrice } from '@circleup/shared';
+import { formatPrice, productImageFramingSchema, type IProductItem, type ProductImageFraming } from '@circleup/shared';
 import { getConfiguredWhatsappNumber } from '../repositories/settings.repository.js';
+
+function getCoverFraming(product: IProductItem): ProductImageFraming | undefined {
+  const coverUrl = product.images[0];
+  const detail = product.imageDetails?.find((item) => item.url === coverUrl) ?? product.imageDetails?.[0];
+  if (!detail) return undefined;
+  const parsed = productImageFramingSchema.safeParse(detail);
+  return parsed.success ? parsed.data : undefined;
+}
 
 let cachedHomepagePayload: unknown = null;
 let homepageCacheExpiresAt = 0;
@@ -63,6 +71,7 @@ export const homepageService = {
           productType: 'Pre-Loved' as const,
           bg: bgs[idx % bgs.length] || ['#c9d3b0', '#9fae80'],
           img: p.images[0] || '',
+          framing: getCoverFraming(p),
           to: `/product/${p.slug}`,
         };
       });
@@ -116,6 +125,7 @@ export const homepageService = {
       readyToWear: readyToWearProducts.map((p) => ({
         id: p.id || String((p as unknown as { _id: string })._id),
         img: p.images[0] || '',
+        framing: getCoverFraming(p),
         name: p.name,
         price: formatPrice(p.price),
         rawPrice: p.price,
@@ -125,6 +135,7 @@ export const homepageService = {
       handbags: handbagProducts.map((p) => ({
         id: p.id || String((p as unknown as { _id: string })._id),
         img: p.images[0] || '',
+        framing: getCoverFraming(p),
         name: p.name,
         price: formatPrice(p.price),
         rawPrice: p.price,
@@ -136,6 +147,7 @@ export const homepageService = {
         .map((p) => ({
           id: p.id || String((p as unknown as { _id: string })._id),
           img: p.images[0] || '',
+          framing: getCoverFraming(p),
           name: p.name,
           price: formatPrice(p.price),
           rawPrice: p.price,
@@ -147,6 +159,7 @@ export const homepageService = {
         .map((p) => ({
           id: p.id || String((p as unknown as { _id: string })._id),
           img: p.images[0] || '',
+          framing: getCoverFraming(p),
           name: p.name,
           price: formatPrice(p.price),
           rawPrice: p.price,

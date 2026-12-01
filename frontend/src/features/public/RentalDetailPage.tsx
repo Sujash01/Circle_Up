@@ -1,7 +1,8 @@
-import { ArrowLeft, MessageCircle, ZoomIn, ZoomOut } from 'lucide-react';
+import { ArrowLeft, MessageCircle, ZoomIn } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { EmptyState } from '@/components/storefront/EmptyState';
+import { FullImageViewerModal } from '@/components/storefront/FullImageViewerModal';
 import { ProductImageFrame } from '@/components/storefront/ProductImageFrame';
 import { formatPrice, rentalBusinessDate, rentalPhoneSchema } from '@circleup/shared';
 import { cartService } from '@/services/cartService';
@@ -27,7 +28,7 @@ export function RentalDetailPage() {
   const [reloadTick, setReloadTick] = useState(0);
 
   const [activeImageIdx, setActiveImageIdx] = useState(0);
-  const [isGalleryZoomed, setIsGalleryZoomed] = useState(false);
+  const [isViewerOpen, setIsViewerOpen] = useState(false);
 
   const todayIso = rentalBusinessDate();
   const [sizeChoice, setSize] = useState('');
@@ -48,7 +49,7 @@ export function RentalDetailPage() {
 
   useEffect(() => {
     setActiveImageIdx(0);
-    setIsGalleryZoomed(false);
+    setIsViewerOpen(false);
     setSize('');
     setStartDate(addDaysIso(todayIso, 2));
     setEndDate(addDaysIso(todayIso, 4));
@@ -252,21 +253,21 @@ export function RentalDetailPage() {
             rounded="2xl"
             priority
             className="border border-foreground/15 shadow-xs"
-            imageClassName={
-              isGalleryZoomed
-                ? 'scale-125 object-[50%_30%] transition-transform duration-300 ease-out'
-                : 'transition-transform duration-300 ease-out'
-            }
           >
             <button
               type="button"
-              onClick={() => setIsGalleryZoomed((z) => !z)}
-              aria-label={isGalleryZoomed ? 'Reset image zoom' : 'Zoom in on rental piece'}
-              aria-pressed={isGalleryZoomed}
+              onClick={() => setIsViewerOpen(true)}
+              aria-label={`View full uncropped image of ${rental.name}`}
+              className="absolute inset-0 z-[5] cursor-zoom-in bg-transparent"
+            />
+            <button
+              type="button"
+              onClick={() => setIsViewerOpen(true)}
+              aria-label="Open full-size image viewer"
               className="absolute bottom-3 right-3 z-10 inline-flex items-center gap-1 rounded-full border border-foreground/15 bg-card/90 px-2.5 py-1.5 text-[0.7rem] font-semibold text-cocoa shadow-xs backdrop-blur-xs transition hover:bg-card"
             >
-              {isGalleryZoomed ? <ZoomOut className="size-3.5" /> : <ZoomIn className="size-3.5" />}
-              <span>{isGalleryZoomed ? '1×' : 'Zoom'}</span>
+              <ZoomIn className="size-3.5" />
+              <span>View full image</span>
             </button>
           </ProductImageFrame>
 
@@ -599,6 +600,17 @@ export function RentalDetailPage() {
           </div>
         </section>
       )}
+      <FullImageViewerModal
+        isOpen={isViewerOpen}
+        onClose={() => setIsViewerOpen(false)}
+        title={rental.name}
+        images={rental.images.map((url, idx) => ({
+          url,
+          alt: `${rental.name} view ${idx + 1}`,
+        }))}
+        activeIndex={activeImageIdx}
+        onChangeIndex={setActiveImageIdx}
+      />
     </div>
   );
 }

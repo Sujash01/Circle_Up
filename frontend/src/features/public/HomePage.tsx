@@ -804,6 +804,7 @@ export function HomePage() {
     ? homepageData.collections.readyToWear.map((p) => ({
       id: p.id,
       img: p.img || rtw1,
+      framing: p.framing,
       name: p.name,
       price: p.price,
       width: 912,
@@ -817,6 +818,7 @@ export function HomePage() {
     ? homepageData.collections.handbags.map((p) => ({
       id: p.id,
       img: p.img || bag1,
+      framing: p.framing,
       name: p.name,
       price: p.price,
       width: 1008,
@@ -860,6 +862,7 @@ export function HomePage() {
     .map((product) => ({
       id: product.id,
       img: product.img || rtw1,
+      framing: product.framing,
       name: product.name,
       price: product.price,
       badge: 'Brand New',
@@ -888,6 +891,7 @@ export function HomePage() {
     .map((product) => ({
       id: product.id,
       img: product.img || rtw1,
+      framing: product.framing,
       name: product.name,
       price: product.price,
       width: 912,
