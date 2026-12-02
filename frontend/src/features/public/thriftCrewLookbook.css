@@ -1,11 +1,6 @@
-.storefront-notebook-content:has(.crew-strip) {
-  z-index: 3;
-}
-
 .crew-strip {
   position: relative;
-  width: var(--crew-width, 100%);
-  margin-left: var(--crew-left, 0);
+  width: 100%;
   overflow: clip;
   touch-action: pan-y pinch-zoom;
   user-select: none;

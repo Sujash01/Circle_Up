@@ -20,19 +20,17 @@ export function ThriftCrewLookbook() {
     const origin = anchor.current!;
     const group = cycle.current!;
     function measure() {
-      const width = document.documentElement.clientWidth;
+      const width = origin.clientWidth;
       const length = group.getBoundingClientRect().width;
       if (!length) return;
       duration.current = length / pixelsPerSecond * 1000;
-      origin.style.setProperty('--crew-left', `${-origin.getBoundingClientRect().left}px`);
-      origin.style.setProperty('--crew-width', `${width}px`);
       origin.style.setProperty('--crew-distance', `${-length}px`);
       origin.style.setProperty('--crew-duration', `${duration.current}ms`);
       setCopies(1 + Math.ceil(width / length));
     }
     measure();
     const observer = new ResizeObserver(measure);
-    for (const el of [origin, group, document.documentElement]) observer.observe(el);
+    for (const el of [origin, group]) observer.observe(el);
     return () => observer.disconnect();
   }, []);
 

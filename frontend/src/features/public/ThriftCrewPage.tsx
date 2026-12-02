@@ -5,7 +5,6 @@ import type { CommunitySubmission } from '@/types/storefront';
 import { ThriftCrewLookbook } from './ThriftCrewLookbook';
 
 export function ThriftCrewPage() {
-  const samplePosts = communityService.getSamplePosts();
   const [localPosts, setLocalPosts] = useState<CommunitySubmission[]>(() =>
     communityService.getLocalSubmissions(),
   );
@@ -92,7 +91,7 @@ export function ThriftCrewPage() {
     <div className="space-y-14">
       <ThriftCrewLookbook />
 
-      {/* Local browser submissions (distinct from sample gallery) */}
+      {/* Local browser submissions */}
       {localPosts.length > 0 && (
         <section className="space-y-5 border-b border-foreground/15 pb-10">
           <div>
@@ -129,43 +128,6 @@ export function ThriftCrewPage() {
           </div>
         </section>
       )}
-
-      {/* Sample Community Gallery */}
-      <section className="space-y-6">
-        <div className="flex items-baseline justify-between">
-          <h2 className="font-display text-2xl text-cocoa">Sample #ThriftCrew Gallery</h2>
-          <span className="text-xs text-terracotta">Sample lookbook content</span>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-10">
-          {samplePosts.map((post, idx) => (
-            <figure key={post.id} className="space-y-3">
-              <div className="overflow-hidden bg-[#ece6d2]">
-                <img
-                  src={post.image}
-                  alt={post.caption}
-                  loading="lazy"
-                  className={
-                    idx % 2 === 1
-                      ? 'aspect-square w-full object-cover object-top'
-                      : 'aspect-[4/5] w-full object-cover object-top'
-                  }
-                />
-              </div>
-              <figcaption className="space-y-1">
-                <div className="flex items-baseline justify-between text-xs">
-                  <span className="font-semibold text-cocoa">{post.displayName}</span>
-                  <span className="text-terracotta">{post.handle}</span>
-                </div>
-                <p className="text-sm leading-relaxed text-foreground/85">{post.caption}</p>
-                {post.taggedPiece && (
-                  <p className="text-xs italic text-steel">Styled with: {post.taggedPiece}</p>
-                )}
-              </figcaption>
-            </figure>
-          ))}
-        </div>
-      </section>
 
       {/* Browser-local photo submission form */}
       <section className="border-t border-foreground/15 pt-10 max-w-2xl">
