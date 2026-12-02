@@ -1,0 +1,43 @@
+.review-note-rail {
+  display: flex;
+  gap: calc(var(--spacing) * 5);
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  padding: calc(var(--spacing) * 9) calc(var(--spacing) * 3) calc(var(--spacing) * 5);
+  background: linear-gradient(var(--antique-gold), var(--antique-gold)) left calc(var(--spacing) * 5) / 100% 2px no-repeat;
+  scrollbar-color: var(--antique-gold) transparent;
+  scrollbar-width: thin;
+}
+.review-note-rail .review-note-print {
+  position: relative;
+  flex: 0 0 clamp(10rem, 19vw, 15rem);
+  border-radius: 0;
+  border: var(--spacing) solid var(--card);
+  border-bottom-width: calc(var(--spacing) * 3);
+  background: var(--card);
+  box-shadow: var(--shadow-md);
+  transform: rotate(-1.5deg);
+  scroll-snap-align: start;
+  cursor: zoom-in;
+}
+.review-note-print:nth-child(even) { transform: rotate(1.5deg); }
+.review-note-print::before {
+  content: '';
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  width: calc(var(--spacing) * 2);
+  height: calc(var(--spacing) * 6);
+  background: var(--bark-light);
+  border: 1px solid var(--bark);
+  transform: rotate(4deg);
+}
+.review-note-print img {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 3 / 4;
+  object-fit: cover;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .review-note-rail { scroll-behavior: smooth; }
+}

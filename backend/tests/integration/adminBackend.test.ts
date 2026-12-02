@@ -379,6 +379,32 @@ describe('Phase 3: Admin Backend (/api/admin/*)', () => {
       createdSerial = res.body.data.serialNumber;
     });
 
+    it.each(['Pre-Loved', 'Fresh Find', 'Handcrafted', 'Rental'])(
+      'creates and reopens a framed zero-stock %s draft through the CRM routes',
+      async (productType) => {
+        const url = 'https://example.com/product/800w.webp';
+        const detail = {
+          url, originalUrl: 'https://example.com/product/original.webp', alt: 'Front view',
+          isCover: true, order: 0, focusX: 38, focusY: 62, zoom: 1.2,
+        };
+        const sizes = ['S', 'M'];
+        const variants = sizes.map((size) => ({ id: size, label: `Size ${size}`, size, stock: 0 }));
+        const payload = {
+          name: `CRM ${productType} draft`, price: 12500, status: 'DRAFT', category: 'tops',
+          productType, condition: productType === 'Fresh Find' ? 'Brand New' : 'Mint',
+          images: [url], imageDetails: [detail], sizes, stock: 0, variants,
+          measurements: 'Bust: 34"', measurementsData: { Bust: '34' },
+        };
+        const created = await request(app).post('/api/admin/products')
+          .set('Cookie', ownerCookie).set('X-CSRF-Token', ownerCsrf).send(payload);
+        expect(created.status).toBe(201);
+        const reopened = await request(app).get(`/api/admin/products/${created.body.data.serialNumber}`)
+          .set('Cookie', ownerCookie);
+        expect(reopened.status).toBe(200);
+        expect(reopened.body.data).toMatchObject(payload);
+      },
+    );
+
     it('retrieves an admin product by serial number or slug', async () => {
       const serial = await ensureProduct();
       const res = await request(app)

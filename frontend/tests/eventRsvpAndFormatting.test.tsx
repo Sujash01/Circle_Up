@@ -45,6 +45,9 @@ describe('EventDetailPage RSVP Hardening & Formatting', () => {
     expect(submitBtn).not.toBeNull();
     expect(submitBtn.textContent).toContain('RSVP for Event');
     expect(submitBtn.disabled).toBe(false);
+    const expectations = host.querySelector('section[aria-labelledby="event-expectations"]');
+    expect(expectations?.querySelector('p')?.textContent).toBe('Full details of swap');
+    expect(expectations?.querySelector('li')?.textContent).toBe('Swap 5 items');
     expect([...host.querySelectorAll('img')].map((img) => img.getAttribute('src')))
       .toEqual(['/test.webp', '/test-2.webp', '/test-3.webp']);
 
@@ -59,7 +62,7 @@ describe('EventDetailPage RSVP Hardening & Formatting', () => {
       id: 'test-evt-2',
       title: 'Denim Workshop',
       description: 'Mending',
-      fullDetails: 'Details',
+      fullDetails: 'Bring your denim.\nLearn to mend a seam.',
       date: 'Sunday, 15 Dec',
       time: '2 PM',
       location: 'CircleUp',
@@ -92,6 +95,9 @@ describe('EventDetailPage RSVP Hardening & Formatting', () => {
       field.dispatchEvent(new Event('input', { bubbles: true }));
       field.dispatchEvent(new Event('change', { bubbles: true }));
     };
+
+    expect(host.querySelector('section[aria-labelledby="event-expectations"] p')?.textContent)
+      .toBe('Bring your denim.\nLearn to mend a seam.');
 
     await act(async () => {
       setValue('evt-name', 'Tara Mehta');

@@ -37,6 +37,8 @@ export function mapEvent(row: Record<string, unknown>): EventRecord {
     location: String(row.location || ''), description: String(row.description || ''),
     image: photoUrls.includes(cover) ? cover : photoUrls[0] || '',
     photoUrls,
+    isFreeEntry: row.is_free_entry === true,
+    entryFeePaise: typeof row.entry_fee_paise === 'number' ? row.entry_fee_paise : null,
     type: row.type as EventRecord['type'], capacity: typeof row.capacity === 'number' ? row.capacity : undefined,
     registeredCount: typeof row.registered_count === 'number' ? row.registered_count : 0,
     isRegistrationOpen: typeof row.is_registration_open === 'boolean' ? row.is_registration_open : true,
@@ -57,6 +59,10 @@ export function toEventRow(input: Partial<EventRecord>) {
     ...(input.photoUrls !== undefined
       ? { image_urls: input.photoUrls, image_url: input.image || input.photoUrls[0] || '' }
       : input.image !== undefined ? { image_url: input.image } : {}),
+    ...(input.isFreeEntry !== undefined || input.entryFeePaise != null
+      ? { is_free_entry: input.isFreeEntry === true } : {}),
+    ...(input.entryFeePaise !== undefined || input.isFreeEntry
+      ? { entry_fee_paise: input.entryFeePaise ?? null } : {}),
     ...(input.type !== undefined ? { type: input.type } : {}),
     ...(input.capacity !== undefined ? { capacity: input.capacity } : {}),
     ...(input.registeredCount !== undefined ? { registered_count: input.registeredCount } : {}),

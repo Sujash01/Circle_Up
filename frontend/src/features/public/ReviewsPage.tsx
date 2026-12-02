@@ -7,6 +7,8 @@ import { useStorefrontList } from '@/services/useStorefrontList';
 import { StorefrontListStatus } from '@/components/storefront/StorefrontListStatus';
 import { productService } from '@/services/productService';
 
+import { ReviewNoteGallery } from './ReviewNoteGallery';
+
 export function ReviewsPage() {
   const reviews = useStorefrontList(storefrontApi.getReviews);
   const [ratingFilter, setRatingFilter] = useState<number>(0);
@@ -81,7 +83,14 @@ export function ReviewsPage() {
           </p>
         </div>
 
-        <div className="flex items-center gap-3 text-xs">
+      </header>
+
+      <ReviewNoteGallery />
+
+      <div className="grid gap-12 lg:grid-cols-[1.15fr_0.85fr] items-start">
+        {/* Editorial testimonial list */}
+        <div className="divide-y divide-foreground/15">
+        <div className="flex flex-wrap items-center gap-3 pb-4 text-xs">
           <span className="text-terracotta uppercase tracking-wider">Filter Rating:</span>
           {[0, 5, 4, 3].map((stars) => (
             <button
@@ -99,11 +108,6 @@ export function ReviewsPage() {
             </button>
           ))}
         </div>
-      </header>
-
-      <div className="grid gap-12 lg:grid-cols-[1.15fr_0.85fr] items-start">
-        {/* Editorial testimonial list */}
-        <div className="divide-y divide-foreground/15">
           {reviews.status !== 'ready' ? (
             <StorefrontListStatus status={reviews.status} label="reviews" onRetry={reviews.retry} />
           ) : visibleReviews.length === 0 ? (

@@ -1,6 +1,6 @@
 import axios, { type AxiosRequestConfig } from 'axios';
 import { normalizeApiError } from './apiClient';
-import { couponValidateResultSchema, storefrontSettingsSchema, type StorefrontSettings } from '@circleup/shared';
+import { eventEntryLabel, eventTypeSchema, eventTypeLabels, couponValidateResultSchema, storefrontSettingsSchema, type StorefrontSettings } from '@circleup/shared';
 import type {
   CouponValidateResult,
   CouponValidatePayload,
@@ -438,6 +438,7 @@ export const storefrontApi = {
 
 function mapEventForStorefront(row: Record<string, unknown>): import('@/types/storefront').EventItem {
   const label = String(row.date || '');
+  const category = eventTypeSchema.safeParse(row.type);
   const pieces = label.split(/[·•]/);
   const date = pieces[0]?.trim() || label;
   const time = pieces[1]?.trim() || '';
@@ -450,6 +451,11 @@ function mapEventForStorefront(row: Record<string, unknown>): import('@/types/st
     id: String(row.id), title: String(row.title), description: String(row.description || ''),
     fullDetails: String(row.description || ''), date, time, location: String(row.location),
     image: String(row.image || photoUrls[0] || ''), photoUrls,
-    spotsLabel: capacity ? `${Math.max(capacity - registered, 0)} Spots` : 'Open Entry', highlights: [],
+    spotsLabel: [
+      category.success && eventTypeLabels[category.data],
+      eventEntryLabel(row.isFreeEntry === true, typeof row.entryFeePaise === 'number' ? row.entryFeePaise : null),
+      capacity ? `${Math.max(capacity - registered, 0)} Spots` : 'Open registration',
+    ].filter(Boolean).join(' · '),
+    highlights: [],
   };
 }

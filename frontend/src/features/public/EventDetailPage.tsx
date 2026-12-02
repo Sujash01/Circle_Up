@@ -127,18 +127,23 @@ export function EventDetailPage() {
               </p>
             </div>
 
-            <p className="text-sm leading-relaxed text-foreground/85">{event.fullDetails}</p>
-
-            <div className="space-y-2 pt-2">
-              <h2 className="text-xs font-bold uppercase tracking-wider text-terracotta">
-                What to Expect
-              </h2>
-              <ul className="list-disc pl-5 space-y-1 text-sm text-cocoa">
-                {event.highlights.map((hl) => (
-                  <li key={hl}>{hl}</li>
-                ))}
-              </ul>
-            </div>
+            {(event.fullDetails.trim() || event.highlights.length > 0) && (
+              <section aria-labelledby="event-expectations" className="space-y-2 pt-2">
+                <h2 id="event-expectations" className="text-xs font-bold uppercase tracking-wider text-terracotta">
+                  What to Expect
+                </h2>
+                {event.fullDetails.trim() && (
+                  <p className="whitespace-pre-line text-sm leading-relaxed text-foreground/85">{event.fullDetails}</p>
+                )}
+                {event.highlights.length > 0 && (
+                  <ul className="list-disc pl-5 space-y-1 text-sm text-cocoa">
+                    {event.highlights.map((hl) => (
+                      <li key={hl}>{hl}</li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            )}
           </div>
         </div>
 
