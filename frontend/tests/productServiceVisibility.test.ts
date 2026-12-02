@@ -11,7 +11,7 @@ const baseProduct: Product = {
   price: 180000,
   stock: 1,
   category: 'thrifted-treasure',
-  categoryLabel: 'Thrifted Treasure',
+  categoryLabel: 'Small Finds',
   subcategory: 'Home & Living',
   productType: 'Pre-Loved',
   condition: 'Vintage Wear',

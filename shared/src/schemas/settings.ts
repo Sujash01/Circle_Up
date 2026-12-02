@@ -1,8 +1,10 @@
 import { z } from 'zod';
 
+import { normalizeCategoryLabel } from './category.js';
+
 export const categoryTileSchema = z.object({
   to: z.string(),
-  title: z.string(),
+  title: z.string().transform(normalizeCategoryLabel),
   note: z.string(),
   img: z.string(),
   alt: z.string(),

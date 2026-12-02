@@ -15,7 +15,7 @@ const DEFAULT_CATEGORIES = [
   { slug: 'rentals', name: 'Rentals', subcategories: ['Occasion Co-ords', 'Statement Blazers'] },
   {
     slug: 'thrifted-treasure',
-    name: 'Thrifted Treasure',
+    name: 'Small Finds',
     subcategories: [...THRIFTED_TREASURE_SUBCATEGORIES],
   },
   { slug: 'handcrafted', name: 'Handcrafted', subcategories: ['Artisan Knits', 'Bags'] },

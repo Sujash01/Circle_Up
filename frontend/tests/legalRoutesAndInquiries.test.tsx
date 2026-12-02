@@ -56,7 +56,7 @@ describe('Frontend Legal Policies & Terms Suites (P2-7)', () => {
     expect(container.textContent).toContain('Once an order has been dispatched, cancellation requests cannot be accommodated');
     expect(container.textContent).toContain('Items can be reserved only upon advance payment');
     expect(container.textContent).toContain('14 days');
-    expect(container.textContent).toContain('Rentals are available exclusively through WhatsApp enquiries');
+    expect(container.textContent).toContain('Submit a booking request from a rental listing or contact CircleUp on WhatsApp');
     expect(container.textContent).toContain('picked up from and returned to the store');
     expect(container.textContent).not.toContain('via WhatsApp UPI or Cash on Delivery');
 

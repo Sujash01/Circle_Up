@@ -601,11 +601,11 @@ describe('Brand New & Thrifted Collections and Checkout Hardening', () => {
       'Accessories',
       'Footwear',
       'Handcrafted',
-      'Thrifted Treasure',
+      'Small Finds',
       'Rentals',
     ]);
     const treasureLink = Array.from(columns[1]!.querySelectorAll('li a')).find(
-      (a) => a.textContent?.trim() === 'Thrifted Treasure',
+      (a) => a.textContent?.trim() === 'Small Finds',
     );
     expect(treasureLink?.getAttribute('href')).toBe('/thrifted-treasure');
 

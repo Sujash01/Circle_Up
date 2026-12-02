@@ -16,7 +16,7 @@ vi.mock('../../src/services/supabaseCatalog.service.js', () => ({
   },
 }));
 
-describe('Client Enhancements: Stock > 5, 2h Session Timeout & Thrifted Treasure', () => {
+describe('Client Enhancements: Stock > 5, 2h Session Timeout & Small Finds', () => {
   it('accepts product and variant stock quantities greater than 5 as well as 0', () => {
     const variant = productVariantSchema.parse({
       id: 'var-12',

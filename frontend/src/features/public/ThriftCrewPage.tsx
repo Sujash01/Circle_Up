@@ -2,6 +2,8 @@ import { useState, type ChangeEvent, type FormEvent } from 'react';
 import { communityService } from '@/services/communityServices';
 import type { CommunitySubmission } from '@/types/storefront';
 
+import { ThriftCrewLookbook } from './ThriftCrewLookbook';
+
 export function ThriftCrewPage() {
   const samplePosts = communityService.getSamplePosts();
   const [localPosts, setLocalPosts] = useState<CommunitySubmission[]>(() =>
@@ -88,18 +90,7 @@ export function ThriftCrewPage() {
 
   return (
     <div className="space-y-14">
-      <header className="grid gap-6 md:grid-cols-[1.2fr_0.8fr] items-end border-b border-foreground/15 pb-7">
-        <div>
-          <p className="text-[0.72rem] uppercase tracking-[0.22em] text-terracotta">
-            Community Showcase
-          </p>
-          <h1 className="mt-2 font-display text-4xl sm:text-5xl text-cocoa">#ThriftCrew</h1>
-        </div>
-        <p className="text-sm leading-relaxed text-foreground/80">
-          How our community styles pre-loved pieces in the wild. Sample gallery below, plus a
-          browser-only local submission preview tool.
-        </p>
-      </header>
+      <ThriftCrewLookbook />
 
       {/* Local browser submissions (distinct from sample gallery) */}
       {localPosts.length > 0 && (

@@ -24,6 +24,7 @@ import {
   alignProductImageDetails,
   productImageFramingSchema,
   productImageSchema,
+  productTypeSchema,
   type ProductImage,
   THRIFTED_TREASURE_SUBCATEGORIES,
   normalizeProductCategories,
@@ -39,7 +40,7 @@ const PRODUCT_CATEGORY_OPTIONS = [
   { value: 'accessories', label: 'Accessories' },
   { value: 'jewellery', label: 'Jewellery' },
   { value: 'rentals', label: 'Rentals' },
-  { value: 'thrifted-treasure', label: 'Thrifted Treasure' },
+  { value: 'thrifted-treasure', label: 'Small Finds' },
   { value: 'handcrafted', label: 'Handcrafted' },
   { value: 'ethnic-wear', label: 'Ethnic Wear' },
 ] as const;
@@ -62,10 +63,13 @@ interface ProductDraftSnapshot {
   categoryCode: string;
   sizeCategory: string;
   measurementsData: Record<string, string>;
+  measurementsModified?: boolean;
   category: string;
   categories?: string[];
   subcategory: string;
   condition: string;
+  productType?: string;
+  productTypeModified?: boolean;
   makerNote?: string;
   gender: string;
   badge: string;
@@ -77,6 +81,7 @@ interface ProductDraftSnapshot {
   sizeStocks: Record<string, number>;
   variantPrices: Record<string, number | undefined>;
   variantMeasurements: Record<string, Record<string, string>>;
+  variantFieldsModified?: boolean;
   images: ImageItem[];
 }
 
@@ -89,6 +94,15 @@ function getPreviewFramingStyle(image: ImageItem) {
   if (!framing) return undefined;
   const position = `${framing.focusX}% ${framing.focusY}%`;
   return { objectPosition: position, transform: `scale(${framing.zoom})`, transformOrigin: position };
+}
+
+function stockQuantity(value: string | number) {
+  const units = Number(value);
+  return Number.isFinite(units) ? Math.max(0, Math.floor(units)) : 0;
+}
+
+function sumSizeStock(sizes: readonly string[], stocks: Record<string, number>) {
+  return sizes.reduce((total, size) => total + stockQuantity(stocks[size] ?? 0), 0);
 }
 
 export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' | 'thrifted' } = {}) {
@@ -117,6 +131,7 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
   const [categoryCode, setCategoryCode] = useState<string>('SET');
   const [sizeCategory, setSizeCategory] = useState<string>('top-bralette');
   const [measurementsData, setMeasurementsData] = useState<Record<string, string>>({});
+  const [measurementsModified, setMeasurementsModified] = useState(false);
   const [category, setCategory] = useState('womens-one-piece');
   const [categories, setCategories] = useState<string[]>(['womens-one-piece']);
   const [subcategory, setSubcategory] = useState('Co-ords');
@@ -137,6 +152,7 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
   const [variantIds, setVariantIds] = useState<Record<string, string>>({});
   const [variantPrices, setVariantPrices] = useState<Record<string, number | undefined>>({});
   const [variantMeasurements, setVariantMeasurements] = useState<Record<string, Record<string, string>>>({});
+  const [variantFieldsModified, setVariantFieldsModified] = useState(false);
   const [customSizeInput, setCustomSizeInput] = useState('');
 
   // Images with required alt text and cover flag
@@ -211,6 +227,8 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
           setCondition(found.condition || 'Mint');
           setProductType(found.productType || 'Pre-Loved');
           setProductTypeModified(false);
+          setMeasurementsModified(false);
+          setVariantFieldsModified(false);
           setMakerNote((found as { makerNote?: string }).makerNote || '');
           setGender(found.gender || 'Women');
           setBadge(found.badge || '');
@@ -240,7 +258,7 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
           setSizeCategory(sizeCat);
 
           const rawMeasData = (found as { measurementsData?: Record<string, string> }).measurementsData;
-          if (rawMeasData && typeof rawMeasData === 'object') {
+          if (rawMeasData && Object.keys(rawMeasData).length > 0) {
             setMeasurementsData(rawMeasData);
           } else if (found.measurements && typeof found.measurements === 'string') {
             // Best effort parse e.g. "Bust: 34 · Waist: 28"
@@ -250,9 +268,13 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
               const [k, v] = part.split(':').map((s: string) => s.trim());
               if (k && v) parsed[k] = v.replace(/"/g, '');
             });
-            if (Object.keys(parsed).length > 0) {
-              setMeasurementsData(parsed);
-            }
+            setMeasurementsData(parsed);
+          } else if (found.measurements && typeof found.measurements === 'object') {
+            setMeasurementsData(Object.fromEntries(
+              Object.entries(found.measurements).filter((entry): entry is [string, string] => typeof entry[1] === 'string'),
+            ));
+          } else {
+            setMeasurementsData({});
           }
 
           if (Array.isArray(found.variants) && found.variants.length > 0) {
@@ -264,7 +286,7 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
             found.variants.forEach((v) => {
               const sz = v.size || v.label || 'One Size';
               if (!sizesList.includes(sz)) sizesList.push(sz);
-              stocks[sz] = Math.max(0, Number(v.stock ?? 0));
+              stocks[sz] = (stocks[sz] ?? 0) + stockQuantity(v.stock ?? 0);
               if (v.id) ids[sz] = v.id;
               if (v.priceOverride !== undefined) prices[sz] = v.priceOverride;
               if (v.measurements && typeof v.measurements === 'object') {
@@ -275,17 +297,20 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
             });
             setSelectedSizes(sizesList);
             setSizeStocks(stocks);
+            setStock(String(sumSizeStock(sizesList, stocks)));
             setVariantIds(ids);
             setVariantPrices(prices);
             setVariantMeasurements(meas);
-          } else if (found.sizes && found.sizes.length > 0) {
-            setSelectedSizes(found.sizes);
-            const stocks: Record<string, number> = {};
-            const total = Math.max(0, Number(found.stock ?? 0));
-            found.sizes.forEach((s: string) => {
-              stocks[s] = total === 0 ? 0 : Math.max(1, Math.floor(total / found.sizes.length));
-            });
-            setSizeStocks(stocks);
+          } else {
+            const sizes = [...new Set(found.sizes ?? [])];
+            const total = stockQuantity(found.stock ?? 0);
+            setSelectedSizes(sizes);
+            setSizeStocks(Object.fromEntries(sizes.map((size, index) => [
+              size, Math.floor(total / sizes.length) + (index < total % sizes.length ? 1 : 0),
+            ])));
+            setVariantIds({});
+            setVariantPrices({});
+            setVariantMeasurements({});
           }
 
           if (found.images && found.images.length > 0) {
@@ -381,10 +406,13 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
           categoryCode,
           sizeCategory,
           measurementsData,
+          measurementsModified,
           category,
           categories,
           subcategory,
           condition,
+          productType,
+          productTypeModified,
           makerNote,
           gender,
           badge,
@@ -396,6 +424,7 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
           sizeStocks,
           variantPrices,
           variantMeasurements,
+          variantFieldsModified,
           images,
         };
         localStorage.setItem(draftStorageKey, JSON.stringify(snapshot));
@@ -421,10 +450,13 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
     categoryCode,
     sizeCategory,
     measurementsData,
+    measurementsModified,
     category,
     categories,
     subcategory,
     condition,
+    productType,
+    productTypeModified,
     makerNote,
     gender,
     badge,
@@ -436,6 +468,7 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
     sizeStocks,
     variantPrices,
     variantMeasurements,
+    variantFieldsModified,
     images,
   ]);
 
@@ -449,10 +482,15 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
     setPriceRupees(pendingDraft.priceRupees ?? '');
     setOriginalPriceRupees(pendingDraft.originalPriceRupees ?? '');
     setCompareAtPriceRupees(pendingDraft.compareAtPriceRupees ?? '');
-    setStock(pendingDraft.stock ?? '1');
+    const restoredSizes = Array.isArray(pendingDraft.selectedSizes) ? pendingDraft.selectedSizes : ['M'];
+    const restoredStock = stockQuantity(pendingDraft.stock ?? 1);
+    const restoredStocks = pendingDraft.sizeStocks ?? (restoredSizes[0] ? { [restoredSizes[0]]: restoredStock } : {});
+    setStock(String(restoredSizes.length ? sumSizeStock(restoredSizes, restoredStocks) : restoredStock));
     setCategoryCode(pendingDraft.categoryCode ?? 'SET');
     setSizeCategory(pendingDraft.sizeCategory ?? 'top-bralette');
     setMeasurementsData(pendingDraft.measurementsData ?? {});
+    setMeasurementsModified(pendingDraft.measurementsModified ??
+      (JSON.stringify(pendingDraft.measurementsData ?? {}) !== JSON.stringify(measurementsData)));
     const restoredCats = normalizeProductCategories(
       pendingDraft.category ?? 'womens-one-piece',
       pendingDraft.categories,
@@ -461,6 +499,10 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
     setCategories(restoredCats.categories);
     setSubcategory(pendingDraft.subcategory ?? '');
     setCondition(pendingDraft.condition ?? (creationType === 'Fresh Find' ? 'Brand New' : 'Mint'));
+    const restoredType = productTypeSchema.safeParse(pendingDraft.productType).data;
+    const classificationChanged = Boolean(restoredType && pendingDraft.productTypeModified === true);
+    if (restoredType && (classificationChanged || !isEditing)) setProductType(restoredType);
+    setProductTypeModified(classificationChanged);
     setMakerNote(pendingDraft.makerNote ?? '');
     setGender(pendingDraft.gender ?? 'Women');
     setBadge(pendingDraft.badge ?? '');
@@ -468,10 +510,13 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
     setFeatured(Boolean(pendingDraft.featured));
     setChestPick(Boolean(pendingDraft.chestPick));
     setStatus(pendingDraft.status ?? 'AVAILABLE');
-    setSelectedSizes(Array.isArray(pendingDraft.selectedSizes) ? pendingDraft.selectedSizes : ['M']);
-    setSizeStocks(pendingDraft.sizeStocks ?? { M: 1 });
+    setSelectedSizes(restoredSizes);
+    setSizeStocks(restoredStocks);
     setVariantPrices(pendingDraft.variantPrices ?? {});
     setVariantMeasurements(pendingDraft.variantMeasurements ?? {});
+    setVariantFieldsModified(pendingDraft.variantFieldsModified ??
+      (JSON.stringify([restoredSizes, restoredStocks, restoredStock, pendingDraft.variantPrices ?? {}, pendingDraft.variantMeasurements ?? {}]) !==
+        JSON.stringify([selectedSizes, sizeStocks, stockQuantity(stock), variantPrices, variantMeasurements])));
     setImages(Array.isArray(pendingDraft.images)
       ? pendingDraft.images.map((image) => ({
           ...image,
@@ -543,6 +588,14 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
     setIsDirty(true);
   };
 
+  const updateSizeSelection = (sizes: string[], stocks: Record<string, number>) => {
+    setSelectedSizes(sizes);
+    setSizeStocks(stocks);
+    if (sizes.length) setStock(String(sumSizeStock(sizes, stocks)));
+    setVariantFieldsModified(true);
+    setIsDirty(true);
+  };
+
   const handleCategoryCodeChange = (newCode: string) => {
     setCategoryCode(newCode);
     const meta = INVENTORY_CATEGORIES[newCode];
@@ -560,18 +613,9 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
       setSubcategory(meta.name);
       const nextSizeCat = meta.sizeChartType || 'none';
       setSizeCategory(nextSizeCat);
-      if (nextSizeCat === 'none') {
-        setMeasurementsData({});
-        setVariantMeasurements({});
-      }
       if (!isEditing && selectedSizes.length === 1 && selectedSizes[0] === 'M') {
-        if (nextSizeCat === 'footwear') {
-          setSelectedSizes(['UK 7']);
-          setSizeStocks({ 'UK 7': Math.max(0, Number(stock) || 1) });
-        } else if (nextSizeCat === 'none') {
-          setSelectedSizes(['One Size']);
-          setSizeStocks({ 'One Size': Math.max(0, Number(stock) || 1) });
-        }
+        const preset = nextSizeCat === 'footwear' ? 'UK 7' : nextSizeCat === 'none' ? 'One Size' : undefined;
+        if (preset) updateSizeSelection([preset], { [preset]: stockQuantity(sizeStocks.M ?? 0) });
       }
       if (meta.department === 'Men') setGender('Men');
       else if (meta.department === 'Women') setGender('Women');
@@ -580,36 +624,24 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
     setIsDirty(true);
   };
 
-  const toggleSize = (sizeKey: string) => {
-    setSelectedSizes((prev) => {
-      const exists = prev.includes(sizeKey);
-      const next = exists ? prev.filter((s) => s !== sizeKey) : [...prev, sizeKey];
-      const nextStocks = { ...sizeStocks };
-      if (!exists && nextStocks[sizeKey] === undefined) {
-        nextStocks[sizeKey] = 1;
-        setSizeStocks(nextStocks);
-      }
-      if (next.length > 0) {
-        const summed = next.reduce((sum, s) => sum + Math.max(0, nextStocks[s] ?? 0), 0);
-        setStock(String(summed));
-      }
-      return next;
-    });
-    setIsDirty(true);
+  const addSize = (size: string) => {
+    const allocation = selectedSizes.length === 0 ? stockQuantity(stock) : 0;
+    updateSizeSelection([...selectedSizes, size], { ...sizeStocks, [size]: allocation });
+  };
+
+  const toggleSize = (size: string) => {
+    if (!selectedSizes.includes(size)) {
+      addSize(size);
+      return;
+    }
+    const remaining = selectedSizes.filter((selected) => selected !== size);
+    updateSizeSelection(remaining, Object.fromEntries(remaining.map((selected) => [selected, sizeStocks[selected] ?? 0])));
   };
 
   const handleAddCustomSize = () => {
     const label = customSizeInput.trim();
     if (!label) return;
-    if (!selectedSizes.includes(label)) {
-      const next = [...selectedSizes, label];
-      const nextStocks = { ...sizeStocks, [label]: sizeStocks[label] ?? 1 };
-      setSelectedSizes(next);
-      setSizeStocks(nextStocks);
-      const summed = next.reduce((sum, s) => sum + Math.max(0, nextStocks[s] ?? 0), 0);
-      setStock(String(summed));
-      setIsDirty(true);
-    }
+    if (!selectedSizes.includes(label)) addSize(label);
     setCustomSizeInput('');
   };
 
@@ -628,10 +660,9 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
       return;
     }
 
-    const parsedManualStock = Number(stock);
     const totalVariantStock = selectedSizes.length > 0
-      ? selectedSizes.reduce((sum, s) => sum + Math.max(0, Number(sizeStocks[s] ?? 0)), 0)
-      : Math.max(0, Number.isFinite(parsedManualStock) ? parsedManualStock : 0);
+      ? sumSizeStock(selectedSizes, sizeStocks)
+      : stockQuantity(stock);
 
     if (images.length === 0) {
       showToast('Please add at least one product photo.', 'error');
@@ -672,27 +703,27 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
     const sortedImages = sortedImageItems.map((img) => img.url);
 
     // Compile clean measurements string e.g. "Bust: 34" · Waist: 28""
-    const effectiveMeasurementsData = sizeCategory === 'none' ? {} : measurementsData;
+    const effectiveMeasurementsData = Object.fromEntries(
+      Object.entries(measurementsData).filter(([, value]) => value.trim()).map(([key, value]) => [key, value.trim()]),
+    );
     const measurementsSummary = Object.entries(effectiveMeasurementsData)
-      .filter(([_, val]) => Boolean(val && val.trim()))
-      .map(([k, v]) => `${k}: ${v.trim().endsWith('"') ? v.trim() : `${v.trim()}"`}`)
+      .map(([key, value]) => `${key}: ${sizeCategory === 'item-dimensions' || value.endsWith('"') ? value : `${value}"`}`)
       .join(' · ');
+    const saveMeasurements = measurementsModified || (!isEditing && sizeCategory !== 'none' && Boolean(measurementsSummary));
 
     const resolvedProductType = productTypeModified ? productType : creationType;
     const normalizedCats = normalizeProductCategories(category, categories);
-    const payload: AdminProductFormValues = {
+    const payload: Omit<AdminProductFormValues, 'stock' | 'sizes' | 'variants'> = {
       name: name.trim(),
       slug: slug.trim(),
       serialNumber: serialNumber.trim() || undefined,
       categoryCode,
       sizeCategory,
-      measurementsData: Object.keys(effectiveMeasurementsData).length > 0 ? effectiveMeasurementsData : undefined,
-      measurements: measurementsSummary || undefined,
+      ...(saveMeasurements ? { measurementsData: effectiveMeasurementsData, measurements: measurementsSummary || null } : {}),
       description: description.trim(),
       price: priceInPaise,
       originalPrice: originalPriceInPaise,
       compareAtPrice: compareAtPriceInPaise,
-      stock: totalVariantStock,
       category: normalizedCats.category,
       categories: normalizedCats.categories,
       subcategory: subcategory.trim(),
@@ -721,6 +752,9 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
         focusY: img.focusY,
         zoom: img.zoom,
       })),
+    };
+    const inventory: Pick<AdminProductFormValues, 'stock' | 'sizes' | 'variants'> = {
+      stock: totalVariantStock,
       sizes: selectedSizes,
       variants: selectedSizes.map((s, idx) => {
         const perSizeMeas = variantMeasurements[s];
@@ -731,7 +765,7 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
           id: variantIds[s] || `${(serialNumber || 'cu').toLowerCase()}-${s.toLowerCase().replace(/[^a-z0-9]/g, '-')}-${idx}`,
           label: `Size ${s}`,
           size: s,
-          stock: Math.max(0, Number(sizeStocks[s] ?? 0)),
+          stock: stockQuantity(sizeStocks[s] ?? 0),
           ...(variantPrices[s] !== undefined ? { priceOverride: variantPrices[s] } : {}),
           ...(cleanPerSizeMeas && Object.keys(cleanPerSizeMeas).length > 0 ? { measurements: cleanPerSizeMeas } : {}),
         };
@@ -741,9 +775,9 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
     try {
       setIsSaving(true);
       if (isEditing && id) {
-        await adminApi.updateProduct(id || serialNumber, payload);
+        await adminApi.updateProduct(id, variantFieldsModified ? { ...payload, ...inventory } : payload);
       } else {
-        await adminApi.createProduct(payload);
+        await adminApi.createProduct({ ...payload, ...inventory });
       }
       const removedMedia = [...new Set([...persistedImageUrls, ...newUploadUrls])]
         .filter((url) => !sortedImages.includes(url) && url.includes('/storage/v1/object/public/product-images/'));
@@ -1005,9 +1039,9 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
                   setStock(raw);
                   const onlySize = selectedSizes[0];
                   if (selectedSizes.length === 1 && onlySize) {
-                    const parsed = Math.floor(Math.max(0, Number(raw) || 0));
-                    setSizeStocks({ ...sizeStocks, [onlySize]: parsed });
+                    setSizeStocks({ ...sizeStocks, [onlySize]: stockQuantity(raw) });
                   }
+                  setVariantFieldsModified(true);
                   setIsDirty(true);
                 }}
                 className="w-full px-3.5 py-2.5 rounded-xl border border-[#1e2a1c]/20 bg-white text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-[#1e2a1c] read-only:bg-[#1e2a1c]/5"
@@ -1088,12 +1122,7 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
                         min="0"
                         value={sizeStocks[sz] ?? 0}
                         onChange={(e) => {
-                          const val = Math.floor(Math.max(0, Number(e.target.value) || 0));
-                          const nextStocks = { ...sizeStocks, [sz]: val };
-                          setSizeStocks(nextStocks);
-                          const summed = selectedSizes.reduce((sum, s) => sum + Math.max(0, nextStocks[s] ?? 0), 0);
-                          setStock(String(summed));
-                          setIsDirty(true);
+                          updateSizeSelection(selectedSizes, { ...sizeStocks, [sz]: stockQuantity(e.target.value) });
                         }}
                         className="w-full px-2 py-1 rounded-lg border border-[#1e2a1c]/20 bg-white text-xs font-semibold"
                       />
@@ -1114,6 +1143,7 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
                                   ...prev,
                                   [sz]: { ...(prev[sz] || {}), [dim]: val },
                                 }));
+                                setVariantFieldsModified(true);
                                 setIsDirty(true);
                               }}
                               placeholder={measurementsData[dim] || (sizeCategory === 'item-dimensions' ? 'cm / in' : 'in')}
@@ -1155,6 +1185,7 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
                       setSizeCategory(nextVal);
                       if (nextVal === 'none') {
                         setMeasurementsData({});
+                        setMeasurementsModified(true);
                         setVariantMeasurements({});
                       }
                       setIsDirty(true);
@@ -1199,6 +1230,7 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
                           onChange={(e) => {
                             const val = e.target.value;
                             setMeasurementsData((prev) => ({ ...prev, [dim]: val }));
+                          setMeasurementsModified(true);
                             setIsDirty(true);
                           }}
                           placeholder={dimPlaceholder}

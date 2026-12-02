@@ -65,7 +65,7 @@ export const CATEGORIES: CategoryMeta[] = [
   },
   {
     slug: 'thrifted-treasure',
-    title: 'Thrifted Treasure',
+    title: 'Small Finds',
     subtitle: 'Curated books, toys & games, retro radios & electronics, collectibles, home & decor, and miscellaneous finds.',
     subcategories: [...THRIFTED_TREASURE_SUBCATEGORIES],
   },

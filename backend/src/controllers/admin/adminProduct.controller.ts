@@ -4,7 +4,7 @@ import {
   moneyPaiseSchema,
   productConditionSchema,
   productGenderSchema,
-  productMeasurementsSchema,
+  productMeasurementValueSchema,
   productStatusSchema,
   productTypeSchema,
   productVariantSchema,
@@ -76,7 +76,9 @@ const adminProductCreateSchema = z.object({
   productType: productTypeSchema.optional(),
   condition: adminConditionSchema.optional(),
   gender: productGenderSchema.optional(),
-  measurements: z.union([z.string().max(2000), productMeasurementsSchema]).optional(),
+  measurements: productMeasurementValueSchema
+    .refine((value) => typeof value !== 'string' || value.length <= 2000, 'Measurements must be at most 2000 characters.')
+    .optional(),
   measurementsData: z.record(z.string()).optional(),
   makerNote: z.string().max(2000).optional(),
   tags: z.array(z.string().trim().max(64)).default([]),

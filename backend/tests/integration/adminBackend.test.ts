@@ -403,6 +403,24 @@ describe('Phase 3: Admin Backend (/api/admin/*)', () => {
       expect(res.body.data.badge).toBe('Curator Pick');
     });
 
+    it('distinguishes an omitted measurement update from an explicit clear', async () => {
+      const { serialNumber } = await productState.create({
+        name: 'Measured Boot', price: 180000, stock: 1, category: 'footwear', sizeCategory: 'footwear',
+        measurements: 'Insole Length: 9.5"', measurementsData: { 'Insole Length': '9.5"' },
+      });
+      const update = (body: object) => request(app).put(`/api/admin/products/${serialNumber}`)
+        .set('Cookie', ownerCookie).set('X-CSRF-Token', ownerCsrf).send(body);
+
+      const edited = await update({ name: 'Renamed Boot' });
+      expect(edited.status).toBe(200);
+      expect(edited.body.data).toMatchObject({ measurements: 'Insole Length: 9.5"', measurementsData: { 'Insole Length': '9.5"' } });
+
+      const invalid = await update({ measurements: 12 });
+      expect(invalid.status).toBe(400);
+      const cleared = await update({ measurements: null, measurementsData: {}, sizeCategory: 'none' });
+      expect(cleared.status).toBe(200);
+      expect(cleared.body.data).toMatchObject({ measurements: null, measurementsData: {}, sizeCategory: 'none' });
+    });
     it('duplicates product as a draft copy', async () => {
       const serial = await ensureProduct();
       const res = await request(app)

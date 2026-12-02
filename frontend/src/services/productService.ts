@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { CATEGORIES, CATEGORY_MAP } from '@/data/categories';
+import { normalizeCategoryLabel } from '@circleup/shared';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 import { apiClient } from '@/services/apiClient';
 import { clearStorefrontCache } from '@/services/storefrontApi';
@@ -127,6 +128,7 @@ export function normalizeCategorySlug(rawCategory?: string, rawSerial?: string):
   }
   if (
     c.includes('treasure') ||
+    c === 'small finds' ||
     c.includes('book') ||
     c.includes('toy') ||
     c.includes('radio') ||
@@ -253,7 +255,7 @@ export function mapRawProductToStorefront(row: Record<string, unknown>): Product
     variants: resolvedVariants,
     category,
     categories,
-    categoryLabel: (row.category_label as string) || (row.categoryLabel as string) || (row.category as string) || 'Curated Piece',
+    categoryLabel: normalizeCategoryLabel((row.category_label as string) || (row.categoryLabel as string) || (row.category as string) || 'Curated Piece'),
     subcategory: (row.subcategory as string) || '',
     productType: productType || (isBrandNewProduct({ condition }) ? 'Fresh Find' : 'Pre-Loved'),
     condition,

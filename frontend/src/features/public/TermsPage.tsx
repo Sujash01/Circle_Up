@@ -79,9 +79,9 @@ export function TermsPage() {
             6. Rentals Policy
           </h2>
           <ul className="list-disc pl-5 space-y-1.5 text-cocoa/85">
-            <li>Rentals are available exclusively through WhatsApp enquiries.</li>
+            <li>Submit a booking request from a rental listing or contact CircleUp on WhatsApp with questions.</li>
             <li>All rental items must be picked up from and returned to the store.</li>
-            <li>Rental duration, charges, security deposit (if applicable), and return dates will be confirmed over WhatsApp before the booking is finalised.</li>
+            <li>Requests are subject to availability and confirmation. CircleUp confirms rental duration, charges, the security deposit if applicable, and return dates before finalising a booking.</li>
           </ul>
         </section>
 

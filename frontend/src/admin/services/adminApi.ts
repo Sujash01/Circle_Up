@@ -162,7 +162,7 @@ export interface AdminProductFormValues {
   categoryCode?: string;
   sizeCategory?: string;
   measurementsData?: Record<string, string>;
-  measurements?: string;
+  measurements?: string | null;
   description: string;
   price: number;
   originalPrice?: number;

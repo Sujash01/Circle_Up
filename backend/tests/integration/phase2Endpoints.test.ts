@@ -25,7 +25,16 @@ const eventState = vi.hoisted(() => ({
 }));
 const catalogState = vi.hoisted(() => {
   const row = (id: string, name: string, category = 'womens-one-piece', productType = 'Pre-Loved') => ({ id, serialNumber: id, slug: name.toLowerCase().replace(/[^a-z0-9]+/g, '-'), name, description: `${name} in denim`, category, categoryLabel: category, productType, price: 125000, images: ['/product.webp'], sizes: ['M'], tags: ['denim'], stock: 2, badge: 'Vintage find' });
-  const products = [row('CU-001', 'Denim Co-Ord Set'), row('CU-002', 'Denim Shirt'), row('CU-003', 'Denim Skirt'), row('CU-004', 'Denim Jacket')];
+  const cover = '/product.webp';
+  const secondary = '/product-secondary.webp';
+  const framing = { focusX: 12, focusY: 30, zoom: 1.4 };
+  const detail = { url: secondary, alt: 'Secondary image', order: 1, isCover: false, ...framing };
+  const products = [
+    { ...row('CU-001', 'Denim Co-Ord Set'), images: [cover, secondary], imageDetails: [detail] },
+    { ...row('CU-002', 'Denim Shirt'), images: [secondary, cover], imageDetails: [detail] },
+    row('CU-003', 'Denim Skirt'),
+    row('CU-004', 'Denim Jacket'),
+  ];
   const classifiedProducts = (productType: string) => productType === 'Fresh Find'
     ? [row('CU-NEW', 'Brand New Shirt', 'thrifted-treasure', productType)]
     : [row('CU-THRIFT', 'Pre-Loved Shirt', 'womens-one-piece', productType)];
@@ -34,7 +43,9 @@ const catalogState = vi.hoisted(() => {
     categoryCounts: async () => new Map([['womens-one-piece', 4], ['accessories', 2]]),
     searchItems: async () => products.map((p) => ({ ...p, subcategory: 'denim' })),
     chestPicks: async () => products,
-    collection: async (category: string) => products.filter((p) => p.category === category || category === 'accessories').slice(0, 4),
+    collection: async (category: string) => products
+      .filter((p) => p.category === category || category === 'accessories' || category === 'readyToWear')
+      .slice(0, 4),
     classifiedProducts: async (productType: string) => classifiedProducts(productType),
     related: async () => [],
   };
@@ -150,6 +161,20 @@ describe('Phase 2 API Endpoints', () => {
       expect(res.status).toBe(200);
       expect(res.body.success).toBe(true);
       expect(res.body.data).toHaveProperty('chestPicks');
+    });
+
+    it('applies framing only when the cover URL matches the saved image metadata', async () => {
+      const response = await request(app).get('/api/v1/homepage').expect(200);
+      const { chestPicks, rows } = response.body.data;
+      for (const cards of [chestPicks, rows.readyToWear]) {
+        const unframed = cards.find((card: { id: string }) => card.id === 'CU-001');
+        const reordered = cards.find((card: { id: string }) => card.id === 'CU-002');
+        expect(unframed.img).toBe('/product.webp');
+        expect(unframed).not.toHaveProperty('framing');
+        expect(reordered).toMatchObject({
+          img: '/product-secondary.webp', framing: { focusX: 12, focusY: 30, zoom: 1.4 },
+        });
+      }
     });
   });
 

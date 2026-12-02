@@ -16,7 +16,7 @@ const { mockProducts } = vi.hoisted(() => ({
       price: 95000,
       stock: 1,
       category: 'thrifted-treasure',
-      categoryLabel: 'Thrifted Treasure',
+      categoryLabel: 'Small Finds',
       subcategory: 'Books',
       productType: 'Pre-Loved',
       condition: 'Vintage Wear',
@@ -40,7 +40,7 @@ const { mockProducts } = vi.hoisted(() => ({
       price: 220000,
       stock: 8,
       category: 'thrifted-treasure',
-      categoryLabel: 'Thrifted Treasure',
+      categoryLabel: 'Small Finds',
       subcategory: 'Electronics & Radio',
       productType: 'Pre-Loved',
       condition: 'Vintage Wear',
@@ -89,7 +89,7 @@ const { mockProducts } = vi.hoisted(() => ({
       price: 140000,
       stock: 1,
       category: 'thrifted-treasure',
-      categoryLabel: 'Thrifted Treasure',
+      categoryLabel: 'Small Finds',
       subcategory: 'Shirts',
       productType: 'Pre-Loved',
       condition: 'Vintage Wear',
@@ -128,7 +128,7 @@ vi.mock('../src/services/productService', async () => {
   };
 });
 
-describe('Client Enhancements: Thrifted Treasure Subcategory Browsing', () => {
+describe('Client Enhancements: Small Finds Subcategory Browsing', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     document.body.innerHTML = '';

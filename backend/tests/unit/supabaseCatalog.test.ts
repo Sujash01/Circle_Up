@@ -604,6 +604,32 @@ describe('Supabase Catalog Service - Unit Tests', () => {
       expect(row.image_details).toEqual(replaced.imageDetails);
     });
 
+    it('writes a measurement clear to existing columns without altering stock or classification', async () => {
+      const row = {
+        id: '33333333-4444-5555-6666-777777777777', serial_number: 'FW-010',
+        name: 'Measured Boot', price: 200000, stock: 2, product_type: 'Handcrafted',
+        measurements: 'Insole Length: 9"', measurements_data: { 'Insole Length': '9"' },
+        variants: [{ id: 'boot-7', size: 'UK 7', label: 'UK 7', stock: 2, measurements: { 'Insole Length': '9"' } }],
+      };
+      const read = () => ({ eq: () => ({ maybeSingle: async () => ({ data: row, error: null }) }) });
+      const update = vi.fn((patch: Record<string, unknown>) => ({
+        eq: () => ({ select: () => ({ maybeSingle: async () => ({ data: { ...row, ...patch }, error: null }) }) }),
+      }));
+      const client = { from: () => ({ select: read, update }) } as never;
+      const edited = await supabaseCatalogService.updateProduct('FW-010', { name: 'Renamed Boot' }, client);
+      expect(edited.measurements).toBe(row.measurements);
+      expect(update.mock.calls[0]?.[0]).not.toHaveProperty('measurements_data');
+
+      const cleared = await supabaseCatalogService.updateProduct('FW-010', {
+        sizeCategory: 'none', measurements: null, measurementsData: {},
+      }, client);
+      expect(update.mock.calls[1]?.[0]).toMatchObject({ size_category: 'none', measurements: null, measurements_data: {} });
+      expect(update.mock.calls[1]?.[0]).not.toHaveProperty('stock');
+      expect(update.mock.calls[1]?.[0]?.variants).toEqual([{ id: 'boot-7', size: 'UK 7', label: 'UK 7', stock: 2 }]);
+      expect(cleared).toMatchObject({ sizeCategory: 'none', measurementsData: {}, stock: 2, productType: 'Handcrafted' });
+      expect(cleared.measurements).toBeUndefined();
+    });
+
     describe('permanentDeleteProduct', () => {
       const mockProduct = {
         id: '44444444-5555-6666-7777-888888888888',

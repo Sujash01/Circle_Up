@@ -24,7 +24,7 @@ const DEFAULT_TILES: CategoryTile[] = [
   },
   {
     to: '/thrifted-treasure',
-    title: 'Thrifted Treasure',
+    title: 'Small Finds',
     note: 'One-of-one archive finds',
     img: '/assets/hero-detail-1.webp',
     alt: 'Top and skirt co-ord set on a mannequin',

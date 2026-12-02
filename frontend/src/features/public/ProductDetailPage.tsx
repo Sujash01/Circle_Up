@@ -569,7 +569,7 @@ export function ProductDetailPage() {
           {invStatus.code === 'RENT' && (
             <div className="rounded-xl border border-[#e8a7d5] bg-[#f8d7da]/40 p-3.5 text-xs text-[#6f195d] space-y-1">
               <span className="font-bold uppercase tracking-wider block">CircleUp Rental Archive</span>
-              <p>Rentals are available exclusively through WhatsApp enquiries, with in-store pickup and return only. Duration, charges, security deposit (if applicable), and return dates are confirmed on WhatsApp before the booking is finalised.</p>
+              <p>Submit a booking request from the rental listing or contact us on WhatsApp with questions. Requests are subject to availability and confirmation, with in-store pickup and return.</p>
             </div>
           )}
 

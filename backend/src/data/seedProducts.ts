@@ -970,7 +970,7 @@ const RAW_SEED_PRODUCTS =
     createdAt: '2026-10-08T10:00:00Z',
   },
 
-  // === THRIFTED TREASURE (SMALL FINDS) ===
+  // === SMALL FINDS ===
   {
     serialNumber: 'CU-038',
     id: 'cu-038',
@@ -981,7 +981,7 @@ const RAW_SEED_PRODUCTS =
     price: 620,
     images: ['/assets/lookbook.jpg', '/assets/bag-1.jpg'],
     category: 'thrifted-treasure',
-    categoryLabel: 'Thrifted Treasure',
+    categoryLabel: 'Small Finds',
     subcategory: 'Vintage Accents',
     productType: 'Pre-Loved',
     condition: 'Vintage Wear',
@@ -1005,7 +1005,7 @@ const RAW_SEED_PRODUCTS =
     price: 780,
     images: ['/assets/bag-2.jpg', '/assets/lookbook.jpg'],
     category: 'thrifted-treasure',
-    categoryLabel: 'Thrifted Treasure',
+    categoryLabel: 'Small Finds',
     subcategory: 'Small Carryalls',
     productType: 'Pre-Loved',
     condition: 'Vintage Wear',

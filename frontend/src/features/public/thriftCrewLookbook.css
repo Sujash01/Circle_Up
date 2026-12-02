@@ -1,0 +1,66 @@
+.storefront-notebook-content:has(.crew-strip) {
+  z-index: 3;
+}
+
+.crew-strip {
+  position: relative;
+  width: var(--crew-width, 100%);
+  margin-left: var(--crew-left, 0);
+  overflow: clip;
+  touch-action: pan-y pinch-zoom;
+  user-select: none;
+  cursor: grab;
+}
+
+.crew-track,
+.crew-cycle {
+  display: flex;
+  width: max-content;
+}
+
+.crew-track {
+  animation: crew-drift var(--crew-duration, 120s) linear infinite;
+}
+
+.crew-cycle {
+  position: relative;
+  flex: none;
+  gap: var(--spacing);
+  padding-right: var(--spacing);
+}
+
+.crew-strip .crew-cycle > button {
+  flex: none;
+  border: var(--spacing) solid var(--card);
+  border-radius: 0;
+  cursor: inherit;
+}
+
+.crew-cycle img {
+  display: block;
+  height: clamp(220px, 31vw, 320px);
+  width: auto;
+  max-width: none;
+}
+
+@media (min-width: 1024px) {
+  .crew-cycle img { height: clamp(320px, 23vw, 380px); }
+}
+
+.crew-strip[data-dragging] { cursor: grabbing; }
+
+.crew-strip:is([data-dragging], [data-viewing], :has(:focus-visible)) .crew-track {
+  animation-play-state: paused;
+}
+
+@media (hover: hover) {
+  .crew-strip:hover .crew-track { animation-play-state: paused; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .crew-strip .crew-track { animation-play-state: paused; }
+}
+
+@keyframes crew-drift {
+  to { transform: translate3d(var(--crew-distance), 0, 0); }
+}

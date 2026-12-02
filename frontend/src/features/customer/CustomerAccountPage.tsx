@@ -902,7 +902,7 @@ export function CustomerAccountPage() {
             <div>
               <h3 className="font-serif text-lg font-bold text-cocoa">Rentals</h3>
               <p className="text-xs text-foreground/70 mt-1">
-                Rentals are arranged exclusively through WhatsApp enquiries, with in-store pickup and return.
+                Submit a booking request from a rental listing or contact CircleUp on WhatsApp with questions. Requests are subject to availability and confirmation, with in-store pickup and return.
               </p>
             </div>
 

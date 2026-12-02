@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { Instagram } from 'lucide-react';
 import { apiClient } from '@/services/apiClient';
 import { buildBusinessWhatsappUrl } from '@/services/cartService';
 import { useStorefrontSettings } from '@/services/storefrontSettingsService';
@@ -70,7 +71,7 @@ export function ContactPage() {
       <header className="border-b border-foreground/15 pb-6 max-w-2xl">
         <h1 className="mt-2 font-display text-4xl sm:text-5xl text-cocoa">Contact CircleUp</h1>
         <p className="mt-3 text-sm leading-relaxed text-foreground/80">
-          Questions about measurements, rentals, or upcoming swap events? Send an enquiry below or
+          Questions about measurements, rentals, or upcoming events? Send an enquiry below or
           reach out via WhatsApp.
         </p>
       </header>
@@ -106,13 +107,14 @@ export function ContactPage() {
 
               {/* Instagram */}
               <div className="flex items-start gap-2">
-                <span className="mt-0.5" aria-hidden>📸</span>
                 <a
                   href="https://www.instagram.com/circleup.23/"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="underline hover:text-primary transition-colors"
+                  aria-label="CircleUp on Instagram (@circleup.23)"
+                  className="inline-flex items-center gap-2 underline hover:text-primary transition-colors"
                 >
+                  <Instagram aria-hidden="true" className="size-4 shrink-0" />
                   @circleup.23
                 </a>
               </div>

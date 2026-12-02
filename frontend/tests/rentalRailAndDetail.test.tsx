@@ -7,6 +7,7 @@ import { ApiClientError } from '../src/services/apiClient';
 import { rentalService } from '../src/services/rentalService';
 import { mapApiRentalToProduct } from '../src/services/rentalMappers';
 import { rentalBusinessDate } from '@circleup/shared';
+import * as storefrontSettings from '../src/services/storefrontSettingsService';
 import { RentalsPage } from '../src/features/public/RentalsPage';
 import { RentalDetailPage } from '../src/features/public/RentalDetailPage';
 
@@ -102,6 +103,9 @@ describe('Rental Rail & Rental Detail UX', () => {
 
   it('RentalDetailPage renders gallery with thumbnails + booking form and validates/submits', async () => {
     vi.spyOn(storefrontApi, 'getRentalByIdentifier').mockResolvedValue(sampleApiRental as never);
+    vi.spyOn(storefrontSettings, 'useStorefrontSettings').mockReturnValue({
+      whatsappNumber: '+916280746336',
+    } as ReturnType<typeof storefrontSettings.useStorefrontSettings>);
     const submitSpy = vi.spyOn(rentalService, 'submitBookingRequest').mockResolvedValue({
       request: {
         id: 'req-1',
@@ -145,6 +149,12 @@ describe('Rental Rail & Rental Detail UX', () => {
 
     const form = container.querySelector('form') as HTMLFormElement | null;
     expect(form).not.toBeNull();
+    expect(form!.querySelector('button[type="submit"]')?.textContent).toContain('Submit Rental Booking Request');
+    const whatsappLink = container.querySelector<HTMLAnchorElement>('a[href^="https://wa.me/"]')!;
+    expect(whatsappLink.textContent).toContain('Enquire on WhatsApp');
+    whatsappLink.addEventListener('click', (event) => event.preventDefault(), { once: true });
+    act(() => whatsappLink.click());
+    expect(submitSpy).not.toHaveBeenCalled();
 
     // Validation on empty name
     await act(async () => {
@@ -168,6 +178,7 @@ describe('Rental Rail & Rental Detail UX', () => {
       form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
     expect(submitSpy).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toContain('Rental Booking Request Submitted (req-1)');
 
     await act(async () => root.unmount());
     container.remove();
@@ -419,8 +430,8 @@ describe('Rental Rail & Rental Detail UX', () => {
     expect(selectEl!.className).toContain('text-cocoa');
     expect(container.querySelector('.dark')).toBeNull();
     expect(container.querySelector('.bg-black')).toBeNull();
-    expect(container.textContent).toContain('Rentals are available exclusively through WhatsApp enquiries');
-    expect(container.textContent).toContain('picked up from and returned to the store');
+    expect(container.textContent).toContain('Requests are subject to availability and confirmation');
+    expect(container.textContent).toContain('rental items in store');
     expect(container.textContent).not.toContain('prepaid protective garment bag');
 
     await act(async () => root.unmount());

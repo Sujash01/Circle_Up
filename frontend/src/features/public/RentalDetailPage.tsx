@@ -342,7 +342,7 @@ export function RentalDetailPage() {
 
           {isUnavailable && (
             <div role="status" className="border border-destructive/30 bg-destructive/5 p-3 text-xs text-destructive">
-              This rental piece is currently unavailable for enquiries. Browse other pieces on the{' '}
+              This rental piece is currently unavailable for booking requests. Browse other pieces on the{' '}
               <Link to="/rentals" className="underline font-semibold">
                 Rental Rail
               </Link>
@@ -352,13 +352,12 @@ export function RentalDetailPage() {
 
           <div className="border border-primary/25 bg-accent/50 p-4 space-y-2 text-xs">
             <p className="font-semibold uppercase tracking-wider text-forest-deep">
-              WhatsApp Enquiry &amp; In-Store Rentals
+              Booking Requests and WhatsApp Enquiries
             </p>
             <p className="text-cocoa/85 leading-relaxed">
-              Rentals are available exclusively through WhatsApp enquiries. All rental items must be
-              picked up from and returned to the store. Rental duration, charges, security deposit
-              (if applicable), and return dates will be confirmed over WhatsApp before the booking
-              is finalised.
+              Use the form below to submit a booking request, or contact CircleUp on WhatsApp with
+              questions. Requests are subject to availability and confirmation. Pick up and return
+              rental items in store.
             </p>
             {whatsappEnquiryUrl && (
               <a
@@ -555,14 +554,14 @@ export function RentalDetailPage() {
               disabled={isUnavailable || !quote.valid || submitting}
               className="w-full bg-primary py-3.5 text-xs font-semibold uppercase tracking-widest text-primary-foreground transition-colors hover:bg-forest-deep disabled:opacity-45"
             >
-              Send Rental Enquiry
+              Submit Rental Booking Request
             </button>
           </form>
 
           {latestRequest && (
             <div className="border border-primary/40 bg-accent/60 p-4 text-xs space-y-1">
               <p className="font-bold text-primary">
-                Rental Enquiry Noted ({latestRequest.id})
+                Rental Booking Request Submitted ({latestRequest.id})
               </p>
               <p className="text-cocoa">
                 {latestRequest.rentalProductName} ({latestRequest.size}) · {latestRequest.startDate}{' '}
@@ -570,9 +569,8 @@ export function RentalDetailPage() {
               </p>
               <p className="text-terracotta">
                 Estimated total: {formatPrice(latestRequest.estimatedTotal)} (incl. deposit if
-                applicable). Rental duration, charges, security deposit (if applicable), and return
-                dates will be confirmed over WhatsApp before the booking is finalised, with in-store
-                pickup and return.
+                applicable). CircleUp will confirm availability, charges, the deposit if applicable,
+                and dates before finalising your booking.
               </p>
             </div>
           )}

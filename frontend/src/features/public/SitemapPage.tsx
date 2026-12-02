@@ -25,7 +25,7 @@ const SITEMAP_SECTIONS: SitemapSection[] = [
       { name: 'New Arrivals', path: '/new-arrivals', description: 'Freshly catalogued thrift and studio additions' },
       { name: 'Brand New', path: '/brand-new', description: 'Mint, unworn contemporary drops and curated pieces' },
       { name: 'Thrifted Rail', path: '/thrifted', description: 'Handpicked pre-loved treasures and verified thrift rails' },
-      { name: 'Thrifted Treasure', path: '/thrifted-treasure', description: 'One-of-one rare archive pieces and thrifted finds' },
+      { name: 'Small Finds', path: '/thrifted-treasure', description: 'One-of-one rare archive pieces and thrifted finds' },
       { name: 'Handcrafted Goods', path: '/handcrafted', description: 'Upcycled textiles, crochet, and studio artisanal crafts' },
     ],
   },
@@ -61,7 +61,7 @@ const SITEMAP_SECTIONS: SitemapSection[] = [
       { name: 'The Social Circle Events', path: '/events', description: 'Offline store sales, community swap days, and workshops' },
       { name: '#ThriftCrew Gallery', path: '/thriftcrew', description: 'Customer lookbook and community styling photos' },
       { name: 'Customer Reviews', path: '/reviews', description: 'Verified feedback, fit notes, and customer testimonials' },
-      { name: 'Wardrobe Rentals', path: '/rentals', description: 'WhatsApp enquiry-only rentals with in-store pickup and return' },
+      { name: 'Wardrobe Rentals', path: '/rentals', description: 'Rental booking requests with in-store pickup and return' },
     ],
   },
   {

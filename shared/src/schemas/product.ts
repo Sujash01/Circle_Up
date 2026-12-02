@@ -130,6 +130,8 @@ export function isBrandNewLowStock(product: {
 }
 export const productGenderSchema = z.enum(['Women', 'Men', 'Unisex']);
 
+export const productMeasurementValueSchema = z.union([z.string(), productMeasurementsSchema]).nullable();
+
 export const productSchema = z.object({
   id: z.string().optional(),
   _id: z.string().optional(),
@@ -154,7 +156,7 @@ export const productSchema = z.object({
   productType: productTypeSchema.default('Pre-Loved'),
   condition: productConditionSchema.default('Gently Used'),
   gender: productGenderSchema.default('Unisex'),
-  measurements: z.union([z.string(), productMeasurementsSchema]).optional(),
+  measurements: productMeasurementValueSchema.optional(),
   measurementsData: z.record(z.string()).optional(),
   makerNote: z.string().optional(),
   tags: z.array(z.string()).default([]),

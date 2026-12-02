@@ -530,8 +530,8 @@ const worlds: Array<{
   srcSet?: string;
   sizes?: string;
 }> = [
-    { to: '/rentals', title: 'Rentals', note: 'WhatsApp enquiry only · in-store pickup & return', img: rtw3, alt: 'Blazer with skirt co-ord set' },
-    { to: '/thrifted-treasure', title: 'Thrifted Treasure', note: 'One-of-one archive finds', img: heroDetail1, alt: 'Top and skirt co-ord set on a mannequin' },
+    { to: '/rentals', title: 'Rentals', note: 'Request a rental · in-store pickup & return', img: rtw3, alt: 'Blazer with skirt co-ord set' },
+    { to: '/thrifted-treasure', title: 'Small Finds', note: 'One-of-one archive finds', img: heroDetail1, alt: 'Top and skirt co-ord set on a mannequin' },
     { to: '/accessories', title: 'Accessories', note: 'Bags, scarves and small things', img: bag3, alt: 'Structured handheld bag' },
     {
       to: '/events',

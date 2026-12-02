@@ -18,6 +18,7 @@ import {
   HOMEPAGE_RAILS,
   isBrandNewProduct,
   isThriftedProduct,
+  normalizeCategoryLabel,
   normalizePriceToPaise,
   normalizeProductCategories,
   productMatchesHomepageRail,
@@ -167,7 +168,7 @@ function buildProductRow(
     sizes: Array.isArray(data.sizes) ? data.sizes : [],
     variants: Array.isArray(data.variants) ? data.variants : [],
     ...normalizeProductCategories(data.category, data.categories),
-    category_label: data.categoryLabel || (data.productType === 'Fresh Find' ? 'Brand New' : 'Thrifted Treasure'),
+    category_label: data.categoryLabel || (data.productType === 'Fresh Find' ? 'Brand New' : 'Small Finds'),
     subcategory: data.subcategory || '',
     product_type: data.productType || 'Pre-Loved',
     condition: data.condition || 'Gently Used',
@@ -229,7 +230,7 @@ export function mapSupabaseRowToProductItem(row: Record<string, unknown>): IProd
       Array.isArray(row.categories) ? (row.categories as string[]) : undefined,
       '',
     ),
-    categoryLabel: (row.category_label as string) || undefined,
+    categoryLabel: normalizeCategoryLabel(String(row.category_label || '')) || undefined,
     subcategory: (row.subcategory as string) || undefined,
     productType: (row.product_type as ProductType['productType']) ||
       (isBrandNewProduct({ condition: row.condition as string }) ? 'Fresh Find' : 'Pre-Loved'),
@@ -831,8 +832,7 @@ export const supabaseCatalogService = {
         rowUpdates.measurements_data = updates.measurements;
       }
     }
-    const measurementsData = (updates as Partial<ProductType> & { measurementsData?: Record<string, string> }).measurementsData;
-    if (measurementsData !== undefined) rowUpdates.measurements_data = measurementsData;
+    if (updates.measurementsData !== undefined) rowUpdates.measurements_data = updates.measurementsData;
     if (updates.makerNote !== undefined) rowUpdates.maker_note = updates.makerNote;
     if (updates.subcategory !== undefined) rowUpdates.subcategory = updates.subcategory;
     if (updates.productType !== undefined) rowUpdates.product_type = updates.productType;
@@ -857,6 +857,14 @@ export const supabaseCatalogService = {
 
     const existingRow = await getAnyProductRowByIdentifier(trimmed, client);
     const existing = mapSupabaseRowToProductItem(existingRow);
+    const variants = updates.variants ?? existingRow.variants;
+    if (updates.sizeCategory === 'none' && updates.measurements === null && Array.isArray(variants) && variants.length) {
+      rowUpdates.variants = variants.map((variant: unknown) => {
+        if (!variant || typeof variant !== 'object' || !('measurements' in variant)) return variant;
+        const { measurements: _measurements, ...rest } = variant;
+        return rest;
+      });
+    }
     const changesImages = updates.images !== undefined || updates.imageDetails !== undefined;
     const hadImageDetails = Array.isArray(existingRow.image_details) && existingRow.image_details.length > 0;
     if (updates.imageDetails !== undefined || (updates.images !== undefined && hadImageDetails)) {
@@ -879,7 +887,7 @@ export const supabaseCatalogService = {
     }
     const query = client.from('products').update(rowUpdates).eq('id', existing.id);
     const changesStock = updates.stock !== undefined || updates.variants !== undefined;
-    const checksVersion = (changesStock || changesImages) && typeof existingRow.updated_at === 'string';
+    const checksVersion = (changesStock || changesImages || rowUpdates.variants !== undefined) && typeof existingRow.updated_at === 'string';
     if (checksVersion) {
       query.eq('updated_at', existingRow.updated_at);
     }
@@ -896,7 +904,7 @@ export const supabaseCatalogService = {
       throw new ConflictError('Stock changed while saving this product. Reload it and retry.', 'INVENTORY_CONFLICT');
     }
     if (!updated && checksVersion) {
-      throw new ConflictError('This product changed while saving its photos. Reload it and retry.', 'PRODUCT_UPDATE_CONFLICT');
+      throw new ConflictError('This product changed while saving. Reload it and retry.', 'PRODUCT_UPDATE_CONFLICT');
     }
     if (!updated) throw new NotFoundError(`Product "${id}" not found.`, 'PRODUCT_NOT_FOUND');
     return mapSupabaseRowToProductItem(updated);
@@ -1154,7 +1162,7 @@ export const supabaseCatalogService = {
       description: String(row.description || ''),
       slug: String(row.slug || ''),
       category: String(row.category || ''),
-      categoryLabel: (row.category_label as string) || undefined,
+      categoryLabel: normalizeCategoryLabel(String(row.category_label || '')) || undefined,
       price: Number(row.price || 0),
       images: Array.isArray(row.images) ? (row.images as string[]) : [],
       tags: Array.isArray(row.tags) ? (row.tags as string[]) : [],

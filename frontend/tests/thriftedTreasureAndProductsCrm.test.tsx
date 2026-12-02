@@ -55,7 +55,7 @@ const sampleProduct = (overrides: Partial<StorefrontProduct> = {}): StorefrontPr
   sizes: ['One Size'],
   variants: [],
   category: 'thrifted-treasure',
-  categoryLabel: 'Thrifted Treasure',
+  categoryLabel: 'Small Finds',
   subcategory: 'Electronics & Radio',
   productType: 'Pre-Loved',
   condition: 'Mint',
@@ -69,13 +69,13 @@ const sampleProduct = (overrides: Partial<StorefrontProduct> = {}): StorefrontPr
   ...overrides,
 });
 
-describe('Thrifted Treasure image presentation & CRM ProductsPage regression', () => {
+describe('Small Finds image presentation & CRM ProductsPage regression', () => {
   beforeEach(() => {
     mocks.getProducts.mockReset();
     mocks.showToast.mockReset();
   });
 
-  it('renders Thrifted Treasure ProductCard with square 1:1 viewport and object-cover without arch/nested wrapper', () => {
+  it('renders Small Finds ProductCard with square 1:1 viewport and object-cover without arch/nested wrapper', () => {
     const html = renderToStaticMarkup(
       <MemoryRouter>
         <ProductCard product={sampleProduct()} aspectClass="aspect-square" imageShape="rect" />
@@ -89,7 +89,7 @@ describe('Thrifted Treasure image presentation & CRM ProductsPage regression', (
     expect(html).not.toContain('p-1.5');
   });
 
-  it('renders Thrifted Treasure ProductDetailPage and related recommendation cards with 1:1 square object-cover viewports', async () => {
+  it('renders Small Finds ProductDetailPage and related recommendation cards with 1:1 square object-cover viewports', async () => {
     const treasure = sampleProduct({
       id: 'tt-detail-1',
       slug: 'vintage-brass-radio',

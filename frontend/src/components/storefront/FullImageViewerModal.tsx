@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, ZoomIn, ZoomOut } from 'lucide-react';
 
@@ -8,6 +8,7 @@ export interface ViewerImageItem {
 }
 
 interface FullImageViewerModalProps {
+  swipeNavigation?: boolean;
   isOpen: boolean;
   onClose: () => void;
   title: string;
@@ -20,6 +21,7 @@ interface FullImageViewerModalProps {
  * Portal lightbox displaying full uncropped product or rental imagery on mobile and desktop.
  */
 export function FullImageViewerModal({
+  swipeNavigation = false,
   isOpen,
   onClose,
   title,
@@ -28,6 +30,7 @@ export function FullImageViewerModal({
   onChangeIndex,
 }: FullImageViewerModalProps) {
   const [isZoomed, setIsZoomed] = useState(false);
+  const swipeStart = useRef<{ x: number; y: number } | null>(null);
   const safeIndex = images.length > 0 ? Math.min(Math.max(activeIndex, 0), images.length - 1) : 0;
   const active = images[safeIndex];
   const hasMultiple = images.length > 1;
@@ -120,7 +123,25 @@ export function FullImageViewerModal({
         </>
       )}
 
-      <div className="max-h-[88vh] max-w-[94vw] overflow-auto">
+      <div className="max-h-[88vh] max-w-[94vw] overflow-auto"
+        onTouchStart={(e) => {
+          const touch = e.touches[0];
+          swipeStart.current = touch && swipeNavigation && hasMultiple && !isZoomed && e.touches.length === 1
+            ? { x: touch.clientX, y: touch.clientY } : null;
+        }}
+        onTouchCancel={() => { swipeStart.current = null; }}
+        onTouchEnd={(e) => {
+          const start = swipeStart.current;
+          swipeStart.current = null;
+          if (!start) return;
+          const touch = e.changedTouches[0];
+          if (!touch) return;
+          const dx = touch.clientX - start.x;
+          if (Math.abs(dx) < 40 || Math.abs(dx) <= Math.abs(touch.clientY - start.y)) return;
+          if (dx < 0) goNext();
+          else goPrev();
+        }}
+      >
         <img
           src={active.url}
           alt={active.alt}

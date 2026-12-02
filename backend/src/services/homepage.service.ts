@@ -5,7 +5,7 @@ import { getConfiguredWhatsappNumber } from '../repositories/settings.repository
 
 function getCoverFraming(product: IProductItem): ProductImageFraming | undefined {
   const coverUrl = product.images[0];
-  const detail = product.imageDetails?.find((item) => item.url === coverUrl) ?? product.imageDetails?.[0];
+  const detail = product.imageDetails?.find((item) => item.url === coverUrl);
   if (!detail) return undefined;
   const parsed = productImageFramingSchema.safeParse(detail);
   return parsed.success ? parsed.data : undefined;
@@ -87,7 +87,7 @@ export const homepageService = {
       },
       {
         to: '/thrifted-treasure',
-        title: 'Thrifted Treasure',
+        title: 'Small Finds',
         note: 'One-of-one vintage finds',
         img: '/assets/hero-detail-1.jpg',
         alt: 'Top and skirt co-ord set on a mannequin',

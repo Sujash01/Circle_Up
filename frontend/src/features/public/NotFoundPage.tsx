@@ -9,7 +9,7 @@ const SUGGESTED_RAILS = [
   { label: "Women's Upperwear", to: '/womens-upperwear' },
   { label: "Women's One Piece", to: '/womens-one-piece' },
   { label: 'Rentals', to: '/rentals' },
-  { label: 'Thrifted Treasure', to: '/thrifted-treasure' },
+  { label: 'Small Finds', to: '/thrifted-treasure' },
   { label: 'Handcrafted', to: '/handcrafted' },
   { label: '#ThriftCrew', to: '/thriftcrew' },
 ];

@@ -339,7 +339,7 @@ describe('ProductDetailPage Image Presentation', () => {
     container.remove();
   });
 
-  it('hides the clothing Size Guide modal trigger for non-apparel thrifted treasures', async () => {
+  it('hides the clothing Size Guide modal trigger for non-apparel small finds', async () => {
     const bookItem: Product = {
       ...mockProduct,
       id: 'prod-ex-book',

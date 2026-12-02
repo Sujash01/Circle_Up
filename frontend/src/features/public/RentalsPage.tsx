@@ -24,9 +24,9 @@ export function RentalsPage() {
           </p>
           <h1 className="mt-2 font-display text-4xl sm:text-5xl text-cocoa">Rental Rail</h1>
           <p className="mt-3 max-w-xl text-sm leading-relaxed text-foreground/80">
-            Rentals are available exclusively through WhatsApp enquiries. All rental items must be
-            picked up from and returned to the store, with duration, charges, security deposit (if
-            applicable), and return dates confirmed over WhatsApp before the booking is finalised.
+            Submit a booking request from a rental listing or contact CircleUp on WhatsApp with
+            questions. Requests are subject to availability and confirmation. Pick up and return
+            rental items in store.
           </p>
         </header>
         {catalog.status !== 'ready' ? (
@@ -55,9 +55,9 @@ export function RentalsPage() {
           </h1>
         </div>
         <p className="text-sm leading-relaxed text-foreground/80">
-          Rentals are available exclusively through WhatsApp enquiries, with in-store pickup and
-          return only. Rental duration, charges, security deposit (if applicable), and return dates
-          are confirmed over WhatsApp before the booking is finalised.
+          Submit a booking request from a rental listing or contact CircleUp on WhatsApp with
+          questions. Requests are subject to availability and confirmation. Pick up and return
+          rental items in store.
         </p>
       </header>
 

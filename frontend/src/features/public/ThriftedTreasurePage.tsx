@@ -28,7 +28,7 @@ export function ThriftedTreasurePage() {
     }
   }, []);
 
-  // Show only non-clothing Thrifted Treasure items (exclude tagged apparel from clothing rails)
+  // Show only non-clothing Small Finds items (exclude tagged apparel from clothing rails)
   const allTreasures = useMemo(() => {
     void catalogVersion;
     const base = productService.getThriftedProducts({
@@ -98,7 +98,7 @@ export function ThriftedTreasurePage() {
             {treasures.length} pieces
           </span>
           <select
-            aria-label="Sort thrifted treasures"
+            aria-label="Sort small finds"
             value={sort}
             onChange={(e) => setSort(e.target.value as ProductSortOption)}
             className="rounded-full border border-foreground/20 bg-card/60 px-3 py-1 text-xs sm:text-sm font-medium text-cocoa focus:border-primary focus:outline-none cursor-pointer"
@@ -110,7 +110,7 @@ export function ThriftedTreasurePage() {
         </div>
       </header>
 
-      <div className="flex flex-wrap gap-2" role="group" aria-label="Filter Thrifted Treasure by type">
+      <div className="flex flex-wrap gap-2" role="group" aria-label="Filter Small Finds by type">
         <button
           type="button"
           onClick={() => setSelectedSubcategory('all')}

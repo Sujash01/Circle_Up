@@ -30,7 +30,7 @@ import { ProductFormPage } from '../src/admin/pages/ProductFormPage';
 import { ThriftedTreasurePage } from '../src/features/public/ThriftedTreasurePage';
 import { mapRawProductToStorefront, productService } from '../src/services/productService';
 
-describe('CRM Issues Regression (Stock, Session, Thrifted Treasure)', () => {
+describe('CRM Issues Regression (Stock, Session, Small Finds)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     window.localStorage.clear();
@@ -221,7 +221,7 @@ describe('CRM Issues Regression (Stock, Session, Thrifted Treasure)', () => {
 
     const catGroup = container.querySelector('[aria-label="Product categories"]')!;
     const treasureLabel = Array.from(catGroup.querySelectorAll('label')).find((l) =>
-      l.textContent?.includes('Thrifted Treasure'),
+      l.textContent?.includes('Small Finds'),
     );
     expect(treasureLabel).toBeTruthy();
     const treasureCheckbox = treasureLabel!.querySelector('input[type="checkbox"]') as HTMLInputElement;
@@ -312,7 +312,7 @@ describe('CRM Issues Regression (Stock, Session, Thrifted Treasure)', () => {
     expect(ttContainer.textContent).toContain('Toys & Games');
     expect(ttContainer.textContent).toContain('Electronics & Radio');
 
-    const filterGroup = ttContainer.querySelector('[aria-label="Filter Thrifted Treasure by type"]')!;
+    const filterGroup = ttContainer.querySelector('[aria-label="Filter Small Finds by type"]')!;
     const filterButtons = Array.from(filterGroup.querySelectorAll('button')).map((b) =>
       b.textContent?.trim().toLowerCase(),
     );

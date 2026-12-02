@@ -400,7 +400,7 @@ async function runTests() {
         'Archived due to fabric defect.',
         150000, null, null,
         1, ARRAY['/assets/knit-1.jpg'], ARRAY['S'],
-        'thrifted-treasure', 'Thrifted Treasure', 'TCE', 'Knits',
+        'thrifted-treasure', 'Small Finds', 'TCE', 'Knits',
         'Pre-Loved', 'Vintage Wear', 'Women', ARRAY['defect'],
         false, false, false, 'ARCHIVED'
       );

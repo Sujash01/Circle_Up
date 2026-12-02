@@ -16,7 +16,7 @@ describe('Footwear category & New Without Tags / Minor Defects conditions (front
     expect(INVENTORY_CATEGORIES.FW?.defaultCategorySlug).toBe('footwear');
   });
 
-  it('classifies Footwear items under footwear and excludes them from Thrifted Treasure', () => {
+  it('classifies Footwear items under footwear and excludes them from Small Finds', () => {
     productService.setProducts([
       {
         id: 'fw-1',

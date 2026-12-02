@@ -125,7 +125,7 @@ describe('Global Product Image Fill Architecture', () => {
     expect(homeHtml).toContain('shape-wavy-oval');
     expect(homeHtml).toContain('shape-petal');
 
-    // Thrifted Treasure ProductDetailPage keeps zoom control working
+    // Small Finds ProductDetailPage keeps zoom control working
     productService.setProducts([
       makeProduct({
         id: 'tt-1',
@@ -133,7 +133,7 @@ describe('Global Product Image Fill Architecture', () => {
         slug: 'vintage-brass-lamp',
         category: 'thrifted-treasure',
         categories: ['thrifted-treasure'],
-        categoryLabel: 'Thrifted Treasure',
+        categoryLabel: 'Small Finds',
         subcategory: 'Home & Living',
       }),
     ]);

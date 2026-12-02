@@ -48,9 +48,9 @@ export function mapApiRentalToProduct(raw: unknown): RentalProduct {
     terms: Array.isArray(item.terms)
       ? item.terms.map(String)
       : [
-          'Rentals are available exclusively through WhatsApp enquiries',
+          'Booking requests are subject to availability and confirmation',
           'All rental items must be picked up from and returned to the store',
-          'Rental duration, charges, security deposit (if applicable), and return dates will be confirmed over WhatsApp before the booking is finalised',
+          'CircleUp confirms duration, charges, the security deposit if applicable, and return dates before finalising a booking',
         ],
     availabilityLabel:
       (item.availabilityLabel as RentalProduct['availabilityLabel']) ||
