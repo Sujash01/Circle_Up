@@ -30,6 +30,8 @@ import {
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const cleanFilterText = (value: string) => value.trim().replace(/[^a-zA-Z0-9\s-]/g, '').slice(0, 80);
+const missingCatalogView = (error: { code: string } | null) =>
+  error?.code === 'PGRST205' || error?.code === '42P01';
 
 // Publicly visible statuses for storefront customers
 export const PUBLIC_STOREFRONT_STATUSES = [
@@ -309,90 +311,95 @@ export const supabaseCatalogService = {
       sort = 'newest',
     } = query;
 
-    let dbQuery = client
-      .from('products')
-      .select('*', { count: 'exact' })
+    const list = async (source: string) => {
+      let dbQuery = client
+        .from(source)
+        .select('*', { count: 'exact' })
 
-    // 1. Storefront visibility gate: exclude internal back-of-house statuses
-    if (inStockOnly) {
-      dbQuery = dbQuery
-        .gt('stock', 0)
-        .in('status', ['AVAILABLE', 'ACTIVE', 'PUBLISHED']);
-    } else {
-      dbQuery = dbQuery.in('status', PUBLIC_STOREFRONT_STATUSES);
-    }
-
-    // 2. Category (matches primary category or multi-category membership)
-    if (category && category !== 'all') {
-      const cleanCat = cleanFilterText(category);
-      if (cleanCat) {
-        dbQuery = dbQuery.or(`category.eq.${cleanCat},categories.cs.{${cleanCat}}`);
+      // 1. Storefront visibility gate: exclude internal back-of-house statuses
+      if (inStockOnly) {
+        dbQuery = dbQuery
+          .gt('stock', 0)
+          .in('status', ['AVAILABLE', 'ACTIVE', 'PUBLISHED']);
+      } else {
+        dbQuery = dbQuery.in('status', PUBLIC_STOREFRONT_STATUSES);
       }
-    }
 
-    // 3. Subcategory
-    if (subcategory && subcategory !== 'all') {
-      dbQuery = dbQuery.ilike('subcategory', `%${subcategory.trim()}%`);
-    }
-
-    // 4. Condition
-    if (condition && condition !== 'all') {
-      dbQuery = dbQuery.eq('condition', condition);
-    }
-
-    // 5. Gender
-    if (gender && gender !== 'all') {
-      dbQuery = dbQuery.in('gender', [gender, 'Unisex']);
-    }
-
-    // 6. Size
-    if (size && size !== 'all') {
-      dbQuery = dbQuery.contains('sizes', [size]);
-    }
-
-    // 7. Price range
-    if (typeof minPrice === 'number') {
-      dbQuery = dbQuery.gte('price', minPrice);
-    }
-    if (typeof maxPrice === 'number') {
-      dbQuery = dbQuery.lte('price', maxPrice);
-    }
-
-    // 8. New arrivals only
-    if (newArrivalsOnly) {
-      dbQuery = dbQuery.eq('is_new_arrival', true);
-    }
-
-    // 9. Featured only
-    if (featuredOnly) {
-      dbQuery = dbQuery.eq('featured', true);
-    }
-
-    // 10. Search query across serial number, name, description, and subcategory
-    if (search && search.trim()) {
-      const q = cleanFilterText(search);
-      if (q) {
-        dbQuery = dbQuery.or(
-          `name.ilike.%${q}%,serial_number.ilike.%${q}%,description.ilike.%${q}%,subcategory.ilike.%${q}%`
-        );
+      // 2. Category (matches primary category or multi-category membership)
+      if (category && category !== 'all') {
+        const cleanCat = cleanFilterText(category);
+        if (cleanCat) {
+          dbQuery = dbQuery.or(`category.eq.${cleanCat},categories.cs.{${cleanCat}}`);
+        }
       }
-    }
 
-    // 11. Sorting
-    if (sort === 'price-asc') {
-      dbQuery = dbQuery.order('price', { ascending: true });
-    } else if (sort === 'price-desc') {
-      dbQuery = dbQuery.order('price', { ascending: false });
-    } else {
-      dbQuery = dbQuery.order('created_at', { ascending: false });
-    }
+      // 3. Subcategory
+      if (subcategory && subcategory !== 'all') {
+        dbQuery = dbQuery.ilike('subcategory', `%${subcategory.trim()}%`);
+      }
 
-    // 12. Pagination range
-    dbQuery = dbQuery.range(skip, skip + limit - 1);
+      // 4. Condition
+      if (condition && condition !== 'all') {
+        dbQuery = dbQuery.eq('condition', condition);
+      }
 
-    const { data, error, count } = await dbQuery;
+      // 5. Gender
+      if (gender && gender !== 'all') {
+        dbQuery = dbQuery.in('gender', [gender, 'Unisex']);
+      }
 
-    if (error) {
+      // 6. Size
+      if (size && size !== 'all') {
+        dbQuery = dbQuery.contains('sizes', [size]);
+      }
+
+      // 7. Price range
+      if (typeof minPrice === 'number') {
+        dbQuery = dbQuery.gte('price', minPrice);
+      }
+      if (typeof maxPrice === 'number') {
+        dbQuery = dbQuery.lte('price', maxPrice);
+      }
+
+      // 9. Featured only
+      if (featuredOnly) {
+        dbQuery = dbQuery.eq('featured', true);
+      }
+
+      // 10. Search query across serial number, name, description, and subcategory
+      if (search && search.trim()) {
+        const q = cleanFilterText(search);
+        if (q) {
+          dbQuery = dbQuery.or(
+            `name.ilike.%${q}%,serial_number.ilike.%${q}%,description.ilike.%${q}%,subcategory.ilike.%${q}%`
+          );
+        }
+      }
+
+      // 11. Sorting
+      if (newArrivalsOnly) {
+        dbQuery = dbQuery.order('drop_position');
+      } else if (sort === 'price-asc') {
+        dbQuery = dbQuery.order('price', { ascending: true });
+      } else if (sort === 'price-desc') {
+        dbQuery = dbQuery.order('price', { ascending: false });
+      } else {
+        dbQuery = dbQuery.order('created_at', { ascending: false });
+      }
+
+      // 12. Pagination range
+      dbQuery = dbQuery.range(skip, skip + limit - 1);
+
+      return dbQuery;
+    };
+
+    const { data, error, count } = newArrivalsOnly
+      ? await list('storefront_active_drop_products')
+      : !search && ((category && category !== 'all') || featuredOnly)
+        ? await list('storefront_curated_products')
+        : await list('storefront_public_products');
+
+    if (error && !(newArrivalsOnly && missingCatalogView(error))) {
       throw catalogDbError('Failed to query product catalogue.', error, 'DATABASE_UNAVAILABLE');
     }
 
@@ -442,7 +449,7 @@ export const supabaseCatalogService = {
     if (!row) throw new NotFoundError(`Product not found for identifier "${identifier}"`, 'PRODUCT_NOT_FOUND');
 
     const status = String(row.status || '').toUpperCase();
-    if (INTERNAL_HIDDEN_STATUSES.includes(status)) {
+    if (!PUBLIC_STOREFRONT_STATUSES.includes(status) || row.drop_staged === true || row.deleted_at != null) {
       throw new NotFoundError(
         `Product "${identifier}" is not currently available.`,
         'PRODUCT_NOT_FOUND'
@@ -464,18 +471,12 @@ export const supabaseCatalogService = {
       .filter(Boolean);
     const relatedOr = targetCategories.flatMap((c) => [`category.eq.${c}`, `categories.cs.{${c}}`]).join(',');
 
-    let relatedQuery = client
-      .from('products')
-      .select('*')
+    const query = client.from('storefront_public_products').select('*')
       .neq('id', target.id)
       .in('status', ['AVAILABLE', 'ACTIVE', 'PUBLISHED'])
       .order('created_at', { ascending: false })
       .limit(limit);
-    if (relatedOr) {
-      relatedQuery = relatedQuery.or(relatedOr);
-    }
-
-    const { data, error } = await relatedQuery;
+    const { data, error } = await (relatedOr ? query.or(relatedOr) : query);
 
     if (error) {
       throw catalogDbError('Failed to retrieve related products.', error, 'DATABASE_UNAVAILABLE');
@@ -488,7 +489,7 @@ export const supabaseCatalogService = {
       const remainingLimit = limit - items.length;
       const excludedIds = [target.id, ...items.map((it) => it.id)];
       const { data: fallbackData, error: fallbackError } = await client
-        .from('products')
+        .from('storefront_public_products')
         .select('*')
         .not('id', 'in', `(${excludedIds.join(',')})`)
         .in('status', ['AVAILABLE', 'ACTIVE', 'PUBLISHED'])
@@ -510,7 +511,7 @@ export const supabaseCatalogService = {
 
     // 1. Primary: explicitly tagged chest_pick = true
     const { data: chestData, error: chestError } = await client
-      .from('products')
+      .from('storefront_curated_products')
       .select('*')
       .eq('chest_pick', true)
       .eq('product_type', 'Pre-Loved')
@@ -536,7 +537,7 @@ export const supabaseCatalogService = {
       const existingIds = new Set(picks.map((p) => p.id));
       const remainingSlots = 6 - picks.length;
       const { data: fallbackData, error: fallbackError } = await client
-        .from('products')
+        .from('storefront_curated_products')
         .select('*')
         .eq('product_type', 'Pre-Loved')
         .in('status', ['AVAILABLE', 'ACTIVE', 'PUBLISHED'])
@@ -555,7 +556,7 @@ export const supabaseCatalogService = {
 
     // 2. Fallback: featured active products if zero explicitly tagged
     const { data: featuredData, error: featuredError } = await client
-      .from('products')
+      .from('storefront_curated_products')
       .select('*')
       .eq('product_type', 'Pre-Loved')
       .in('status', ['AVAILABLE', 'ACTIVE', 'PUBLISHED'])
@@ -578,9 +579,7 @@ export const supabaseCatalogService = {
     clientOverride?: SupabaseClient,
   ): Promise<IProductItem[]> {
     const client = clientOverride || getSupabaseAdminClient();
-    let query = client
-      .from('products')
-      .select('*')
+    let query = client.from('storefront_curated_products').select('*');
     if (productType === 'Pre-Loved') {
       query = query.eq('product_type', productType);
     } else {
@@ -626,7 +625,7 @@ export const supabaseCatalogService = {
     const fetchLimit = rail ? Math.max(limit * 25, 100) : limit;
 
     const { data, error } = await client
-      .from('products')
+      .from('storefront_curated_products')
       .select('*')
       .or(orClauses)
       .in('status', ['AVAILABLE', 'ACTIVE', 'PUBLISHED'])
@@ -660,7 +659,7 @@ export const supabaseCatalogService = {
     let dbQuery = client
       .from('products')
       .select(
-        'id, serial_number, category_code, size_category, name, slug, price, original_price, compare_at_price, stock, images, image_details, sizes, variants, category, categories, category_label, subcategory, product_type, condition, gender, featured, chest_pick, is_new_arrival, badge, status, created_at, updated_at',
+        'id, serial_number, category_code, size_category, name, slug, price, original_price, compare_at_price, stock, images, image_details, sizes, variants, category, categories, category_label, subcategory, product_type, condition, gender, featured, chest_pick, is_new_arrival, badge, status, created_at, updated_at, drop_staged',
         { count: 'exact' },
       );
 
@@ -703,7 +702,10 @@ export const supabaseCatalogService = {
       throw catalogDbError('Failed to retrieve admin products.', error, 'DATABASE_UNAVAILABLE');
     }
 
-    const products = (data || []).map(mapSupabaseRowToProductItem);
+    const products = (data || []).map((row) => ({
+      ...mapSupabaseRowToProductItem(row),
+      dropStaged: row.drop_staged === true,
+    }));
     const total = typeof count === 'number' ? count : products.length;
 
     return {
@@ -717,7 +719,11 @@ export const supabaseCatalogService = {
   /**
    * Admin product creation in Supabase.
    */
-  async createProduct(data: Partial<ProductType>, clientOverride?: SupabaseClient): Promise<IProductItem> {
+  async createProduct(
+    data: Partial<ProductType>,
+    clientOverride?: SupabaseClient,
+    options?: { stageForDrop: boolean },
+  ): Promise<IProductItem> {
     const client = clientOverride || getSupabaseAdminClient();
 
     if (!data.name) throw new BadRequestError('Product name is required.', 'NAME_REQUIRED');
@@ -746,6 +752,10 @@ export const supabaseCatalogService = {
       const catCode = data.categoryCode || extractCategoryCodeFromSerial(serialNumber);
 
       const rowToInsert = buildProductRow(data, serialNumber, slug, catCode);
+      if (options?.stageForDrop) {
+        rowToInsert.status = 'DRAFT';
+        rowToInsert.drop_staged = true;
+      }
 
       const { data: inserted, error } = await client
         .from('products')
@@ -895,6 +905,7 @@ export const supabaseCatalogService = {
 
     if (error) {
       if (error.code === '23505') throw new BadRequestError('Serial number or slug already in use.', 'DUPLICATE_PRODUCT');
+      if (error.message === 'DROP_PRODUCT_STAGED') throw new ConflictError('This product will go live when its drop is published.', 'DROP_PRODUCT_STAGED');
       if (error.code === '23514' && /variant stock|active reservation|product stock/i.test(error.message)) {
         throw new ConflictError(error.message, 'INVENTORY_CONFLICT');
       }
@@ -993,8 +1004,14 @@ export const supabaseCatalogService = {
 
   async restoreProduct(id: string, clientOverride?: SupabaseClient): Promise<{ message: string }> {
     const client = clientOverride || getSupabaseAdminClient();
-    const product = await this.updateProduct(id, { status: 'PUBLISHED' }, client);
-    return { message: `Product ${product.serialNumber} restored successfully.` };
+    try {
+      const product = await this.updateProduct(id, { status: 'PUBLISHED' }, client);
+      return { message: `Product ${product.serialNumber} restored successfully.` };
+    } catch (error) {
+      if (!(error instanceof ConflictError) || error.code !== 'DROP_PRODUCT_STAGED') throw error;
+      const product = await this.updateProduct(id, { status: 'DRAFT' }, client);
+      return { message: `Product ${product.serialNumber} restored as a private draft.` };
+    }
   },
 
   /**
@@ -1018,11 +1035,13 @@ export const supabaseCatalogService = {
     let modifiedCount = 0;
     if (uuids.length) {
       const { data, error } = await client.from('products').update(update).in('id', uuids).select('id');
+      if (error?.message === 'DROP_PRODUCT_STAGED') throw new ConflictError('A selected product is staged for a future drop.', 'DROP_PRODUCT_STAGED');
       if (error) throw catalogDbError('Failed to bulk update products.', error, 'DATABASE_ERROR');
       modifiedCount += data?.length || 0;
     }
     if (serials.length) {
       const { data, error } = await client.from('products').update(update).in('serial_number', serials).select('id');
+      if (error?.message === 'DROP_PRODUCT_STAGED') throw new ConflictError('A selected product is staged for a future drop.', 'DROP_PRODUCT_STAGED');
       if (error) throw catalogDbError('Failed to bulk update products.', error, 'DATABASE_ERROR');
       modifiedCount += data?.length || 0;
     }
@@ -1030,11 +1049,21 @@ export const supabaseCatalogService = {
   },
 
   /** Permanently deletes only when no order item references the product. */
-  async permanentDeleteProduct(id: string, clientOverride?: SupabaseClient): Promise<{ message: string }> {
+  async permanentDeleteProduct(
+    id: string,
+    clientOverride?: SupabaseClient,
+  ): Promise<{ message: string; archivedForDrop?: true }> {
     const client = clientOverride || getSupabaseAdminClient();
     const product = await getAnyProductByIdentifier(id, client);
+    const archiveForDrop = async () => {
+      if (product.status !== 'ARCHIVED') await this.softDeleteProduct(product.id ?? product.serialNumber, client);
+      return { message: `Product ${product.serialNumber} archived to preserve its drop history.`, archivedForDrop: true as const };
+    };
     const { data, error } = await client.rpc('delete_product_if_unordered', { p_product_id: product.id });
     if (error) {
+      if (error.code === '23503' && error.message?.includes('drop_products_product_id_fkey')) {
+        return archiveForDrop();
+      }
       if (error.code === '23503' || error.message?.includes('PRODUCT_IN_ORDERS')) {
         throw new BadRequestError(`Cannot permanently delete product ${product.serialNumber} because it exists in existing orders. Soft-delete (archive) instead to preserve customer audit trail.`, 'PRODUCT_IN_ORDERS');
       }
@@ -1090,6 +1119,9 @@ export const supabaseCatalogService = {
           .select('id, serial_number');
 
         if (delErr) {
+          if (delErr.code === '23503' && delErr.message?.includes('drop_products_product_id_fkey')) {
+            return archiveForDrop();
+          }
           if (delErr.code === '23503') {
             throw new BadRequestError(
               `Cannot permanently delete product ${product.serialNumber} because it is referenced by existing orders.`,
@@ -1120,7 +1152,7 @@ export const supabaseCatalogService = {
     const countMap = new Map<string, number>();
     const pageSize = 500;
     for (let offset = 0; ; offset += pageSize) {
-      const { data, error } = await client.from('products').select('category, categories')
+      const { data, error } = await client.from('storefront_curated_products').select('category, categories')
         .in('status', ['ACTIVE', 'PUBLISHED']).range(offset, offset + pageSize - 1);
       if (error) throw catalogDbError('Failed to fetch category counts.', error, 'DATABASE_ERROR');
       for (const row of data || []) {
@@ -1147,7 +1179,7 @@ export const supabaseCatalogService = {
     const pageSize = 500;
     for (let offset = 0; ; offset += pageSize) {
       const { data, error } = await client
-        .from('products')
+        .from('storefront_public_products')
         .select('id, serial_number, name, description, slug, category, category_label, price, images, tags, subcategory')
         .in('status', ['ACTIVE', 'PUBLISHED'])
         .range(offset, offset + pageSize - 1);

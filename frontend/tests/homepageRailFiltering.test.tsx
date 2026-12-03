@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { productService } from '../src/services/productService';
 import { storefrontApi } from '../src/services/storefrontApi';
+import { apiClient } from '../src/services/apiClient';
 import { HomePage } from '../src/features/public/HomePage';
 import { CategoryListingPage } from '../src/features/public/CategoryListingPage';
 import { NewArrivalsPage } from '../src/features/public/NewArrivalsPage';
@@ -385,7 +386,7 @@ describe('Homepage Rail Filtering & Collection Integrity', () => {
     expect(freshFinds!.textContent).toContain('Brand New');
     expect(freshFinds!.textContent).not.toContain('Pre-loved classified product');
     expect(freshFinds!.textContent).not.toContain('Brand new rental product');
-    expect(freshFinds!.querySelector('a[href="/new-arrivals"]')).not.toBeNull();
+    expect(freshFinds!.querySelector('a[href="/brand-new"]')).not.toBeNull();
     expect(curatedThrifted!.textContent).toContain('Pre-loved classified product');
     expect(curatedThrifted!.textContent).not.toContain('Fresh classified product');
     expect(curatedThrifted!.textContent).not.toContain('Brand new rental product');
@@ -449,23 +450,43 @@ describe('Homepage Rail Filtering & Collection Integrity', () => {
     container.remove();
   });
 
-  it('Fresh Finds catalog only lists Fresh Find products and retains the Brand New card badge', () => {
-    productService.setProducts([
-      makeProduct({ id: 'fresh', name: 'Fresh classified product', productType: 'Fresh Find' }),
-      makeProduct({ id: 'thrift', name: 'Pre-loved product', productType: 'Pre-Loved' }),
-      makeProduct({ id: 'rental', name: 'Rental product', productType: 'Rental' }),
-    ]);
+  it('New Arrivals follows active drop order and releases archived pieces back to their classifications', async () => {
+    const fresh = makeProduct({ id: 'fresh', name: 'Fresh classified product', productType: 'Fresh Find' });
+    const thrift = makeProduct({ id: 'thrift', name: 'Pre-loved product', productType: 'Pre-Loved' });
+    const unrelated = makeProduct({ id: 'unrelated', name: 'Unrelated product', isNewArrival: true });
+    const catalog = [fresh, thrift, unrelated];
+    productService.setProducts(catalog);
+    let activeDrop: { id: string; name: string; description: string; coverImage: null; products: Product[] } | null = null;
+    vi.spyOn(apiClient, 'get').mockImplementation(async (url) => ({
+      data: { success: true, data: url === '/drops/active' ? activeDrop : catalog },
+    }));
 
-    const html = renderToStaticMarkup(
+    const renderArrivals = () => renderToStaticMarkup(
       <MemoryRouter>
         <NewArrivalsPage />
       </MemoryRouter>,
     );
 
+    await productService.refreshActiveDrop();
+    expect(renderArrivals()).toContain('The next drop is coming');
+    expect(renderArrivals()).not.toContain('Unrelated product');
+
+    activeDrop = { id: 'first-drop', name: 'First drop', description: '', coverImage: null, products: [thrift, fresh] };
+    await productService.refreshActiveDrop();
+    const html = renderArrivals();
     expect(html).toContain('Fresh classified product');
     expect(html).toContain('Brand New');
-    expect(html).not.toContain('Pre-loved product');
-    expect(html).not.toContain('Rental product');
+    expect(html.indexOf('Pre-loved product')).toBeLessThan(html.indexOf('Fresh classified product'));
+    expect(html).not.toContain('Unrelated product');
+    expect(productService.queryProducts({ category: 'accessories' }).map((product) => product.id)).toEqual(['unrelated']);
+    expect(productService.queryProducts({ search: 'Pre-loved' }).map((product) => product.id)).toEqual(['thrift']);
+    expect(productService.getProductById('thrift')?.name).toBe('Pre-loved product');
+
+    activeDrop = { id: 'second-drop', name: 'Second drop', description: '', coverImage: null, products: [fresh] };
+    await productService.refreshAfterDropPublication(false);
+    expect(renderArrivals()).not.toContain('Pre-loved product');
+    expect(productService.getThriftedProducts().map((product) => product.id)).toContain('thrift');
+    expect(productService.getFreshFindProducts()).toEqual([]);
   });
 
   it('CategoryListingPage renders empty state for an unknown category slug instead of full catalog', () => {

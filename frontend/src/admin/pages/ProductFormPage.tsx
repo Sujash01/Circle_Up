@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import {
   type Product,
+  isDropRetailProduct,
   INVENTORY_CATEGORIES,
   INVENTORY_STATUSES,
   type InventoryStatusCode,
@@ -105,7 +106,10 @@ function sumSizeStock(sizes: readonly string[], stocks: Record<string, number>) 
   return sizes.reduce((total, size) => total + stockQuantity(stocks[size] ?? 0), 0);
 }
 
-export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' | 'thrifted' } = {}) {
+export function ProductFormPage({ creationKind, dropFlow }: {
+  creationKind?: 'brand-new' | 'thrifted';
+  dropFlow?: { onCreated: (product: Product) => void; onBack: () => void };
+} = {}) {
   const { id } = useParams<{ id?: string }>();
   const isEditing = Boolean(id);
   const creationType = isEditing ? undefined : creationKind === 'brand-new' ? 'Fresh Find' : creationKind === 'thrifted' ? 'Pre-Loved' : undefined;
@@ -116,7 +120,7 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
   const [isSaving, setIsSaving] = useState(false);
   const [isDirty, setIsDirty] = useState(false);
   const [pendingDraft, setPendingDraft] = useState<ProductDraftSnapshot | null>(null);
-  const draftStorageKey = `circleup_admin_product_draft:${isEditing && id ? `edit:${id}` : creationKind ? `new:${creationKind}` : 'new'}`;
+  const draftStorageKey = `circleup_admin_product_draft:${dropFlow ? 'drop' : isEditing && id ? `edit:${id}` : creationKind ? `new:${creationKind}` : 'new'}`;
 
   // Form Fields
   const [name, setName] = useState('');
@@ -144,7 +148,7 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
   const [tagsStr, setTagsStr] = useState(creationType === 'Fresh Find' ? '' : 'thrift, vintage');
   const [featured, setFeatured] = useState(false);
   const [chestPick, setChestPick] = useState(false);
-  const [status, setStatus] = useState<string>('AVAILABLE');
+  const [status, setStatus] = useState<string>(dropFlow ? 'DRAFT' : 'AVAILABLE');
 
   // Sizes & Per-size stock / variant metadata
   const [selectedSizes, setSelectedSizes] = useState<string[]>(['M']);
@@ -509,7 +513,7 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
     setTagsStr(pendingDraft.tagsStr ?? '');
     setFeatured(Boolean(pendingDraft.featured));
     setChestPick(Boolean(pendingDraft.chestPick));
-    setStatus(pendingDraft.status ?? 'AVAILABLE');
+    setStatus(dropFlow ? 'DRAFT' : pendingDraft.status ?? 'AVAILABLE');
     setSelectedSizes(restoredSizes);
     setSizeStocks(restoredStocks);
     setVariantPrices(pendingDraft.variantPrices ?? {});
@@ -713,6 +717,10 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
 
     const resolvedProductType = productTypeModified ? productType : creationType;
     const normalizedCats = normalizeProductCategories(category, categories);
+    if (dropFlow && !isDropRetailProduct({ ...normalizedCats, productType: resolvedProductType })) {
+      showToast('Rental-only products cannot be staged for a retail drop.', 'error');
+      return;
+    }
     const payload: Omit<AdminProductFormValues, 'stock' | 'sizes' | 'variants'> = {
       name: name.trim(),
       slug: slug.trim(),
@@ -738,7 +746,7 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
         .filter(Boolean),
       featured,
       chestPick,
-      status,
+      status: dropFlow ? 'DRAFT' : status,
       images: sortedImages,
       imageDetails: sortedImageItems.map((img, order) => ({
         url: img.url,
@@ -774,10 +782,14 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
 
     try {
       setIsSaving(true);
+      let created: Product | undefined;
       if (isEditing && id) {
         await adminApi.updateProduct(id, variantFieldsModified ? { ...payload, ...inventory } : payload);
       } else {
-        await adminApi.createProduct({ ...payload, ...inventory });
+        const newProduct = { ...payload, ...inventory };
+        created = dropFlow
+          ? await adminApi.createProduct(newProduct, { stageForDrop: true })
+          : await adminApi.createProduct(newProduct);
       }
       const removedMedia = [...new Set([...persistedImageUrls, ...newUploadUrls])]
         .filter((url) => !sortedImages.includes(url) && url.includes('/storage/v1/object/public/product-images/'));
@@ -788,7 +800,8 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
           ? `Product ${name} saved. Some unused images could not be removed.`
           : isEditing
             ? `Product ${name} updated successfully.`
-            : `${creationKind === 'brand-new' ? 'Brand new product' : 'Thrift piece'} ${name} added to catalog.`,
+            : dropFlow ? `Product ${name} saved as a draft.`
+              : `${creationKind === 'brand-new' ? 'Brand new product' : 'Thrift piece'} ${name} added to catalog.`,
         cleanupFailed ? 'info' : 'success',
       );
       try {
@@ -798,7 +811,8 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
       }
       setPendingDraft(null);
       setIsDirty(false);
-      navigate('/admin/products');
+      if (dropFlow && created) dropFlow.onCreated(created);
+      else navigate('/admin/products');
     } catch (err: unknown) {
       showToast(err instanceof Error ? err.message : 'Failed to save product.', 'error');
     } finally {
@@ -838,12 +852,13 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
           type="button"
           onClick={() => {
             if (isDirty && !window.confirm('You have unsaved changes. Leave anyway?')) return;
-            navigate('/admin/products');
+            if (dropFlow) dropFlow.onBack();
+            else navigate('/admin/products');
           }}
           className="flex items-center gap-2 text-xs font-semibold text-[#8b5a3e] hover:text-[#1e2a1c] transition-colors"
         >
           <ArrowLeft className="size-4" />
-          <span>Back to Products</span>
+          <span>{dropFlow ? 'Back to Drop' : 'Back to Products'}</span>
         </button>
         <span className="text-xs uppercase tracking-wider font-bold text-[#1e2a1c]/60">
           {isEditing ? `Editing: ${serialNumber}` : creationKind === 'brand-new' ? 'Add Brand New Product' : creationKind === 'thrifted' ? 'Add Thrifted Product' : 'New Piece'}
@@ -1621,6 +1636,7 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
               </div>
               <select
                 value={status}
+                disabled={Boolean(dropFlow)}
                 onChange={(e) => setStatus(e.target.value)}
                 className="w-full px-3 py-2 rounded-xl border border-[#1e2a1c]/20 bg-white text-xs font-semibold focus:outline-none"
               >
@@ -1694,7 +1710,8 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
               onClick={() => {
                 if (isDirty && !window.confirm('You have unsaved changes. Leave anyway?')) return;
                 handleDiscardDraft();
-                navigate('/admin/products');
+                if (dropFlow) dropFlow.onBack();
+                else navigate('/admin/products');
               }}
               className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold"
             >
@@ -1708,7 +1725,7 @@ export function ProductFormPage({ creationKind }: { creationKind?: 'brand-new' |
             className="flex items-center gap-2 px-6 py-2.5 rounded-xl bg-[#f8f4e2] text-[#1e2a1c] text-xs font-bold hover:bg-white active:scale-95 transition-all shadow-sm disabled:opacity-50"
           >
             <Save className="size-4" />
-            <span>{isSaving ? 'Saving...' : isEditing ? 'Save Changes' : 'Publish to Catalog'}</span>
+            <span>{isSaving ? 'Saving...' : dropFlow ? 'Create Draft Product' : isEditing ? 'Save Changes' : 'Publish to Catalog'}</span>
           </button>
         </div>
       </form>

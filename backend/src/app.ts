@@ -14,6 +14,7 @@ import { productRouter } from './modules/products/product.routes.js';
 import { orderRouter } from './modules/orders/order.routes.js';
 import { contactRouter } from './modules/contact/contact.routes.js';
 import { homepageRouter } from './routes/homepage.routes.js';
+import { dropRouter } from './routes/drop.routes.js';
 import { searchRouter } from './routes/search.routes.js';
 import { couponRouter } from './routes/coupon.routes.js';
 import { categoryRouter } from './routes/category.routes.js';
@@ -59,6 +60,7 @@ export function createApp(): Express {
   // 3. Mount public endpoints on both /api and /api/v1 for seamless frontend client compatibility
   const apiRouters = [
     { path: '/homepage', router: homepageRouter },
+    { path: '/drops', router: dropRouter },
     { path: '/search', router: searchRouter },
     { path: '/coupons', router: couponRouter },
     { path: '/', router: categoryRouter }, // /categories and /collections

@@ -12,6 +12,7 @@ const OverviewPage = lazy(() => import('./pages/OverviewPage'));
 const ProductsPage = lazy(() => import('./pages/ProductsPage'));
 const ProductFormPage = lazy(() => import('./pages/ProductFormPage'));
 const CollectionsPage = lazy(() => import('./pages/CollectionsPage'));
+const DropsPage = lazy(() => import('./pages/DropsPage'));
 const OrdersPage = lazy(() => import('./pages/OrdersPage'));
 const PaymentsPage = lazy(() => import('./pages/PaymentsPage'));
 const CustomersPage = lazy(() => import('./pages/CustomersPage'));
@@ -79,6 +80,7 @@ function ProtectedAdminRoutes() {
           <Route path="products/:id/edit" element={<RequirePermission permission="products:edit"><ProductFormPage /></RequirePermission>} />
           <Route path="products/edit/:id" element={<RequirePermission permission="products:edit"><ProductFormPage /></RequirePermission>} />
           <Route path="collections" element={<RequirePermission permission="products:view"><CollectionsPage /></RequirePermission>} />
+          <Route path="drops" element={<RequirePermission permission="products:view"><DropsPage /></RequirePermission>} />
           <Route path="orders" element={<RequirePermission permission="orders:view"><OrdersPage /></RequirePermission>} />
           <Route path="payments" element={<RequirePermission ownerOnly><PaymentsPage /></RequirePermission>} />
           <Route path="customers" element={<RequirePermission permission="customers:view"><CustomersPage /></RequirePermission>} />

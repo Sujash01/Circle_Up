@@ -19,8 +19,10 @@ export const adminProductService = {
     return supabaseCatalogService.getAdminProduct(id);
   },
 
-  async create(data: Partial<ProductType>) {
-    const created = await supabaseCatalogService.createProduct(data);
+  async create(data: Partial<ProductType>, stageForDrop = false) {
+    const created = stageForDrop
+      ? await supabaseCatalogService.createProduct(data, undefined, { stageForDrop })
+      : await supabaseCatalogService.createProduct(data);
     await bumpCatalogVersion();
     return created;
   },

@@ -2,6 +2,7 @@ import { productRepository } from '../repositories/product.repository.js';
 import { settingsRepository } from '../repositories/settings.repository.js';
 import { formatPrice, productImageFramingSchema, type IProductItem, type ProductImageFraming } from '@circleup/shared';
 import { getConfiguredWhatsappNumber } from '../repositories/settings.repository.js';
+import { dropRepository } from '../repositories/drop.repository.js';
 
 function getCoverFraming(product: IProductItem): ProductImageFraming | undefined {
   const coverUrl = product.images[0];
@@ -13,6 +14,7 @@ function getCoverFraming(product: IProductItem): ProductImageFraming | undefined
 
 let cachedHomepagePayload: unknown = null;
 let homepageCacheExpiresAt = 0;
+let cachedActiveDropId: string | null = null;
 
 export function invalidateHomepageCache(): void {
   cachedHomepagePayload = null;
@@ -21,13 +23,18 @@ export function invalidateHomepageCache(): void {
 
 export const homepageService = {
   async getHomepagePayload() {
+    if (process.env.NODE_ENV === 'test') return this.buildPayload();
+    const { data, error } = await dropRepository.activeId();
+    if (error && error.code !== 'PGRST205' && error.code !== '42P01') return this.buildPayload();
+    const activeDropId = (data?.id as string | undefined) ?? null;
     const now = Date.now();
-    if (process.env.NODE_ENV !== 'test' && cachedHomepagePayload && now < homepageCacheExpiresAt) {
+    if (cachedHomepagePayload && activeDropId === cachedActiveDropId && now < homepageCacheExpiresAt) {
       return cachedHomepagePayload as ReturnType<typeof this.buildPayload>;
     }
 
     const payload = await this.buildPayload();
     cachedHomepagePayload = payload;
+    cachedActiveDropId = activeDropId;
     homepageCacheExpiresAt = now + 60_000; // 60s memory cache
     return payload;
   },

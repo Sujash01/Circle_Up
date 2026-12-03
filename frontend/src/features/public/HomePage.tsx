@@ -616,7 +616,7 @@ export function HomePage() {
   const catalogVersion = useCatalogVersion();
   const allProducts: Product[] = useMemo(() => {
     void catalogVersion;
-    return productService.getAllProducts();
+    return productService.getCuratedProducts();
   }, [catalogVersion]);
 
   useEffect(() => {
@@ -767,7 +767,7 @@ export function HomePage() {
     liveChestPicks.length > 0
       ? liveChestPicks
       : homepageData?.chestPicks
-          ?.filter((product) => product.productType === 'Pre-Loved')
+          ?.filter((product) => product.productType === 'Pre-Loved' && !productService.isInActiveDrop(product.id))
           .slice(0, 6) ?? [];
 
   const liveReadyToWear: ProductPreview[] = allProducts
@@ -801,7 +801,7 @@ export function HomePage() {
     }));
 
   const apiReadyToWear: ProductPreview[] = homepageData?.collections?.readyToWear
-    ? homepageData.collections.readyToWear.map((p) => ({
+    ? homepageData.collections.readyToWear.filter((p) => !productService.isInActiveDrop(p.id)).map((p) => ({
       id: p.id,
       img: p.img || rtw1,
       framing: p.framing,
@@ -815,7 +815,7 @@ export function HomePage() {
     : [];
 
   const apiHandbags: ProductPreview[] = homepageData?.collections?.handbags
-    ? homepageData.collections.handbags.map((p) => ({
+    ? homepageData.collections.handbags.filter((p) => !productService.isInActiveDrop(p.id)).map((p) => ({
       id: p.id,
       img: p.img || bag1,
       framing: p.framing,
@@ -858,7 +858,7 @@ export function HomePage() {
     }));
 
   const apiFreshFinds: ProductPreview[] = homepageData?.collections?.freshFinds
-    ?.filter((product) => product.productType === 'Fresh Find')
+    ?.filter((product) => product.productType === 'Fresh Find' && !productService.isInActiveDrop(product.id))
     .map((product) => ({
       id: product.id,
       img: product.img || rtw1,
@@ -887,7 +887,7 @@ export function HomePage() {
     }));
 
   const apiCuratedThrifted: ProductPreview[] = homepageData?.collections?.curatedThrifted
-    ?.filter((product) => product.productType === 'Pre-Loved')
+    ?.filter((product) => product.productType === 'Pre-Loved' && !productService.isInActiveDrop(product.id))
     .map((product) => ({
       id: product.id,
       img: product.img || rtw1,
@@ -961,7 +961,7 @@ export function HomePage() {
                         eyebrow="Brand New"
                         blurb="Newly published pieces, classified as Fresh Find and ready for their first story."
                         products={activeFreshFinds}
-                        to="/new-arrivals"
+                        to="/brand-new"
                         emptyTitle="Fresh Finds are being added"
                         emptyDescription="Newly published Brand New pieces will appear here."
                         loadError={homepageError && !productService.isDatabaseLive()}

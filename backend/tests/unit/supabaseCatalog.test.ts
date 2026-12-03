@@ -6,9 +6,101 @@ import {
   generateUniqueSerialNumber,
   generateUniqueSlug,
 } from '../../src/services/supabaseCatalog.service.js';
-import { NotFoundError, BadRequestError, ServiceUnavailableError } from '../../src/errors/AppError.js';
+import { NotFoundError, BadRequestError, ConflictError, ServiceUnavailableError } from '../../src/errors/AppError.js';
 
 describe('Supabase Catalog Service - Unit Tests', () => {
+  describe('Drop Management catalogue safeguards', () => {
+    const productRow = {
+      id: '11111111-2222-4333-8444-555555555555',
+      serial_number: 'CU-001',
+      name: 'Bag',
+      slug: 'bag',
+      category: 'accessories',
+      status: 'PUBLISHED',
+      price: 10000,
+      stock: 1,
+    };
+
+    it.each([
+      { status: 'DRAFT' },
+      { status: 'MISSING' },
+      { status: 'ARCHIVED' },
+      { status: 'NEED_ATTENTION' },
+      { drop_staged: true },
+      { deleted_at: '2026-12-03T08:00:00Z' },
+    ])('rejects private product detail even when the service role can see the row %j', async (privateFields) => {
+      const client = {
+        from: vi.fn().mockReturnValue({
+          select: vi.fn().mockReturnThis(),
+          eq: vi.fn().mockReturnThis(),
+          maybeSingle: vi.fn().mockResolvedValue({ data: { ...productRow, ...privateFields }, error: null }),
+        }),
+      } as never;
+      await expect(supabaseCatalogService.getProductByIdentifier(productRow.id, client)).rejects.toBeInstanceOf(NotFoundError);
+    });
+
+    it('writes the privacy marker along with the initial draft insert', async () => {
+      const insert = vi.fn().mockReturnThis();
+      const client = {
+        from: vi.fn().mockReturnValue({
+          insert,
+          select: vi.fn().mockReturnThis(),
+          single: vi.fn().mockResolvedValue({ data: { ...productRow, status: 'DRAFT' }, error: null }),
+        }),
+      } as never;
+      await supabaseCatalogService.createProduct({
+        serialNumber: productRow.serial_number, name: productRow.name, slug: productRow.slug,
+        category: productRow.category, price: productRow.price, stock: productRow.stock, status: 'PUBLISHED',
+      }, client, { stageForDrop: true });
+      expect(insert).toHaveBeenCalledWith(expect.objectContaining({ status: 'DRAFT', drop_staged: true }));
+    });
+
+    it('archives a drop-linked product while keeping existing order-based deletion protections', async () => {
+      const rpc = vi.fn().mockResolvedValueOnce({
+        error: { code: '23503', message: 'violates foreign key constraint "drop_products_product_id_fkey"' },
+      }).mockResolvedValueOnce({
+        error: { code: '23503', message: 'PRODUCT_IN_ORDERS' },
+      });
+      const client = {
+        rpc,
+        from: vi.fn().mockReturnValue({
+          select: vi.fn().mockReturnThis(),
+          eq: vi.fn().mockReturnThis(),
+          maybeSingle: vi.fn().mockResolvedValue({ data: productRow, error: null }),
+        }),
+      } as never;
+      const archive = vi.spyOn(supabaseCatalogService, 'softDeleteProduct').mockResolvedValue({ message: 'Archived' });
+      try {
+        await expect(supabaseCatalogService.permanentDeleteProduct(productRow.id, client)).resolves.toMatchObject({
+          archivedForDrop: true,
+        });
+        expect(archive).toHaveBeenCalledWith(productRow.id, client);
+        await expect(supabaseCatalogService.permanentDeleteProduct(productRow.id, client)).rejects.toMatchObject({
+          code: 'PRODUCT_IN_ORDERS',
+        });
+        expect(archive).toHaveBeenCalledTimes(1);
+      } finally {
+        archive.mockRestore();
+      }
+    });
+
+    it('restores archived staged stock as a private draft', async () => {
+      const client = {} as never;
+      const update = vi.spyOn(supabaseCatalogService, 'updateProduct')
+        .mockRejectedValueOnce(new ConflictError('Still staged', 'DROP_PRODUCT_STAGED'))
+        .mockResolvedValueOnce(mapSupabaseRowToProductItem({ ...productRow, status: 'DRAFT' }));
+      try {
+        await expect(supabaseCatalogService.restoreProduct(productRow.id, client)).resolves.toEqual({
+          message: 'Product CU-001 restored as a private draft.',
+        });
+        expect(update).toHaveBeenNthCalledWith(1, productRow.id, { status: 'PUBLISHED' }, client);
+        expect(update).toHaveBeenNthCalledWith(2, productRow.id, { status: 'DRAFT' }, client);
+      } finally {
+        update.mockRestore();
+      }
+    });
+  });
+
   describe('mapSupabaseRowToProductItem', () => {
     it('correctly maps full snake_case row to camelCase IProductItem without data loss', () => {
       const rawRow = {
@@ -153,7 +245,7 @@ describe('Supabase Catalog Service - Unit Tests', () => {
 
       const result = await supabaseCatalogService.listProducts({ page: 1, limit: 10 }, mockClient);
 
-      expect(mockClient.from).toHaveBeenCalledWith('products');
+      expect(mockClient.from).toHaveBeenCalledWith('storefront_public_products');
       expect(mockIn).toHaveBeenCalledWith('status', PUBLIC_STOREFRONT_STATUSES);
       expect(result.products).toHaveLength(1);
       expect(result.total).toBe(1);
@@ -203,7 +295,7 @@ describe('Supabase Catalog Service - Unit Tests', () => {
       const mockClient = { from: vi.fn().mockReturnValue(mockQuery) } as any;
 
       await expect(supabaseCatalogService.listProducts({}, mockClient)).rejects.toBeInstanceOf(ServiceUnavailableError);
-      expect(mockClient.from).toHaveBeenCalledWith('products');
+      expect(mockClient.from.mock.calls).toEqual([['storefront_public_products']]);
     });
   });
 

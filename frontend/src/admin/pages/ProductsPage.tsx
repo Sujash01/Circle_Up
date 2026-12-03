@@ -1,6 +1,7 @@
 import { useEffect, useState, useMemo, useCallback, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { adminApi } from '../services/adminApi';
+import { dropApi } from '../services/dropApi';
 import { useAdminAuth } from '../context/AdminAuthContext';
 import { useAdminToast } from '../context/AdminToastContext';
 import { AdminTableSkeleton } from '../components/AdminSkeleton';
@@ -10,6 +11,7 @@ import {
   formatPrice,
   isBrandNewLowStock,
   type Product,
+  type AdminCatalogProduct,
   INVENTORY_STATUSES,
   type InventoryStatusCode,
   extractCategoryCodeFromSerial,
@@ -34,7 +36,7 @@ export function ProductsPage() {
   const { hasPermission } = useAdminAuth();
   const { showToast } = useAdminToast();
 
-  const [products, setProducts] = useState<Product[]>([]);
+  const [products, setProducts] = useState<AdminCatalogProduct[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
@@ -47,6 +49,7 @@ export function ProductsPage() {
   const [categoryFilter, setCategoryFilter] = useState('ALL');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [permanentDeleteTarget, setPermanentDeleteTarget] = useState<Product | null>(null);
+  const [releasingProductId, setReleasingProductId] = useState<string>();
   const fetchRequestRef = useRef(0);
   const hasLoadedOnceRef = useRef(false);
 
@@ -135,11 +138,24 @@ export function ProductsPage() {
 
   const handleRestore = async (id: string) => {
     try {
-      await adminApi.restoreProduct(id);
-      showToast(`Product ${id} restored to catalog rail.`, 'success');
+      const result = await adminApi.restoreProduct(id);
+      showToast(result?.data?.message ?? `Product ${id} restored.`, 'success');
       await loadProducts();
     } catch (err: unknown) {
       showToast(err instanceof Error ? err.message : 'Failed to restore product.', 'error');
+    }
+  };
+
+  const handleReleaseStaging = async (id: string) => {
+    setReleasingProductId(id);
+    try {
+      await dropApi.releaseProduct(id);
+      showToast('Staging released. The product is still a private draft.', 'success');
+      await loadProducts();
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Failed to release product staging.', 'error');
+    } finally {
+      setReleasingProductId(undefined);
     }
   };
 
@@ -147,8 +163,8 @@ export function ProductsPage() {
     if (!permanentDeleteTarget) return;
     try {
       const targetId = permanentDeleteTarget.serialNumber;
-      await adminApi.permanentDeleteProduct(targetId);
-      showToast(`Product ${targetId} permanently deleted.`, 'success');
+      const result = await adminApi.permanentDeleteProduct(targetId);
+      showToast(result?.data?.message ?? `Product ${targetId} permanently deleted.`, 'success');
       setPermanentDeleteTarget(null);
       await loadProducts();
     } catch (err: unknown) {
@@ -507,6 +523,16 @@ export function ProductsPage() {
                             {p.status}
                           </span>
                         )}
+                        {p.dropStaged && <span className="mt-1 block text-xs text-terracotta">Staged for a drop</span>}
+                        {p.dropStaged && p.status === 'DRAFT' && p.id && hasPermission('products:edit') && (
+                          <button type="button"
+                            className="mt-1 min-h-11 rounded-lg border border-primary/20 px-2 text-left text-xs font-semibold text-primary hover:bg-primary/5 disabled:opacity-60"
+                            disabled={releasingProductId !== undefined}
+                            aria-label={`Release staging for ${p.name}`}
+                            onClick={() => void handleReleaseStaging(p.id!)}>
+                            {releasingProductId === p.id ? 'Releasing…' : 'Release staging'}
+                          </button>
+                        )}
                       </td>
 
                       <td className="py-3 px-3 text-right">
@@ -638,7 +664,8 @@ export function ProductsPage() {
             <p className="text-xs text-[#1e2a1c]/80 leading-relaxed">
               Are you sure you want to permanently delete{' '}
               <strong>{permanentDeleteTarget.name} ({permanentDeleteTarget.serialNumber})</strong>?
-              This action cannot be undone. Permanent deletion is blocked if this product is part of any customer order history.
+              Permanent deletion cannot be undone and is blocked for products in customer order history.
+              Products linked to a drop will be archived to preserve the drop history.
             </p>
             <div className="flex justify-end gap-2.5 pt-2">
               <button

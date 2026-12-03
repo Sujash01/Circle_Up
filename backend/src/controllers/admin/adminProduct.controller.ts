@@ -163,7 +163,11 @@ export const adminProductController = {
 
   async create(req: Request, res: Response, next: NextFunction) {
     try {
-      const payload = parseOrThrow(adminProductCreateSchema, req.body, 'Invalid product creation payload.');
+      const { stageForDrop, ...payload } = parseOrThrow(
+        adminProductCreateSchema.extend({ stageForDrop: z.boolean().optional() }),
+        req.body,
+        'Invalid product creation payload.',
+      );
       const hasPrimary = Boolean(payload.category?.trim());
       const hasArray = Array.isArray(payload.categories) && payload.categories.length > 0;
       if (!hasPrimary && !hasArray) {
@@ -174,6 +178,8 @@ export const adminProductController = {
       const normalizedCats = normalizeProductCategories(payload.category, payload.categories);
       const normalizedPayload = {
         ...payload,
+        originalPrice: payload.originalPrice ?? undefined,
+        compareAtPrice: payload.compareAtPrice ?? undefined,
         category: normalizedCats.category,
         categories: normalizedCats.categories,
         productType: payload.productType ??
@@ -187,7 +193,10 @@ export const adminProductController = {
         throw new BadRequestError(`Total stock must be at most ${MAX_PRODUCT_STOCK}.`, 'VALIDATION_ERROR');
       }
       normalizedPayload.stock = totalStock;
-      const product = await adminProductService.create(normalizedPayload as Record<string, unknown>);
+      if (stageForDrop) normalizedPayload.status = 'DRAFT';
+      const product = stageForDrop
+        ? await adminProductService.create(normalizedPayload, true)
+        : await adminProductService.create(normalizedPayload);
       await auditService.record({
         actor: req.adminUser,
         action: 'PRODUCT_CREATE',
@@ -309,7 +318,7 @@ export const adminProductController = {
       const result = await adminProductService.permanentDelete(id);
       await auditService.record({
         actor: req.adminUser,
-        action: 'PRODUCT_PERMANENT_DELETE',
+        action: result.archivedForDrop ? 'PRODUCT_ARCHIVE' : 'PRODUCT_PERMANENT_DELETE',
         entity: 'Product',
         entityId: id,
         req,

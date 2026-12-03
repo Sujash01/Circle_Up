@@ -120,6 +120,7 @@ vi.mock('../../src/repositories/rental.repository.js', () => ({
 }));
 vi.mock('../../src/services/audit.service.js', () => ({ auditService: { record: async () => undefined, list: async () => [] } }));
 import { createApp } from '../../src/app.js';
+import { dropRepository } from '../../src/repositories/drop.repository.js';
 import { adminAuthService, signSessionToken, verifySessionToken } from '../../src/services/adminAuth.service.js';
 import { adminCustomerService } from '../../src/services/adminCustomer.service.js';
 import { storageService } from '../../src/services/storage.service.js';
@@ -193,6 +194,38 @@ describe('Phase 3: Admin Backend (/api/admin/*)', () => {
     expect(staffRes.status).toBe(200);
     staffCookie = staffRes.headers['set-cookie'][0];
     staffCsrf = staffRes.body.data.csrfToken;
+  });
+
+  it('requires product edit permission and CSRF for releasing drop staging', async () => {
+    const id = '43b92f3c-38ba-4aa2-b840-4965125fe876';
+    const path = `/api/admin/products/${id}/release-staging`;
+    const readOnlyCsrf = 'csrf-read-only';
+    const readOnlyToken = signSessionToken({
+      userId: 'release-read-only', email: 'reader@example.test', name: 'Read-only staff', role: 'staff',
+      permissions: ['products:view'], csrfToken: readOnlyCsrf, expiresAt: Date.now() + 60000, sessionId: 'release-read-only-session',
+    });
+    const readOnlyCookie = ownerCookie.split('=', 1)[0] + '=' + readOnlyToken;
+    const release = vi.spyOn(dropRepository, 'releaseProduct')
+      .mockResolvedValueOnce({ data: null, error: { message: 'DROP_PRODUCT_IN_PENDING_DROP' } } as never)
+      .mockResolvedValueOnce({ data: id, error: null } as never);
+
+    try {
+      expect((await request(app).post(path)).status).toBe(401);
+      expect((await request(app).post(path).set('Cookie', ownerCookie)).status).toBe(403);
+      expect((await request(app).post(path).set('Cookie', readOnlyCookie).set('X-CSRF-Token', readOnlyCsrf)).status).toBe(403);
+      expect((await request(app).post(path.replace(id, 'invalid-id')).set('Cookie', ownerCookie).set('X-CSRF-Token', ownerCsrf)).status).toBe(400);
+      expect(release).not.toHaveBeenCalled();
+
+      const pending = await request(app).post(path).set('Cookie', ownerCookie).set('X-CSRF-Token', ownerCsrf);
+      expect(pending.status).toBe(409);
+      expect(pending.body.error.code).toBe('DROP_PRODUCT_IN_PENDING_DROP');
+      const result = await request(app).post(path).set('Cookie', staffCookie).set('X-CSRF-Token', staffCsrf);
+      expect(result.status).toBe(200);
+      expect(result.body.data).toEqual({ id });
+      expect(release).toHaveBeenCalledWith(id);
+    } finally {
+      release.mockRestore();
+    }
   });
 
   describe('1. Authentication, Sessions & CSRF Security', () => {

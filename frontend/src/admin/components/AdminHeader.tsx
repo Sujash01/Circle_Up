@@ -9,6 +9,7 @@ const ROUTE_TITLES: Record<string, string> = {
   '/admin/products/new/brand-new': 'Add Brand New Product',
   '/admin/products/new/thrifted': 'Add Thrifted Product',
   '/admin/collections': 'Homepage Tiles & Collections',
+  '/admin/drops': 'Drops',
   '/admin/orders': 'Customer Orders',
   '/admin/customers': 'Customers CRM',
   '/admin/inquiries': 'Customer Inquiries',

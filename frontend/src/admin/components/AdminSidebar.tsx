@@ -5,6 +5,7 @@ import {
   LayoutDashboard,
   Package,
   Layers,
+  CalendarClock,
   ShoppingBag,
   CircleDollarSign,
   CalendarDays,
@@ -26,6 +27,7 @@ export function AdminSidebar() {
     { label: 'Overview', to: '/admin/overview', icon: LayoutDashboard, exact: true, permission: 'overview:view' },
     { label: 'Products', to: '/admin/products', icon: Package, permission: 'products:view' },
     { label: 'Collections', to: '/admin/collections', icon: Layers, permission: 'products:view' },
+    { label: 'Drops', to: '/admin/drops', icon: CalendarClock, permission: 'products:view' },
     { label: 'Orders', to: '/admin/orders', icon: ShoppingBag, permission: 'orders:view' },
     ...(isOwner
       ? [{ label: 'Payments & Refunds', to: '/admin/payments', icon: CircleDollarSign, permission: 'owner:financials' }]

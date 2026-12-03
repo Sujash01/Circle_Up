@@ -4,6 +4,7 @@ import { clearStorefrontCache } from '@/services/storefrontApi';
 import { productService } from '@/services/productService';
 import type {
   AdminUser,
+  AdminCatalogProduct,
   AdminInquiry,
   AdminInquiryUpdate,
   AdminCancelOrderInput,
@@ -328,7 +329,7 @@ export const adminApi = {
   async getProducts(params?: ProductListQuery & { status?: string; includeArchived?: boolean; includeDeleted?: boolean }) {
     try {
       const res = await adminClient.get<{
-        data: Product[];
+        data: AdminCatalogProduct[];
         meta: { total: number; page: number; limit: number; totalPages: number; hasNext: boolean };
       }>('/products', { params });
       return res.data;
@@ -346,9 +347,10 @@ export const adminApi = {
     }
   },
 
-  async createProduct(data: AdminProductFormValues) {
+  async createProduct(data: AdminProductFormValues, options?: { stageForDrop: true }) {
     try {
-      const res = await adminClient.post<{ data: Product }>('/products', data);
+      const payload = options?.stageForDrop ? { ...data, stageForDrop: true } : data;
+      const res = await adminClient.post<{ data: Product }>('/products', payload);
       refreshCatalogAfterWrite();
       return res.data.data;
     } catch (err) {
@@ -398,7 +400,7 @@ export const adminApi = {
 
   async restoreProduct(id: string) {
     try {
-      const res = await adminClient.post(`/products/${id}/restore`);
+      const res = await adminClient.post<{ data: { message: string } }>(`/products/${id}/restore`);
       refreshCatalogAfterWrite();
       return res.data;
     } catch (err) {
@@ -408,7 +410,7 @@ export const adminApi = {
 
   async permanentDeleteProduct(id: string) {
     try {
-      const res = await adminClient.delete(`/products/${id}/permanent`);
+      const res = await adminClient.delete<{ data: { message: string; archivedForDrop?: true } }>(`/products/${id}/permanent`);
       refreshCatalogAfterWrite();
       return res.data;
     } catch (err) {

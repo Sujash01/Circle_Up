@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { CATEGORIES, CATEGORY_MAP } from '@/data/categories';
-import { normalizeCategoryLabel } from '@circleup/shared';
+import { normalizeCategoryLabel, type ActiveDrop } from '@circleup/shared';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 import { apiClient } from '@/services/apiClient';
 import { clearStorefrontCache } from '@/services/storefrontApi';
@@ -36,6 +36,7 @@ export interface ProductQueryParams {
   newArrivalsOnly?: boolean;
   brandNewOnly?: boolean;
   thriftedOnly?: boolean;
+  curatedOnly?: boolean;
   search?: string;
   sort?: ProductSortOption;
 }
@@ -169,6 +170,13 @@ let liveDatabaseConnected = false;
 
 // Production-ready in-memory reactive product cache (starts empty for production data)
 let productCache: Product[] = [];
+type StorefrontDrop = Omit<NonNullable<ActiveDrop>, 'products'> & { products: Product[] };
+let activeDrop: StorefrontDrop | null | undefined;
+let dropLoadError = false;
+let dropRequest: Promise<void> | null = null;
+let activeDropIds = new Set<string>();
+let activeDropSnapshot = '';
+const dropPublicationKey = 'circleup:drop-published';
 
 // Listeners for catalog state updates
 const listeners = new Set<() => void>();
@@ -310,6 +318,67 @@ export const productService = {
     return liveDatabaseConnected;
   },
 
+  async refreshActiveDrop(): Promise<void> {
+    if (dropRequest) return dropRequest;
+    dropRequest = (async () => {
+      try {
+        const { data } = await apiClient.get<{ data: ActiveDrop }>('/drops/active');
+        const next = data.data;
+        const nextSnapshot = JSON.stringify(next);
+        const hadError = dropLoadError;
+        dropLoadError = false;
+        if (activeDropSnapshot === nextSnapshot) {
+          if (hadError) notifyListeners();
+          return;
+        }
+        const wasLoaded = activeDrop !== undefined;
+        const previousDropId = activeDrop?.id;
+        activeDropSnapshot = nextSnapshot;
+        activeDrop = next && {
+          ...next,
+          products: next.products.map((product) => mapRawProductToStorefront(product)),
+        };
+        activeDropIds = new Set(activeDrop?.products.map((product) => product.id));
+        if (activeDrop?.products.length) {
+          productCache = [...activeDrop.products, ...productCache.filter((product) => !activeDropIds.has(product.id))];
+        }
+        notifyListeners();
+        if (wasLoaded && previousDropId !== activeDrop?.id) {
+          clearStorefrontCache();
+          void this.refreshLiveSync();
+        }
+      } catch {
+        if (!dropLoadError) {
+          dropLoadError = true;
+          notifyListeners();
+        }
+      } finally {
+        dropRequest = null;
+      }
+    })();
+    return dropRequest;
+  },
+
+  getActiveDrop() {
+    return { drop: activeDrop, error: dropLoadError };
+  },
+
+  async refreshAfterDropPublication(broadcast = true): Promise<void> {
+    if (broadcast) {
+      try {
+        localStorage.setItem(dropPublicationKey, crypto.randomUUID());
+      } catch {
+        // Focus and periodic refresh still work if browser storage is unavailable.
+      }
+    }
+    if (dropRequest) await dropRequest;
+    await this.refreshActiveDrop();
+  },
+
+  isInActiveDrop(id: string | undefined): boolean {
+    return Boolean(id && activeDropIds.has(id));
+  },
+
   /**
    * Directly sets the in-memory product cache (used for unit tests and local mock fixtures).
    * Normalizes prices so that raw rupee values or price strings like "700 (Rental)" are
@@ -431,6 +500,10 @@ export const productService = {
     return productCache.filter(isPublicStorefrontProduct);
   },
 
+  getCuratedProducts(): Product[] {
+    return this.getAllProducts().filter((product) => !activeDropIds.has(product.id));
+  },
+
   getProductBySlug(slug: string): Product | undefined {
     const slugLower = slug.toLowerCase();
     return productCache.find(
@@ -451,7 +524,7 @@ export const productService = {
   },
 
   getRelatedProducts(product: Product, limit = 4): Product[] {
-    const visible = productCache.filter(isPublicStorefrontProduct);
+    const visible = this.getCuratedProducts();
     const productCats = new Set([product.category, ...(product.categories || [])]);
     const sharesCategory = (item: Product) => {
       const itemCats = [item.category, ...(item.categories || [])];
@@ -481,6 +554,7 @@ export const productService = {
       newArrivalsOnly = false,
       brandNewOnly = false,
       thriftedOnly = false,
+      curatedOnly = false,
       search = '',
       sort = 'newest',
     } = params;
@@ -488,7 +562,9 @@ export const productService = {
     const searchLower = search.trim().toLowerCase();
     const subToken = subcategory !== 'all' ? normalizeToken(subcategory) : '';
 
-    const filtered = productCache.filter((product) => {
+    const products = newArrivalsOnly ? activeDrop?.products ?? [] : productCache;
+    const excludeDrop = !newArrivalsOnly && !searchLower && (category !== 'all' || brandNewOnly || thriftedOnly || curatedOnly);
+    const filtered = products.filter((product) => {
       if (!isPublicStorefrontProduct(product)) {
         return false;
       }
@@ -499,7 +575,7 @@ export const productService = {
       ) {
         return false;
       }
-      if (newArrivalsOnly && !product.isNewArrival) {
+      if (excludeDrop && activeDropIds.has(product.id)) {
         return false;
       }
       if ((brandNewOnly || thriftedOnly) && product.productType === 'Rental') {
@@ -557,7 +633,8 @@ export const productService = {
       return true;
     });
 
-    return [...filtered].sort((a, b) => {
+    if (newArrivalsOnly) return filtered;
+    return filtered.sort((a, b) => {
       if (sort === 'price-asc') return a.price - b.price;
       if (sort === 'price-desc') return b.price - a.price;
       return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
@@ -569,7 +646,7 @@ export const productService = {
   },
 
   getFreshFindProducts(params: Omit<ProductQueryParams, 'brandNewOnly' | 'thriftedOnly'> = {}): Product[] {
-    return this.queryProducts(params).filter((product) => product.productType === 'Fresh Find');
+    return this.queryProducts({ ...params, curatedOnly: true }).filter((product) => product.productType === 'Fresh Find');
   },
 
   getThriftedProducts(params: Omit<ProductQueryParams, 'brandNewOnly' | 'thriftedOnly'> = {}): Product[] {
@@ -603,16 +680,31 @@ if (typeof window !== 'undefined' && import.meta.env.MODE !== 'test') {
     if (document.visibilityState !== 'visible') return;
     clearStorefrontCache();
     void productService.refreshLiveSync();
+    void productService.refreshActiveDrop();
   };
   window.addEventListener('focus', refreshWhenVisible);
   document.addEventListener('visibilitychange', refreshWhenVisible);
+  window.addEventListener('storage', (event) => {
+    if (event.key === dropPublicationKey) void productService.refreshAfterDropPublication(false);
+  });
+  window.setInterval(() => {
+    if (document.visibilityState === 'visible' && !window.location.pathname.startsWith('/admin')) {
+      void productService.refreshActiveDrop();
+    }
+  }, 30_000);
+
+  const initialize = async () => {
+    const catalog = productService.initLiveSync();
+    if (!window.location.pathname.startsWith('/admin')) void productService.refreshActiveDrop();
+    await catalog;
+  };
 
   if ('requestIdleCallback' in window) {
     (window as unknown as { requestIdleCallback: (cb: () => void, opts?: { timeout: number }) => void }).requestIdleCallback(
-      () => void productService.initLiveSync(),
+      () => void initialize(),
       { timeout: 1000 },
     );
   } else {
-    setTimeout(() => void productService.initLiveSync(), 150);
+    setTimeout(() => void initialize(), 150);
   }
 }

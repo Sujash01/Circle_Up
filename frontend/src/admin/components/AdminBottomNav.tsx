@@ -8,6 +8,7 @@ import {
   CircleDollarSign,
   MoreHorizontal,
   Layers,
+  CalendarClock,
   CalendarDays,
   Ticket,
   Mail,
@@ -36,6 +37,7 @@ export function AdminBottomNav() {
       ? [{ label: 'Payments & Refunds', to: '/admin/payments', icon: CircleDollarSign, permission: 'owner:financials' }]
       : []),
     { label: 'Collections & Tiles', to: '/admin/collections', icon: Layers, permission: 'products:view' },
+    { label: 'Drops', to: '/admin/drops', icon: CalendarClock, permission: 'products:view' },
     { label: 'Customers', to: '/admin/customers', icon: Users, permission: 'customers:view' },
     { label: 'Rentals & Events', to: '/admin/rentals-events', icon: CalendarDays, permission: 'rentals_events:view' },
     { label: 'Coupons', to: '/admin/coupons', icon: Ticket, permission: 'coupons:view' },

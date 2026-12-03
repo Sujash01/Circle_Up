@@ -1,4 +1,7 @@
 import { Router } from 'express';
+import { dropDeleteSchema, dropDraftSchema, dropParamsSchema, dropPublishSchema, dropScheduleSchema, dropUpdateSchema } from '@circleup/shared';
+import { adminDropController } from '../../controllers/admin/adminDrop.controller.js';
+import { validate } from '../../middleware/validate.js';
 import multer from 'multer';
 import { adminAuthController } from '../../controllers/admin/adminAuth.controller.js';
 import { adminProductController } from '../../controllers/admin/adminProduct.controller.js';
@@ -25,6 +28,23 @@ const upload = multer({
 
 // Admin routes must never be cached by CDN or browser
 adminRouter.use(noStoreCache);
+
+adminRouter.get('/drops', requireAdminAuth('products:view'), adminDropController.list);
+adminRouter.get('/drops/:id', requireAdminAuth('products:view'), validate({ params: dropParamsSchema }), adminDropController.detail);
+adminRouter.post('/drops', requireAdminAuth('products:edit'), verifyAdminCsrf,
+  validate({ body: dropDraftSchema }), adminDropController.change('create'));
+adminRouter.put('/drops/:id', requireAdminAuth('products:edit'), verifyAdminCsrf,
+  validate({ params: dropParamsSchema, body: dropUpdateSchema }), adminDropController.change('update'));
+adminRouter.delete('/drops/:id', requireAdminAuth('products:edit'), verifyAdminCsrf,
+  validate({ params: dropParamsSchema, body: dropDeleteSchema }), adminDropController.change('delete'));
+adminRouter.post('/drops/:id/publish', requireAdminAuth('products:edit'), verifyAdminCsrf,
+  validate({ params: dropParamsSchema, body: dropPublishSchema }), adminDropController.change('publish'));
+adminRouter.post('/drops/:id/schedule', requireAdminAuth('products:edit'), verifyAdminCsrf,
+  validate({ params: dropParamsSchema, body: dropScheduleSchema }), adminDropController.change('schedule'));
+adminRouter.post('/drops/:id/unschedule', requireAdminAuth('products:edit'), verifyAdminCsrf,
+  validate({ params: dropParamsSchema, body: dropDeleteSchema }), adminDropController.change('unschedule'));
+adminRouter.post('/products/:id/release-staging', requireAdminAuth('products:edit'), verifyAdminCsrf,
+  validate({ params: dropParamsSchema }), adminDropController.releaseProduct);
 
 // === DASHBOARD OVERVIEW & AGGREGATES (P1-6) ===
 adminRouter.get('/overview', requireAdminAuth('overview:view'), adminOverviewController.getOverview);
