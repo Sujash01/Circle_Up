@@ -56,7 +56,6 @@ export function ThriftCrewLookbook() {
   return (
     <section aria-labelledby="crew-title" className="space-y-5 text-center">
       <header className="space-y-2">
-        <p className="eyebrow text-terracotta">Styled by you</p>
         <h1 id="crew-title" className="font-display text-4xl text-cocoa sm:text-5xl">The Thrift Crew</h1>
         <p className="font-display italic text-steel">Our finds. Your fits. Endless stories.</p>
       </header>
