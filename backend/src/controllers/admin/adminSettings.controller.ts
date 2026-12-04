@@ -3,6 +3,7 @@ import { siteSettingsUpdateSchema } from '@circleup/shared';
 import { BadRequestError } from '../../errors/AppError.js';
 import { settingsRepository } from '../../repositories/settings.repository.js';
 import { auditService } from '../../services/audit.service.js';
+import { invalidateHomepageCache } from '../../services/homepage.service.js';
 import { sendSuccess } from '../../utils/apiResponse.js';
 
 export const adminSettingsController = {
@@ -39,6 +40,7 @@ export const adminSettingsController = {
       }
 
       const updated = await settingsRepository.updateSettings(parsed.data);
+      invalidateHomepageCache();
 
       await auditService.record({
         actor: req.adminUser,

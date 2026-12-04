@@ -23,6 +23,26 @@ export interface RentalQuoteResult {
   conflictingDates: string[];
 }
 
+export interface RentalPackageTier {
+  days: number;
+  amount: number;
+}
+
+export function getRentalPackageTiers(
+  product: Pick<RentalProduct, 'durationRates' | 'dailyRate' | 'minDays'>,
+): RentalPackageTier[] {
+  const configured: RentalPackageTier[] = [];
+  for (const days of [3, 7, 14] as const) {
+    const amount = product.durationRates?.[days];
+    if (typeof amount === 'number' && amount > 0) {
+      configured.push({ days, amount });
+    }
+  }
+  if (configured.length > 0) return configured;
+  const minDays = Math.max(product.minDays || 3, 1);
+  return [{ days: minDays, amount: product.dailyRate * minDays }];
+}
+
 let rentalCache: RentalProduct[] = [...RENTAL_PRODUCTS];
 
 export const rentalService = {

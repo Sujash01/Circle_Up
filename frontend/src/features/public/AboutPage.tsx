@@ -162,7 +162,7 @@ export function AboutPage() {
           </p>
           <div className="flex flex-wrap gap-4 pt-2">
             <Link
-              to="/new-arrivals"
+              to="/brand-new"
               className="inline-flex min-h-[46px] items-center justify-center rounded-full bg-primary px-7 py-2.5 text-xs font-bold uppercase tracking-widest text-primary-foreground hover:bg-forest-deep transition-all shadow-soft"
             >
               Browse Fresh Finds →

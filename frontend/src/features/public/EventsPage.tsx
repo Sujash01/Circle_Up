@@ -64,10 +64,12 @@ export function EventsPage() {
                   <Calendar className="size-3.5 text-primary" />
                   <span>{evt.date}</span>
                 </p>
-                <p className="flex items-center gap-2">
-                  <Clock className="size-3.5 text-primary" />
-                  <span>{evt.time}</span>
-                </p>
+                {evt.time && (
+                  <p className="flex items-center gap-2">
+                    <Clock className="size-3.5 text-primary" />
+                    <span>{evt.time}</span>
+                  </p>
+                )}
                 <p className="flex items-center gap-2">
                   <MapPin className="size-3.5 text-primary" />
                   <span>{evt.location}</span>

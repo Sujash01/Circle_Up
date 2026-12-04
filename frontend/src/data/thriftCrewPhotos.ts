@@ -9,6 +9,8 @@ function photo(original: string, preview: string, width: number, height: number)
 }
 
 export const thriftCrewPhotos = [
+  photo('community-store-browsing.jpg', 'community-store-browsing.jpg', 581, 1024),
+  photo('community-rooftop-crew.jpg', 'community-rooftop-crew.jpg', 1024, 768),
   photo('WhatsApp Image 2026-12-02 at 10.56.36 AM.jpeg', 'crew-01.webp', 960, 1280),
   photo('WhatsApp Image 2026-12-02 at 10.56.38 AM.jpeg', 'crew-02.webp', 1280, 960),
   photo('WhatsApp Image 2026-12-02 at 10.56.40 AM.jpeg', 'crew-03.webp', 1280, 960),

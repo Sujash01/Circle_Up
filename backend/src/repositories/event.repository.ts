@@ -16,12 +16,25 @@ function toTimestamp(label: string): string {
   if (/^\d{4}-\d\d-\d\dT/.test(label) && Number.isFinite(Date.parse(label))) {
     return new Date(label).toISOString();
   }
-  const match = label.match(/(?:^|,\s*)([A-Za-z]+\s+\d{1,2},\s+\d{4})(?:\s*[·•-]\s*(\d{1,2}:\d{2}\s*[AP]M))?/i);
-  if (!match) return '';
-  const dateTime = `${match[1]} ${match[2] || '12:00 AM'}`;
-  const parsed = new Date(`${dateTime} GMT+0530`);
-  if (!Number.isFinite(parsed.getTime())) return '';
-  return parsed.toISOString();
+  const isoDateMatch = label.match(/(\d{4}-\d{2}-\d{2})(?:\s*[·•|,-]\s*(\d{1,2}(?::\d{2})?\s*[AP]M))?/i);
+  if (isoDateMatch?.[1]) {
+    const timePart = isoDateMatch[2] || '12:00 AM';
+    const parsed = new Date(`${isoDateMatch[1]} ${timePart} GMT+0530`);
+    if (Number.isFinite(parsed.getTime())) return parsed.toISOString();
+  }
+  const monthFirstMatch = label.match(/(?:^|,\s*)([A-Za-z]+\s+\d{1,2},\s+\d{4})(?:\s*[·•|,-]\s*(\d{1,2}(?::\d{2})?\s*[AP]M))?/i);
+  if (monthFirstMatch?.[1]) {
+    const dateTime = `${monthFirstMatch[1]} ${monthFirstMatch[2] || '12:00 AM'}`;
+    const parsed = new Date(`${dateTime} GMT+0530`);
+    if (Number.isFinite(parsed.getTime())) return parsed.toISOString();
+  }
+  const dayFirstMatch = label.match(/(?:^|,\s*)(\d{1,2}\s+[A-Za-z]+\s+\d{4})(?:\s*[·•|,-]\s*(\d{1,2}(?::\d{2})?\s*[AP]M))?/i);
+  if (dayFirstMatch?.[1]) {
+    const dateTime = `${dayFirstMatch[1]} ${dayFirstMatch[2] || '12:00 AM'}`;
+    const parsed = new Date(`${dateTime} GMT+0530`);
+    if (Number.isFinite(parsed.getTime())) return parsed.toISOString();
+  }
+  return '';
 }
 
 export function mapEvent(row: Record<string, unknown>): EventRecord {

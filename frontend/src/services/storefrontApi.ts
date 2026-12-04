@@ -436,12 +436,43 @@ export const storefrontApi = {
   },
 };
 
+export function parseEventDateAndTime(rawLabel: string): { date: string; time: string } {
+  const label = rawLabel.trim();
+  if (!label) return { date: '', time: '' };
+
+  const delimiterParts = label.split(/\s*[·•|]\s*/).filter(Boolean);
+  if (delimiterParts.length >= 2) {
+    return {
+      date: delimiterParts[0]!.trim(),
+      time: delimiterParts.slice(1).join(' · ').trim(),
+    };
+  }
+
+  const timeRangeMatch = label.match(
+    /^(.*?)(?:\s*(?:,|at|@|[-–—])\s*|\s+)(\d{1,2}(?::\d{2})?\s*(?:am|pm)(?:\s*(?:[-–—]|to)\s*\d{1,2}(?::\d{2})?\s*(?:am|pm)?)?)$/i,
+  );
+  if (timeRangeMatch?.[1] && timeRangeMatch?.[2]) {
+    return {
+      date: timeRangeMatch[1].replace(/[,\-–—\s]+$/, '').trim(),
+      time: timeRangeMatch[2].trim(),
+    };
+  }
+
+  return { date: label, time: '' };
+}
+
+export function formatEventDateLabel(date: string, time?: string): string {
+  const cleanDate = date.trim();
+  const cleanTime = time?.trim() || '';
+  if (!cleanTime) return cleanDate;
+  if (!cleanDate) return cleanTime;
+  return `${cleanDate} · ${cleanTime}`;
+}
+
 function mapEventForStorefront(row: Record<string, unknown>): import('@/types/storefront').EventItem {
   const label = String(row.date || '');
   const category = eventTypeSchema.safeParse(row.type);
-  const pieces = label.split(/[·•]/);
-  const date = pieces[0]?.trim() || label;
-  const time = pieces[1]?.trim() || '';
+  const { date, time } = parseEventDateAndTime(label);
   const capacity = typeof row.capacity === 'number' ? row.capacity : undefined;
   const registered = typeof row.registeredCount === 'number' ? row.registeredCount : 0;
   const photoUrls = Array.isArray(row.photoUrls)

@@ -6,7 +6,7 @@ vi.mock('../../src/services/supabase.service.js', () => ({
   getSupabaseServiceClient: () => ({ from: supabaseState.from }),
 }));
 
-import { adminEventInputSchema, eventEntryLabel } from '@circleup/shared';
+import { adminEventInputSchema, eventEntryLabel, eventTypeLabels } from '@circleup/shared';
 import { eventRepository, mapEvent, toEventRow } from '../../src/repositories/event.repository.js';
 
 describe('eventRepository', () => {
@@ -43,7 +43,7 @@ describe('eventRepository', () => {
     }).success).toBe(false);
   });
 
-  it.each(['COMMUNITY_EVENT', 'WORKSHOP', 'COMMUNITY', 'POP_UP', 'OFFLINE_SALE', 'OTHER'])(
+  it.each(['COMMUNITY_EVENT', 'WORKSHOP', 'COMMUNITY', 'POP_UP', 'SALE', 'OFFLINE_SALE', 'OTHER'])(
     'round-trips %s with free entry independently of capacity',
     (type) => {
       const input = adminEventInputSchema.parse({
@@ -56,6 +56,17 @@ describe('eventRepository', () => {
       expect(mapEvent({ type }).isFreeEntry).toBe(false);
     },
   );
+
+  it('uses updated Sale label, Free Event label, Paid Event requirement, and parses date timings', () => {
+    expect(eventTypeLabels.SALE).toBe('Sale');
+    expect(eventTypeLabels.COMMUNITY_EVENT).toBe('Community Event');
+    expect(eventEntryLabel(true, null)).toBe('Free Event');
+    expect(toEventRow({ date: 'Saturday, 28 November 2026 · 11:00 AM - 6:00 PM' }).date).toBe('2026-11-28T05:30:00.000Z');
+    expect(adminEventInputSchema.safeParse({
+      title: 'Paid sale', date: 'Sunday · 2 PM', location: 'Studio', description: '',
+      type: 'SALE', isFreeEntry: false,
+    }).success).toBe(false);
+  });
 
   it('preserves a paid fee through edits and clears it when admission changes', () => {
     const base = { title: 'Workshop', location: 'Studio', date: 'Saturday', description: '' };

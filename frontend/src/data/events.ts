@@ -42,7 +42,7 @@ export const SAMPLE_EVENTS: EventItem[] = [
   },
   {
     id: 'evt-archive-preview',
-    title: 'Small Finds: Offline Rack Preview',
+    title: 'Small Finds: Studio Rack Preview',
     description:
       'Sample in-person browsing evening featuring one-of-a-kind bags, winter coats, and handcrafted crochet pieces.',
     fullDetails:

@@ -29,7 +29,7 @@ export function WishlistPage() {
         title="Your wishlist is empty"
         description="Save one-of-a-kind thrift finds while browsing so you can revisit or move them to your bag."
         actionLabel="Discover Fresh Finds"
-        actionTo="/new-arrivals"
+        actionTo="/brand-new"
       />
     );
   }

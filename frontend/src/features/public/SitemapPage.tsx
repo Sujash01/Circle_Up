@@ -56,9 +56,9 @@ const SITEMAP_SECTIONS: SitemapSection[] = [
   {
     title: 'Community & Services',
     eyebrow: 'The Social Circle',
-    description: 'Offline swap sales, community street snaps, and circular services.',
+    description: 'Community swap sales, street snaps, and circular services.',
     links: [
-      { name: 'The Social Circle Events', path: '/events', description: 'Offline store sales, community swap days, and workshops' },
+      { name: 'The Social Circle Events', path: '/events', description: 'Store sales, community swap days, and workshops' },
       { name: '#ThriftCrew Gallery', path: '/thriftcrew', description: 'Customer lookbook and community styling photos' },
       { name: 'Customer Reviews', path: '/reviews', description: 'Verified feedback, fit notes, and customer testimonials' },
       { name: 'Wardrobe Rentals', path: '/rentals', description: 'Rental booking requests with in-store pickup and return' },

@@ -77,7 +77,7 @@ export function NotFoundPage() {
                   Return Home
                 </Link>
                 <Link
-                  to="/new-arrivals"
+                  to="/brand-new"
                   className="border border-foreground/30 px-6 py-3 text-xs font-semibold uppercase tracking-widest text-cocoa hover:border-primary transition-colors"
                 >
                   Browse Fresh Finds
@@ -98,7 +98,7 @@ export function NotFoundPage() {
               />
             </div>
             <p className="text-xs font-medium text-cocoa group-hover:text-primary">
-              Fresh Finds &amp; Lookbook →
+              New Arrivals &amp; Lookbook →
             </p>
           </Link>
 

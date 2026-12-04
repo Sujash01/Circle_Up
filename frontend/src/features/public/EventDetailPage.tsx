@@ -117,10 +117,12 @@ export function EventDetailPage() {
                 <Calendar className="size-4 text-primary" />
                 <span>{event.date}</span>
               </p>
-              <p className="flex items-center gap-2">
-                <Clock className="size-4 text-primary" />
-                <span>{event.time}</span>
-              </p>
+              {event.time && (
+                <p className="flex items-center gap-2">
+                  <Clock className="size-4 text-primary" />
+                  <span>{event.time}</span>
+                </p>
+              )}
               <p className="flex items-center gap-2">
                 <MapPin className="size-4 text-primary" />
                 <span>{event.location}</span>

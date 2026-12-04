@@ -566,7 +566,7 @@ export function StorefrontHeader({ preserveHomeHeader = false }: { preserveHomeH
                   onClick={() => setShopMenuOpen(false)}
                   className="font-medium text-cocoa hover:text-primary"
                 >
-                  Fresh Finds
+                  New Arrivals
                 </Link>
               </div>
             </div>

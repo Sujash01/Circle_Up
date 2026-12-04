@@ -7,7 +7,7 @@ import { ProductImageFrame } from '@/components/storefront/ProductImageFrame';
 import { formatPrice, rentalBusinessDate, rentalPhoneSchema } from '@circleup/shared';
 import { cartService } from '@/services/cartService';
 import { mapApiRentalToProduct } from '@/services/rentalMappers';
-import { rentalService } from '@/services/rentalService';
+import { getRentalPackageTiers, rentalService } from '@/services/rentalService';
 import { storefrontApi } from '@/services/storefrontApi';
 import { useStorefrontSettings } from '@/services/storefrontSettingsService';
 import type { RentalProduct, SimulatedRentalRequest } from '@/types/storefront';
@@ -313,14 +313,19 @@ export function RentalDetailPage() {
 
             <h1 className="font-display text-3xl sm:text-4xl text-cocoa">{rental.name}</h1>
 
-            <div className="flex flex-wrap items-baseline gap-4 pt-1">
-              <span className="text-xl font-bold text-destructive tabular-nums">
-                {formatPrice(rental.dailyRate)} / day
-              </span>
-              <span className="text-xs text-terracotta">
+            <div className="space-y-2 pt-1">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+                {getRentalPackageTiers(rental).map((tier) => (
+                  <span key={tier.days} className="inline-flex items-baseline gap-1 text-base sm:text-lg font-bold text-destructive tabular-nums">
+                    <span>{formatPrice(tier.amount)}</span>
+                    <span className="text-xs font-semibold text-cocoa/75">/ {tier.days} days</span>
+                  </span>
+                ))}
+              </div>
+              <p className="text-xs text-terracotta">
                 Security Deposit (if applicable): {formatPrice(rental.securityDeposit)} ·{' '}
                 {isUnavailable ? 'Currently Unavailable' : rental.availabilityLabel}
-              </span>
+              </p>
             </div>
 
             <p className="text-sm leading-relaxed text-foreground/85 pt-2">{rental.description}</p>
@@ -406,10 +411,10 @@ export function RentalDetailPage() {
 
               <div>
                 <span className="block text-xs font-semibold uppercase tracking-wider text-cocoa mb-1.5">
-                  Quick Duration
+                  Rental Package Duration
                 </span>
-                <div className="flex gap-2">
-                  {[3, 5, 7].map((days) => (
+                <div className="flex flex-wrap gap-2">
+                  {[3, 7, 14].map((days) => (
                     <button
                       key={days}
                       type="button"
@@ -464,7 +469,7 @@ export function RentalDetailPage() {
                   {(quote.durationDays === 3 || quote.durationDays === 7 || quote.durationDays === 14)
                     && rental.durationRates?.[quote.durationDays] !== undefined
                     ? ' package'
-                    : ` × ${formatPrice(rental.dailyRate)}`})
+                    : ''})
                 </span>
                 <span className="font-medium tabular-nums">
                   {formatPrice(quote.estimatedRentalFee)}

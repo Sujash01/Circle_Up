@@ -1207,12 +1207,12 @@ export function ProductFormPage({ creationKind, dropFlow }: {
                     }}
                     className="px-2 py-1 rounded-lg border border-[#1e2a1c]/20 bg-white text-xs font-semibold"
                   >
-                    <option value="women-blazer">Women Blazer (Bust, Waist, Shoulder, Sleeve)</option>
+                    <option value="women-blazer">Women Blazer (Bust, Waist, Shoulder, Sleeve, Length)</option>
                     <option value="mens-blazer">Men's Blazer (Chest, Waist, Shoulder, Sleeve, Length)</option>
-                    <option value="top-bralette">Top &amp; Bralettes (Bust, Underbust, Waist, Shoulder)</option>
-                    <option value="mens-pants">Men's Pants (Waist, Hip, Inseam)</option>
-                    <option value="dress">Dresses (Bust, Waist, Hip, Shoulder)</option>
-                    <option value="skirt">Skirts (Waist, Hip)</option>
+                    <option value="top-bralette">Top &amp; Bralettes (Bust, Underbust, Waist, Shoulder, Length)</option>
+                    <option value="mens-pants">Men's Pants (Waist, Hip, Inseam, Length)</option>
+                    <option value="dress">Dresses &amp; Bodysuits (Bust, Waist, Hip, Shoulder, Length)</option>
+                    <option value="skirt">Skirts &amp; Bottoms (Waist, Hip, Length)</option>
                     <option value="footwear">Footwear (Insole, Ball Width, Heel, Shaft)</option>
                     <option value="item-dimensions">Item Dimensions (Length, Width, Height)</option>
                     <option value="none">Not applicable / No measurements</option>

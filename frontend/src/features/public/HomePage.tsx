@@ -6,7 +6,8 @@ import { storefrontApi, type HomepagePayload } from '@/services/storefrontApi';
 
 import bag1 from '@/assets/bag-1.webp';
 import bag3 from '@/assets/bag-3.webp';
-import communityVignette from '@/assets/community-vignette.svg';
+import communityRooftopCrew from '@/assets/thriftcrew/community-rooftop-crew.jpg';
+import communityStoreBrowsing from '@/assets/thriftcrew/community-store-browsing.jpg';
 import crumpledPaper from '@/assets/crumpled-paper.webp';
 import heroDetail1 from '@/assets/hero-detail-1.webp';
 import heroDetail2 from '@/assets/hero-detail-2.webp';
@@ -438,14 +439,15 @@ function CommunitySection() {
       <Reveal className="grid gap-8 lg:grid-cols-[1.08fr_0.92fr] lg:gap-8">
         <NotebookPage className="community-photo-page mx-auto w-full max-w-[31rem] justify-self-center rounded-[2rem] p-3 sm:p-4">
           <Blob
-            src={communityVignette}
-            alt="Illustration of a curated clothing rail, crafted handbag, and leafy plant"
-            width={900}
-            height={900}
+            src={communityStoreBrowsing}
+            alt="CircleUp shoppers browsing curated clothing rails under the hanging ivy chandelier"
+            width={581}
+            height={1024}
             shape="arch"
             outline
             style={{ transform: 'translateY(calc(var(--p-comm, 0) * -16px))' }}
-            className="aspect-square w-full will-change-transform"
+            className="aspect-[4/5] w-full !rounded-[1.75rem] will-change-transform"
+            imageClassName="object-cover object-[50%_58%]"
           />
         </NotebookPage>
         <div
@@ -455,7 +457,7 @@ function CommunitySection() {
           <div className="flex flex-col lg:items-end">
             <span className="eyebrow mb-4">The Social Circle</span>
             <h2 className="display-title max-w-[26rem] lg:text-right">
-              Join Our Community And Offline Store Sales
+              Join Our Community and Store Events
             </h2>
             <p className="prose-lead mt-5 max-w-[24rem] lg:text-right">
               Good clothes deserve a second story. Come browse the rails, meet our little crew, and
@@ -465,14 +467,13 @@ function CommunitySection() {
             <SeeMore to="/events" label="Learn more" className="mt-7 self-start lg:self-end" />
           </div>
           <Blob
-            src={worldSocial}
-            srcSet={`${worldSocialSmall} 480w, ${worldSocial} 768w`}
-            sizes="(min-width: 1024px) 46vw, 100vw"
-            alt="Warm lights and leafy branches at a CircleUp community event"
-            width={768}
-            height={1024}
+            src={communityRooftopCrew}
+            alt="CircleUp Thrift Crew and community friends gathered together under warm lights"
+            width={1024}
+            height={768}
             shape="arch"
-            className="community-detail-image ml-auto aspect-[4/3] w-full max-w-[31rem] border border-foreground/15"
+            className="community-detail-image ml-auto aspect-[4/3] w-full max-w-[31rem] !rounded-[1.5rem] border border-foreground/15 shadow-soft"
+            imageClassName="object-cover object-center"
           />
         </div>
       </Reveal>
@@ -544,19 +545,27 @@ const worlds: Array<{
     },
   ];
 
+const DEFAULT_TILE_PLACEHOLDER_ASSETS = new Set([
+  '/assets/rtw-3.webp',
+  '/assets/hero-detail-1.webp',
+  '/assets/bag-3.webp',
+  '/assets/world-social-circle.webp',
+]);
+
 function WorldsSection({ tiles }: { tiles?: Array<{ to: string; title: string; note: string; img: string; alt: string }> }) {
   const activeTiles = tiles && tiles.length > 0
     ? tiles.map((t) => {
-      // Find matching local asset fallback if available
+      // Find matching local asset fallback if available; never override custom uploaded images with worldSocial srcSet
       const local = worlds.find((w) => w.to === t.to);
+      const isDefaultPlaceholder = !t.img || DEFAULT_TILE_PLACEHOLDER_ASSETS.has(t.img);
       return {
         to: t.to,
         title: t.title,
         note: t.note,
-        img: t.img || local?.img || rtw3,
+        img: isDefaultPlaceholder ? (local?.img || t.img || rtw3) : t.img,
         alt: t.alt || local?.alt || t.title,
-        srcSet: local?.srcSet,
-        sizes: local?.sizes,
+        srcSet: isDefaultPlaceholder ? local?.srcSet : undefined,
+        sizes: isDefaultPlaceholder ? local?.sizes : undefined,
       };
     })
     : worlds;

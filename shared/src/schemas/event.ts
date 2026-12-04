@@ -2,17 +2,18 @@ import { z } from 'zod';
 import { formatPrice, moneyPaiseSchema } from './money.js';
 
 export function eventEntryLabel(isFree: boolean, fee?: number | null): string {
-  if (isFree) return 'Free entry';
+  if (isFree) return 'Free Event';
   return fee && fee > 0 ? `Entry fee ${formatPrice(fee)}` : '';
 }
 
-export const eventTypeSchema = z.enum(['POP_UP', 'COMMUNITY', 'OFFLINE_SALE', 'COMMUNITY_EVENT', 'WORKSHOP', 'OTHER']);
+export const eventTypeSchema = z.enum(['POP_UP', 'COMMUNITY', 'SALE', 'OFFLINE_SALE', 'COMMUNITY_EVENT', 'WORKSHOP', 'OTHER']);
 export const eventTypeLabels: Record<z.infer<typeof eventTypeSchema>, string> = {
   COMMUNITY_EVENT: 'Community Event',
+  SALE: 'Sale',
   WORKSHOP: 'Workshop',
   COMMUNITY: 'Community Swap Meet',
   POP_UP: 'Pop-Up Store',
-  OFFLINE_SALE: 'Offline Sale Event',
+  OFFLINE_SALE: 'Sale',
   OTHER: 'Other',
 };
 
@@ -54,7 +55,10 @@ export const adminEventInputSchema = storeEventSchema.omit({ id: true }).extend(
   registeredCount: z.number().int().nonnegative().optional(),
 }).strict().superRefine(({ image, photoUrls, isFreeEntry, entryFeePaise }, ctx) => {
   if (isFreeEntry && entryFeePaise != null) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['entryFeePaise'], message: 'Free entry cannot have a fee.' });
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['entryFeePaise'], message: 'Free Event cannot have an entry fee.' });
+  }
+  if (isFreeEntry === false && entryFeePaise == null) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['entryFeePaise'], message: 'Paid Event requires a positive entry fee.' });
   }
   if (photoUrls !== undefined && image && !photoUrls.includes(image)) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['image'], message: 'Choose a cover from the event photos.' });

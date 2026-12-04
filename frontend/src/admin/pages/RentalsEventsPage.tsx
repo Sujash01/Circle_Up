@@ -13,6 +13,7 @@ import {
   ArrowRight,
 } from 'lucide-react';
 import { adminApi } from '../services/adminApi';
+import { formatEventDateLabel, parseEventDateAndTime } from '@/services/storefrontApi';
 import { useAdminToast } from '../context/AdminToastContext';
 import { AdminCardSkeleton } from '../components/AdminSkeleton';
 import { convertRupeesToPaise, formatPrice, eventEntryLabel, eventTypeLabels, rentalCatalogItemSchema, RENTAL_BOOKING_TRANSITIONS, MAX_EVENT_PHOTOS, type StoreEvent, type AdminRentalBooking, type RentalBookingStatus, type RentalCatalogItem } from '@circleup/shared';
@@ -35,6 +36,15 @@ function removeUnreferencedEventPhotos(urls: string[]) {
     .map((url) => adminApi.deleteMedia(url, 'events')));
 }
 
+const ADMIN_EVENT_TYPE_OPTIONS: Array<{ value: StoreEvent['type']; label: string }> = [
+  { value: 'COMMUNITY_EVENT', label: 'Community Event' },
+  { value: 'SALE', label: 'Sale' },
+  { value: 'WORKSHOP', label: 'Workshop' },
+  { value: 'COMMUNITY', label: 'Community Swap Meet' },
+  { value: 'POP_UP', label: 'Pop-Up Store' },
+  { value: 'OTHER', label: 'Other' },
+];
+
 export default function RentalsEventsPage() {
   const { showToast } = useAdminToast();
   const { isOwner, hasPermission } = useAdminAuth();
@@ -53,6 +63,8 @@ export default function RentalsEventsPage() {
   // Modal form states
   const [editingRental, setEditingRental] = useState<Partial<RentalItem> | null>(null);
   const [feeRupees, setFeeRupees] = useState<string | null>(null);
+  const [eventDatePart, setEventDatePart] = useState('');
+  const [eventTimePart, setEventTimePart] = useState('');
   const [editingEvent, setEditingEvent] = useState<Partial<EventItem> | null>(null);
   const [eventUploadedPhotos, setEventUploadedPhotos] = useState<string[]>([]);
   const [uploadingEventPhotos, setUploadingEventPhotos] = useState(false);
@@ -171,9 +183,22 @@ export default function RentalsEventsPage() {
 
   const openEventEditor = (event: Partial<EventItem>) => {
     const photoUrls = getEventPhotos(event);
-    setFeeRupees(event.entryFeePaise != null ? String(event.entryFeePaise / 100) : null);
+    const parsedDate = parseEventDateAndTime(event.date || '');
+    const hasPaidFee = event.isFreeEntry === false && event.entryFeePaise != null && event.entryFeePaise > 0;
+    const normalizedType: StoreEvent['type'] =
+      event.type === 'OFFLINE_SALE' ? 'SALE' : (event.type || 'COMMUNITY_EVENT');
+
+    setEventDatePart(parsedDate.date);
+    setEventTimePart(parsedDate.time);
+    setFeeRupees(hasPaidFee ? String((event.entryFeePaise ?? 0) / 100) : null);
     setEventUploadedPhotos([]);
-    setEditingEvent({ ...event, photoUrls, image: event.image || photoUrls[0] || '' });
+    setEditingEvent({
+      ...event,
+      type: normalizedType,
+      isFreeEntry: !hasPaidFee,
+      photoUrls,
+      image: event.image || photoUrls[0] || '',
+    });
   };
 
   const closeEventEditor = () => {
@@ -223,16 +248,41 @@ export default function RentalsEventsPage() {
   const handleSaveEvent = async (e: React.FormEvent) => {
     e.preventDefault();
     if (saving || uploadingEventPhotos) return;
-    if (!editingEvent || !editingEvent.title || !editingEvent.date || !editingEvent.location) {
+    const trimmedDate = eventDatePart.trim();
+    const trimmedTime = eventTimePart.trim();
+    const combinedDate = formatEventDateLabel(trimmedDate, trimmedTime);
+    if (!editingEvent || !editingEvent.title?.trim() || !trimmedDate || !editingEvent.location?.trim()) {
       showToast('error', 'Please provide title, date, and location');
       return;
     }
+
+    const isPaid = feeRupees !== null;
+    const parsedFeeRupees = isPaid ? Number(feeRupees) : 0;
+    if (isPaid && (!feeRupees.trim() || !Number.isFinite(parsedFeeRupees) || parsedFeeRupees <= 0)) {
+      showToast('error', 'Please enter a valid positive entry fee for a Paid Event.');
+      return;
+    }
+
     setSaving(true);
     try {
       const eventId = editingEvent.id || editingEvent._id;
-      const { title, date, location, description, image, type, isFreeEntry, capacity, isRegistrationOpen } = editingEvent;
+      const { title, location, description, image, type, capacity, isRegistrationOpen } = editingEvent;
+      const normalizedType: StoreEvent['type'] = type === 'OFFLINE_SALE' ? 'SALE' : (type || 'COMMUNITY_EVENT');
       const photoUrls = getEventPhotos(editingEvent);
-      const payload = { title, date, location, description: description || '', image, photoUrls, type, isFreeEntry, entryFeePaise: feeRupees === null ? null : convertRupeesToPaise(Number(feeRupees)), capacity, isRegistrationOpen };
+      const entryFeePaise = isPaid ? convertRupeesToPaise(parsedFeeRupees) : null;
+      const payload = {
+        title: title.trim(),
+        date: combinedDate,
+        location: location.trim(),
+        description: description || '',
+        image,
+        photoUrls,
+        type: normalizedType,
+        isFreeEntry: !isPaid,
+        entryFeePaise,
+        capacity,
+        isRegistrationOpen,
+      };
       if (eventId && eventId !== 'new') {
         const updated = await adminApi.updateEvent(eventId, payload);
         showToast('success', 'Event updated');
@@ -310,10 +360,11 @@ export default function RentalsEventsPage() {
                 openEventEditor({
                   id: 'new',
                   title: '',
-                  date: 'Saturday, 11:00 AM - 6:00 PM',
+                  date: 'Saturday · 11:00 AM - 6:00 PM',
                   location: 'CircleUp Studio Courtyard, Sector 7, Chandigarh',
                   description: '',
-                  type: 'POP_UP',
+                  type: 'COMMUNITY_EVENT',
+                  isFreeEntry: true,
                   capacity: 80,
                   registeredCount: 0,
                   isRegistrationOpen: true,
@@ -483,10 +534,23 @@ export default function RentalsEventsPage() {
                 </div>
 
                 <div className="space-y-1 text-xs text-cocoa/80">
-                  <p className="flex items-center gap-1.5 text-cocoa/70">
-                    <Clock className="size-3.5" />
-                    {ev.date}
-                  </p>
+                  {(() => {
+                    const parsedDate = parseEventDateAndTime(ev.date || '');
+                    return (
+                      <>
+                        <p className="flex items-center gap-1.5 text-cocoa/70">
+                          <Calendar className="size-3.5" />
+                          <span>{parsedDate.date || ev.date}</span>
+                        </p>
+                        {parsedDate.time && (
+                          <p className="flex items-center gap-1.5 text-cocoa/70">
+                            <Clock className="size-3.5" />
+                            <span>{parsedDate.time}</span>
+                          </p>
+                        )}
+                      </>
+                    );
+                  })()}
                   <p className="flex items-center gap-1.5 text-cocoa/70">
                     <MapPin className="size-3.5" />
                     {ev.location}
@@ -729,16 +793,42 @@ export default function RentalsEventsPage() {
                 />
               </div>
 
-              <div>
-                <label className="block font-semibold text-cocoa mb-1">Date & Time Range</label>
-                <input
-                  type="text"
-                  required
-                  value={editingEvent.date || ''}
-                  onChange={(e) => setEditingEvent({ ...editingEvent, date: e.target.value })}
-                  placeholder="e.g. Saturday, November 28, 2026 · 11:00 AM - 6:00 PM"
-                  className="w-full rounded-md border border-border bg-background px-3 py-1.5 text-cocoa focus:border-primary focus:outline-none"
-                />
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="event-date-input" className="block font-semibold text-cocoa mb-1">
+                    Event Date
+                  </label>
+                  <input
+                    id="event-date-input"
+                    type="text"
+                    required
+                    value={eventDatePart}
+                    onChange={(e) => {
+                      const nextDate = e.target.value;
+                      setEventDatePart(nextDate);
+                      setEditingEvent({ ...editingEvent, date: formatEventDateLabel(nextDate, eventTimePart) });
+                    }}
+                    placeholder="e.g. Saturday, 28 November 2026"
+                    className="w-full rounded-md border border-border bg-background px-3 py-1.5 text-cocoa focus:border-primary focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="event-time-input" className="block font-semibold text-cocoa mb-1">
+                    Event Timing
+                  </label>
+                  <input
+                    id="event-time-input"
+                    type="text"
+                    value={eventTimePart}
+                    onChange={(e) => {
+                      const nextTime = e.target.value;
+                      setEventTimePart(nextTime);
+                      setEditingEvent({ ...editingEvent, date: formatEventDateLabel(eventDatePart, nextTime) });
+                    }}
+                    placeholder="e.g. 11:00 AM - 6:00 PM"
+                    className="w-full rounded-md border border-border bg-background px-3 py-1.5 text-cocoa focus:border-primary focus:outline-none"
+                  />
+                </div>
               </div>
 
               <div>
@@ -757,7 +847,7 @@ export default function RentalsEventsPage() {
                   <label htmlFor="event-type" className="block font-semibold text-cocoa mb-1">Event Type</label>
                   <select
                     id="event-type"
-                    value={editingEvent.type || 'POP_UP'}
+                    value={editingEvent.type === 'OFFLINE_SALE' ? 'SALE' : (editingEvent.type || 'COMMUNITY_EVENT')}
                     onChange={(e) =>
                       setEditingEvent({
                         ...editingEvent,
@@ -766,7 +856,7 @@ export default function RentalsEventsPage() {
                     }
                     className="w-full rounded-md border border-border bg-background px-3 py-1.5 text-cocoa focus:border-primary focus:outline-none"
                   >
-                    {Object.entries(eventTypeLabels).map(([value, label]) => (
+                    {ADMIN_EVENT_TYPE_OPTIONS.map(({ value, label }) => (
                       <option key={value} value={value}>{label}</option>
                     ))}
                   </select>
@@ -786,24 +876,34 @@ export default function RentalsEventsPage() {
 
               <div className="grid gap-3 sm:grid-cols-2">
                 <label className="block font-semibold text-cocoa">
-                  Admission
-                  <select className="mt-1 w-full rounded-md border border-border bg-background px-3 py-1.5"
-                    value={editingEvent.isFreeEntry ? 'free' : feeRupees === null ? 'unspecified' : 'paid'}
+                  Event Fee
+                  <select
+                    aria-label="Event Fee"
+                    className="mt-1 w-full rounded-md border border-border bg-background px-3 py-1.5"
+                    value={feeRupees === null ? 'free' : 'paid'}
                     onChange={(e) => {
-                      setFeeRupees(e.target.value === 'paid' ? '' : null);
-                      setEditingEvent({ ...editingEvent, isFreeEntry: e.target.value === 'free' });
+                      const nextMode = e.target.value;
+                      setFeeRupees(nextMode === 'paid' ? (feeRupees ?? '') : null);
+                      setEditingEvent({ ...editingEvent, isFreeEntry: nextMode === 'free' });
                     }}>
-                    <option value="unspecified">Not specified</option>
-                    <option value="free">Free entry</option>
-                    <option value="paid">Paid entry</option>
+                    <option value="free">Free Event</option>
+                    <option value="paid">Paid Event</option>
                   </select>
                 </label>
                 {feeRupees !== null && (
                   <label className="block font-semibold text-cocoa">
                     Entry fee (₹)
-                    <input type="number" required min="0.01" max="21474836.47" step="0.01"
+                    <input
+                      type="number"
+                      required
+                      min="1"
+                      max="21474836.47"
+                      step="0.01"
+                      placeholder="e.g. 199"
                       className="mt-1 w-full rounded-md border border-border bg-background px-3 py-1.5"
-                      value={feeRupees} onChange={(e) => setFeeRupees(e.target.value)} />
+                      value={feeRupees}
+                      onChange={(e) => setFeeRupees(e.target.value)}
+                    />
                   </label>
                 )}
               </div>

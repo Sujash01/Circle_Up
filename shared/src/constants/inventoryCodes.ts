@@ -429,15 +429,15 @@ export const SIZE_CHARTS: Record<string, SizeChartDefinition> = {
     id: 'women-blazer',
     title: 'Women Blazer Size',
     targetGarments: 'Blazers, Tailored Jackets, Waistcoats',
-    dimensions: ['Bust', 'Waist', 'Shoulder', 'Sleeve'],
+    dimensions: ['Bust', 'Waist', 'Shoulder', 'Sleeve', 'Length'],
     rows: [
-      { size: 'XXS', Bust: '29-31', Waist: '23-25', Shoulder: '12.5-13', Sleeve: '20-21' },
-      { size: 'XS', Bust: '31-33', Waist: '25-27', Shoulder: '13-13.5', Sleeve: '21-22' },
-      { size: 'S', Bust: '33-35', Waist: '27-29', Shoulder: '13.5-14', Sleeve: '22-23' },
-      { size: 'M', Bust: '35-37', Waist: '29-31', Shoulder: '14-15', Sleeve: '23-24' },
-      { size: 'L', Bust: '37-39', Waist: '31-33', Shoulder: '15-15.5', Sleeve: '24-25' },
-      { size: 'XL', Bust: '39-41', Waist: '33-35', Shoulder: '15.5-16', Sleeve: '25-26' },
-      { size: 'XXL', Bust: '41-43', Waist: '35-37', Shoulder: '16-16.5', Sleeve: '26-27' },
+      { size: 'XXS', Bust: '29-31', Waist: '23-25', Shoulder: '12.5-13', Sleeve: '20-21', Length: '23-24' },
+      { size: 'XS', Bust: '31-33', Waist: '25-27', Shoulder: '13-13.5', Sleeve: '21-22', Length: '24-25' },
+      { size: 'S', Bust: '33-35', Waist: '27-29', Shoulder: '13.5-14', Sleeve: '22-23', Length: '25-26' },
+      { size: 'M', Bust: '35-37', Waist: '29-31', Shoulder: '14-15', Sleeve: '23-24', Length: '26-27' },
+      { size: 'L', Bust: '37-39', Waist: '31-33', Shoulder: '15-15.5', Sleeve: '24-25', Length: '27-28' },
+      { size: 'XL', Bust: '39-41', Waist: '33-35', Shoulder: '15.5-16', Sleeve: '25-26', Length: '28-29' },
+      { size: 'XXL', Bust: '41-43', Waist: '35-37', Shoulder: '16-16.5', Sleeve: '26-27', Length: '29-30' },
     ],
   },
 
@@ -460,15 +460,15 @@ export const SIZE_CHARTS: Record<string, SizeChartDefinition> = {
     id: 'top-bralette',
     title: 'Top & Bralettes',
     targetGarments: 'Tops, Bralettes, Corsets, Camis, Blouses, Hoodies, Sweaters',
-    dimensions: ['Bust', 'Underbust', 'Waist', 'Shoulder'],
+    dimensions: ['Bust', 'Underbust', 'Waist', 'Shoulder', 'Length'],
     rows: [
-      { size: 'XXS', Bust: '28-30', Underbust: '25-26', Waist: '22-24', Shoulder: '13-13.5' },
-      { size: 'XS', Bust: '30-32', Underbust: '26-27', Waist: '24-26', Shoulder: '13.5-14' },
-      { size: 'S', Bust: '32-34', Underbust: '27-28', Waist: '26-28', Shoulder: '14-14.5' },
-      { size: 'M', Bust: '34-36', Underbust: '28-30', Waist: '28-30', Shoulder: '14.5-15' },
-      { size: 'L', Bust: '36-38', Underbust: '30-32', Waist: '30-32', Shoulder: '15-15.5' },
-      { size: 'XL', Bust: '38-40', Underbust: '32-34', Waist: '32-34', Shoulder: '15.5-16' },
-      { size: 'XXL', Bust: '40-42', Underbust: '34-36', Waist: '34-36', Shoulder: '16-16.5' },
+      { size: 'XXS', Bust: '28-30', Underbust: '25-26', Waist: '22-24', Shoulder: '13-13.5', Length: '15-17' },
+      { size: 'XS', Bust: '30-32', Underbust: '26-27', Waist: '24-26', Shoulder: '13.5-14', Length: '16-18' },
+      { size: 'S', Bust: '32-34', Underbust: '27-28', Waist: '26-28', Shoulder: '14-14.5', Length: '17-19' },
+      { size: 'M', Bust: '34-36', Underbust: '28-30', Waist: '28-30', Shoulder: '14.5-15', Length: '18-20' },
+      { size: 'L', Bust: '36-38', Underbust: '30-32', Waist: '30-32', Shoulder: '15-15.5', Length: '19-21' },
+      { size: 'XL', Bust: '38-40', Underbust: '32-34', Waist: '32-34', Shoulder: '15.5-16', Length: '20-22' },
+      { size: 'XXL', Bust: '40-42', Underbust: '34-36', Waist: '34-36', Shoulder: '16-16.5', Length: '21-23' },
     ],
   },
 
@@ -476,14 +476,14 @@ export const SIZE_CHARTS: Record<string, SizeChartDefinition> = {
     id: 'mens-pants',
     title: "Men's pants",
     targetGarments: "Men's Jeans, Trousers, Office Slacks, Cargo Pants, Lowers",
-    dimensions: ['Waist', 'Hip', 'Inseam'],
+    dimensions: ['Waist', 'Hip', 'Inseam', 'Length'],
     rows: [
-      { size: 'XS', Waist: '28', Hip: '34', Inseam: '29' },
-      { size: 'S', Waist: '30', Hip: '36', Inseam: '30' },
-      { size: 'M', Waist: '32', Hip: '38', Inseam: '31' },
-      { size: 'L', Waist: '34', Hip: '40', Inseam: '32' },
-      { size: 'XL', Waist: '36', Hip: '42', Inseam: '33' },
-      { size: 'XXL', Waist: '38', Hip: '44', Inseam: '34' },
+      { size: 'XS', Waist: '28', Hip: '34', Inseam: '29', Length: '39' },
+      { size: 'S', Waist: '30', Hip: '36', Inseam: '30', Length: '40' },
+      { size: 'M', Waist: '32', Hip: '38', Inseam: '31', Length: '41' },
+      { size: 'L', Waist: '34', Hip: '40', Inseam: '32', Length: '42' },
+      { size: 'XL', Waist: '36', Hip: '42', Inseam: '33', Length: '43' },
+      { size: 'XXL', Waist: '38', Hip: '44', Inseam: '34', Length: '44' },
     ],
   },
 
@@ -491,15 +491,15 @@ export const SIZE_CHARTS: Record<string, SizeChartDefinition> = {
     id: 'dress',
     title: 'Dresses',
     targetGarments: 'Dresses, Bodysuits, Jumpsuits, Rompers, Co-Ord Sets',
-    dimensions: ['Bust', 'Waist', 'Hip', 'Shoulder'],
+    dimensions: ['Bust', 'Waist', 'Hip', 'Shoulder', 'Length'],
     rows: [
-      { size: 'XXS', Bust: '28-30', Waist: '22-24', Hip: '30-32', Shoulder: '13-13.5' },
-      { size: 'XS', Bust: '30-32', Waist: '24-26', Hip: '32-34', Shoulder: '13.5-14' },
-      { size: 'S', Bust: '32-34', Waist: '26-28', Hip: '34-36', Shoulder: '14-14.5' },
-      { size: 'M', Bust: '34-36', Waist: '28-30', Hip: '36-38', Shoulder: '14.5-15' },
-      { size: 'L', Bust: '36-38', Waist: '30-32', Hip: '38-40', Shoulder: '15-15.5' },
-      { size: 'XL', Bust: '38-40', Waist: '32-34', Hip: '40-42', Shoulder: '15.5-16' },
-      { size: 'XXL', Bust: '40-42', Waist: '34-36', Hip: '42-44', Shoulder: '16-16.5' },
+      { size: 'XXS', Bust: '28-30', Waist: '22-24', Hip: '30-32', Shoulder: '13-13.5', Length: '31-33' },
+      { size: 'XS', Bust: '30-32', Waist: '24-26', Hip: '32-34', Shoulder: '13.5-14', Length: '32-34' },
+      { size: 'S', Bust: '32-34', Waist: '26-28', Hip: '34-36', Shoulder: '14-14.5', Length: '33-35' },
+      { size: 'M', Bust: '34-36', Waist: '28-30', Hip: '36-38', Shoulder: '14.5-15', Length: '34-36' },
+      { size: 'L', Bust: '36-38', Waist: '30-32', Hip: '38-40', Shoulder: '15-15.5', Length: '35-37' },
+      { size: 'XL', Bust: '38-40', Waist: '32-34', Hip: '40-42', Shoulder: '15.5-16', Length: '36-38' },
+      { size: 'XXL', Bust: '40-42', Waist: '34-36', Hip: '42-44', Shoulder: '16-16.5', Length: '37-39' },
     ],
   },
 
@@ -507,15 +507,15 @@ export const SIZE_CHARTS: Record<string, SizeChartDefinition> = {
     id: 'skirt',
     title: 'Skirts & Bottoms',
     targetGarments: 'Skirts, Shorts, Women Denim Jeans, Lowers, Office Pants',
-    dimensions: ['Waist', 'Hip'],
+    dimensions: ['Waist', 'Hip', 'Length'],
     rows: [
-      { size: 'XXS', Waist: '22-24', Hip: '30-32' },
-      { size: 'XS', Waist: '24-26', Hip: '32-34' },
-      { size: 'S', Waist: '26-28', Hip: '34-36' },
-      { size: 'M', Waist: '28-30', Hip: '36-38' },
-      { size: 'L', Waist: '30-32', Hip: '38-40' },
-      { size: 'XL', Waist: '32-34', Hip: '40-42' },
-      { size: 'XXL', Waist: '34-36', Hip: '42-44' },
+      { size: 'XXS', Waist: '22-24', Hip: '30-32', Length: '14-16' },
+      { size: 'XS', Waist: '24-26', Hip: '32-34', Length: '15-17' },
+      { size: 'S', Waist: '26-28', Hip: '34-36', Length: '16-18' },
+      { size: 'M', Waist: '28-30', Hip: '36-38', Length: '17-19' },
+      { size: 'L', Waist: '30-32', Hip: '38-40', Length: '18-20' },
+      { size: 'XL', Waist: '32-34', Hip: '40-42', Length: '19-21' },
+      { size: 'XXL', Waist: '34-36', Hip: '42-44', Length: '20-22' },
     ],
   },
 
@@ -570,16 +570,16 @@ export function resolveSizeChartForCategory(
   if (lower.includes('blazer') || lower.includes('jacket') || lower.includes('coat')) {
     return lower.includes('men') ? SIZE_CHARTS['mens-blazer'] : SIZE_CHARTS['women-blazer'];
   }
-  if (lower.includes('dress') || lower.includes('one-piece') || lower.includes('co-ord')) {
+  if (lower.includes('dress') || lower.includes('bodysuit') || lower.includes('jumpsuit') || lower.includes('romper') || lower.includes('one-piece') || lower.includes('co-ord')) {
     return SIZE_CHARTS['dress'];
   }
-  if (lower.includes('skirt') || lower.includes('short') || lower.includes('women') && lower.includes('jean')) {
+  if (lower.includes('skirt') || lower.includes('short') || (lower.includes('women') && (lower.includes('jean') || lower.includes('bottom')))) {
     return SIZE_CHARTS['skirt'];
   }
-  if (lower.includes('pant') || lower.includes('trouser') || lower.includes('lower') || lower.includes('men')) {
+  if (lower.includes('pant') || lower.includes('trouser') || lower.includes('lower') || lower.includes('bottom') || lower.includes('men')) {
     return SIZE_CHARTS['mens-pants'];
   }
-  if (lower.includes('top') || lower.includes('shirt') || lower.includes('bralette') || lower.includes('hoodie')) {
+  if (lower.includes('top') || lower.includes('shirt') || lower.includes('bralette') || lower.includes('hoodie') || lower.includes('upper')) {
     return SIZE_CHARTS['top-bralette'];
   }
 

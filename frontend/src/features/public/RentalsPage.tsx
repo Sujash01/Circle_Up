@@ -4,6 +4,7 @@ import { ProductImageFrame } from '@/components/storefront/ProductImageFrame';
 import { StorefrontListStatus } from '@/components/storefront/StorefrontListStatus';
 import { formatPrice } from '@circleup/shared';
 import { mapApiRentalToProduct } from '@/services/rentalMappers';
+import { getRentalPackageTiers } from '@/services/rentalService';
 import { storefrontApi } from '@/services/storefrontApi';
 import { useStorefrontList } from '@/services/useStorefrontList';
 
@@ -94,7 +95,12 @@ export function RentalsPage() {
                         {item.name}
                       </h2>
                       <span className="text-xs font-bold text-destructive shrink-0 tabular-nums">
-                        {formatPrice(item.dailyRate)} / day
+                        {(() => {
+                          const starting = getRentalPackageTiers(item)[0];
+                          return starting
+                            ? `From ${formatPrice(starting.amount)} / ${starting.days} days`
+                            : '';
+                        })()}
                       </span>
                     </div>
 
