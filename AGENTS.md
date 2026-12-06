@@ -16,9 +16,7 @@ These rules apply permanently to all AI agents and contributors in every current
   - Warm vintage cream canvas, crumbled paper texture, deep forest ink green, warm black/cocoa, earthy terracotta/brown, muted gold tint, soft organic shapes, delicate botanical ivy branch, notebook accents.
   - **Crimson is reserved strictly for prices** (e.g., active price callouts); never use crimson as a general accent or banner color.
   - All colors, border radii, shadows, spacing scales, and typography sizes must originate directly from CSS variables in `frontend/src/styles.css`. No arbitrary off-palette hardcoded color values.
-- **Imagery Rule**:
-  - **Zero person/model photos anywhere** across the site, hero, products, lookbooks, or mock data.
-  - Use only clean product flat-lays, hanging garments, bag/shoe/scarf/accessory close-ups, and atmospheric store/interior photos.
+
 
 ---
 

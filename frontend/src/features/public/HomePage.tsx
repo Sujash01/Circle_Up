@@ -17,6 +17,7 @@ import rtw3 from '@/assets/rtw-3.webp';
 import storyInset from '@/assets/story-inset.webp';
 import storyInsetSmall from '@/assets/story-inset-480.webp';
 import story2 from '@/assets/story-2.jpg';
+import storyGown from '@/assets/story-gown.webp';
 import winter1 from '@/assets/winter-1.webp';
 import worldSocial from '@/assets/world-social-circle.webp';
 import worldSocialSmall from '@/assets/world-social-circle-480.webp';
@@ -315,15 +316,15 @@ function StorySection() {
           <NotebookPage className="story-photo-page mx-auto w-full max-w-[34rem] rounded-[1.6rem] p-3 sm:p-4">
             <div className="photo-mat rounded-[1.6rem] p-2 shadow-lift">
               <Blob
-                src={rtw1}
+                src={storyGown}
                 sizes="(min-width: 1024px) 38vw, 100vw"
-                alt="A curated co-ord set carefully chosen for its next chapter"
-                width={912}
-                height={1200}
+                alt="Embroidered crimson and gold gown curated for its next chapter"
+                width={683}
+                height={1024}
                 shape="wavy-oval"
                 outline
                 className="aspect-[4/4.6] w-full"
-                imageClassName="object-top"
+                imageClassName="object-[50%_80%]"
               />
             </div>
           </NotebookPage>
