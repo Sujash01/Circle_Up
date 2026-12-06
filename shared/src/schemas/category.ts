@@ -4,6 +4,10 @@ export function normalizeCategoryLabel(label: string): string {
   return label.trim().toLowerCase() === 'thrifted treasure' ? 'Small Finds' : label;
 }
 
+export function normalizeCategoryTileNote(note: string): string {
+  return note.trim().toLowerCase() === 'one-of-one vintage finds' ? 'One-of-one finds' : note;
+}
+
 export const categorySchema = z.object({
   id: z.string(),
   slug: z.string().min(1),

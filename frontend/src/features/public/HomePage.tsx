@@ -4,23 +4,24 @@ import { Heart } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { storefrontApi, type HomepagePayload } from '@/services/storefrontApi';
 
+import accessoriesWorld from '@/assets/accessories-world.webp';
 import bag1 from '@/assets/bag-1.webp';
-import bag3 from '@/assets/bag-3.webp';
 import communityRooftopCrew from '@/assets/thriftcrew/community-rooftop-crew.jpg';
 import communityStoreBrowsing from '@/assets/thriftcrew/community-store-browsing.jpg';
 import crumpledPaper from '@/assets/crumpled-paper.webp';
-import heroDetail1 from '@/assets/hero-detail-1.webp';
-import heroDetail2 from '@/assets/hero-detail-2.webp';
 import lookbook from '@/assets/lookbook.webp';
+import rentalsWorld from '@/assets/rentals-world.webp';
 import rtw1 from '@/assets/rtw-1.webp';
 import rtw3 from '@/assets/rtw-3.webp';
+import smallFindsWorld from '@/assets/small-finds-world.webp';
 import storyInset from '@/assets/story-inset.webp';
 import storyInsetSmall from '@/assets/story-inset-480.webp';
-import story2 from '@/assets/story-2.jpg';
 import storyGown from '@/assets/story-gown.webp';
-import winter1 from '@/assets/winter-1.webp';
-import worldSocial from '@/assets/world-social-circle.webp';
-import worldSocialSmall from '@/assets/world-social-circle-480.webp';
+import socialCircleWorld from '@/assets/social-circle-world.webp';
+import winterLook1 from '@/assets/winter-look-1.webp';
+import winterLook2 from '@/assets/winter-look-2.webp';
+import winterLook3 from '@/assets/winter-look-3.webp';
+import winterLook4 from '@/assets/winter-look-4.webp';
 import { Reveal } from '@/components/landing/Reveal';
 import { ScrollIvyBranch } from '@/components/landing/ScrollIvyBranch';
 import { TreasureChestHero, type ChestProduct } from '@/components/landing/TreasureChestHero';
@@ -68,10 +69,10 @@ const readyToWear: ProductPreview[] = [];
 const handbags: ProductPreview[] = [];
 
 const winterLooks = [
-  { img: winter1, alt: 'Winter cardigan coat with cream trim' },
-  { img: heroDetail2, alt: 'Denim jumpsuit with a crafted belt' },
-  { img: story2, alt: 'Artisan knit and denim co-ord on a mannequin' },
-  { img: heroDetail1, alt: 'Top and skirt co-ord set on a mannequin' },
+  { img: winterLook1, alt: 'Floral quilted coat with black faux-fur trim on a mannequin' },
+  { img: winterLook2, alt: 'Tan and black leather moto jacket on a mannequin' },
+  { img: winterLook3, alt: 'Plush brown faux-fur collar stole on a mannequin' },
+  { img: winterLook4, alt: 'Washed charcoal athletic zip-up hoodie on a mannequin' },
 ];
 
 const pad = 'px-5 sm:px-10 lg:px-14 xl:px-20 2xl:px-28 max-w-[1680px] mx-auto';
@@ -347,13 +348,14 @@ function StorySection() {
               <div className="rounded-2xl border border-foreground/20 bg-card/80 p-1.5 shadow-[0_14px_30px_-22px_rgb(30_45_20/0.45)]">
                 <Blob
                   src={storyInset}
-                  srcSet={`${storyInsetSmall} 480w, ${storyInset} 768w`}
+                  srcSet={`${storyInsetSmall} 480w, ${storyInset} 682w`}
                   sizes="(min-width: 640px) 240px, 85vw"
-                  alt="Leafy wooden trellis decor inside the CircleUp shop"
-                  width={768}
+                  alt="CircleUp crew styled in thrifted leather jackets and denim"
+                  width={682}
                   height={1024}
                   shape="arch"
                   className="aspect-[4/5] w-full"
+                  imageClassName="object-bottom"
                 />
               </div>
             </div>
@@ -420,11 +422,11 @@ function WinterSection() {
                 key={look.alt}
                 src={look.img}
                 alt={look.alt}
-                width={1008}
-                height={1312}
+                width={571}
+                height={1024}
                 loading="lazy"
                 decoding="async"
-                className="aspect-[3/4] w-full object-cover object-top lg:aspect-auto lg:h-full"
+                className="aspect-[3/4] w-full object-cover object-[50%_22%] lg:aspect-auto lg:h-full lg:object-center"
               />
             ))}
           </div>
@@ -532,25 +534,30 @@ const worlds: Array<{
   srcSet?: string;
   sizes?: string;
 }> = [
-    { to: '/rentals', title: 'Rentals', note: 'Request a rental · in-store pickup & return', img: rtw3, alt: 'Blazer with skirt co-ord set' },
-    { to: '/thrifted-treasure', title: 'Small Finds', note: 'One-of-one archive finds', img: heroDetail1, alt: 'Top and skirt co-ord set on a mannequin' },
-    { to: '/accessories', title: 'Accessories', note: 'Bags, scarves and small things', img: bag3, alt: 'Structured handheld bag' },
+    { to: '/rentals', title: 'Rentals', note: 'Request a rental · in-store pickup & return', img: rentalsWorld, alt: 'Model wearing feathered sheer lace top, gold fringed corset, and pinstripe trousers' },
+    { to: '/thrifted-treasure', title: 'Small Finds', note: 'One-of-one finds', img: smallFindsWorld, alt: 'Green camo handheld radio resting on an antique folded map over weathered wood' },
+    { to: '/accessories', title: 'Accessories', note: 'Bags, scarves and small things', img: accessoriesWorld, alt: 'Model wearing sunglasses, gold crescent earrings, snake ring, and layered choker' },
     {
       to: '/events',
       title: 'Social Circle',
       note: 'Store sales and community days',
-      img: worldSocial,
-      srcSet: `${worldSocialSmall} 480w, ${worldSocial} 768w`,
-      sizes: '(min-width: 1024px) 24vw, 50vw',
-      alt: 'Warm lights and leafy branches decorate the CircleUp shop',
+      img: socialCircleWorld,
+      alt: 'CircleUp community members gathered together on a rooftop evening',
     },
   ];
 
 const DEFAULT_TILE_PLACEHOLDER_ASSETS = new Set([
   '/assets/rtw-3.webp',
+  '/assets/rtw-3.jpg',
+  '/assets/rentals-world.webp',
   '/assets/hero-detail-1.webp',
+  '/assets/hero-detail-1.jpg',
+  '/assets/small-finds-world.webp',
   '/assets/bag-3.webp',
+  '/assets/bag-3.jpg',
+  '/assets/accessories-world.webp',
   '/assets/world-social-circle.webp',
+  '/assets/social-circle-world.webp',
 ]);
 
 function WorldsSection({ tiles }: { tiles?: Array<{ to: string; title: string; note: string; img: string; alt: string }> }) {

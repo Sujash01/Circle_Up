@@ -89,29 +89,29 @@ export const homepageService = {
         to: '/rentals',
         title: 'Rentals',
         note: 'Wear for an occasion, then return it',
-        img: '/assets/rtw-3.jpg',
-        alt: 'Blazer with skirt co-ord set',
+        img: '/assets/rentals-world.webp',
+        alt: 'Model wearing feathered sheer lace top, gold fringed corset, and pinstripe trousers',
       },
       {
         to: '/thrifted-treasure',
         title: 'Small Finds',
-        note: 'One-of-one vintage finds',
-        img: '/assets/hero-detail-1.jpg',
-        alt: 'Top and skirt co-ord set on a mannequin',
+        note: 'One-of-one finds',
+        img: '/assets/small-finds-world.webp',
+        alt: 'Green camo handheld radio resting on an antique folded map over weathered wood',
       },
       {
         to: '/accessories',
         title: 'Accessories',
         note: 'Bags, scarves and small things',
-        img: '/assets/bag-3.jpg',
-        alt: 'Structured handheld bag',
+        img: '/assets/accessories-world.webp',
+        alt: 'Model wearing sunglasses, gold crescent earrings, snake ring, and layered choker',
       },
       {
         to: '/events',
         title: 'Social Circle',
         note: 'Store sales and community days',
-        img: '/assets/world-social-circle.webp',
-        alt: 'Warm lights and leafy branches decorate the CircleUp shop',
+        img: '/assets/social-circle-world.webp',
+        alt: 'CircleUp community members gathered together on a rooftop evening',
       },
     ];
 
@@ -122,10 +122,10 @@ export const homepageService = {
 
     // Winter Collection Lookbook
     const winterLooks = [
-      { img: '/assets/winter-1.jpg', alt: 'Winter cardigan coat with cream trim' },
-      { img: '/assets/hero-detail-2.jpg', alt: 'Denim jumpsuit with a vintage belt' },
-      { img: '/assets/story-2.jpg', alt: 'Vintage-inspired knit and denim co-ord on a mannequin' },
-      { img: '/assets/hero-detail-1.jpg', alt: 'Top and skirt co-ord set on a mannequin' },
+      { img: '/assets/winter-look-1.webp', alt: 'Floral quilted coat with black faux-fur trim on a mannequin' },
+      { img: '/assets/winter-look-2.webp', alt: 'Tan and black leather moto jacket on a mannequin' },
+      { img: '/assets/winter-look-3.webp', alt: 'Plush brown faux-fur collar stole on a mannequin' },
+      { img: '/assets/winter-look-4.webp', alt: 'Washed charcoal athletic zip-up hoodie on a mannequin' },
     ];
 
     const collections = {
