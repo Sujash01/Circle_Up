@@ -9,6 +9,7 @@ import bag1 from '@/assets/bag-1.webp';
 import circleUpLogo from '@/assets/circle-up-logo.png';
 import crumpledPaper from '@/assets/crumpled-paper.webp';
 import rtw1 from '@/assets/rtw-1.webp';
+import unflectLogo from '@/assets/unflect-logo.png';
 import { useStore } from '@/context/StoreContext';
 import { SpiralBinding } from '@/components/ui/SpiralBinding';
 import { WaveDivider } from '@/components/ui/WaveDivider';
@@ -891,11 +892,11 @@ export function StorefrontFooter() {
         <div className="border-t border-[#f7f3e1]/12">
           <div
             className={cn(
-              'flex flex-col items-center justify-between gap-3 py-6 text-[0.8rem] text-footer-foreground/65 sm:flex-row',
+              'flex flex-col items-center justify-between gap-3 py-6 text-[0.8rem] text-footer-foreground/65 md:grid md:grid-cols-[1fr_auto_1fr] md:items-center',
               pad,
             )}
           >
-            <div className="flex flex-col sm:flex-row items-center gap-3">
+            <div className="flex flex-col sm:flex-row items-center gap-3 md:justify-self-start">
               <p>© {new Date().getFullYear()} CircleUp. Fashion that lasts.</p>
               <div className="hidden sm:flex items-center gap-3 text-[0.75rem] text-footer-foreground/50">
                 <Link to="/privacy-policy" className="hover:text-footer-foreground transition-colors">Privacy</Link>
@@ -907,6 +908,24 @@ export function StorefrontFooter() {
                 <Link to="/shipping-policy" className="hover:text-footer-foreground transition-colors">Shipping</Link>
               </div>
             </div>
+            <a
+              href="https://unflect.in"
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="Made by Unflect — visit unflect.in"
+              className="inline-flex min-h-[44px] items-center gap-1.5 text-[0.68rem] tracking-[0.04em] text-footer-foreground opacity-35 transition-opacity hover:opacity-75 focus-visible:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-footer-foreground md:justify-self-center"
+            >
+              <span>Made by</span>
+              <img
+                src={unflectLogo}
+                alt="Unflect"
+                width={105}
+                height={22}
+                loading="lazy"
+                decoding="async"
+                className="h-[13px] w-auto object-contain brightness-0 invert"
+              />
+            </a>
             <button
               type="button"
               onClick={() =>
@@ -917,7 +936,7 @@ export function StorefrontFooter() {
                     : 'smooth',
                 })
               }
-              className="inline-flex min-h-[44px] items-center gap-2 font-semibold text-footer-foreground/85 transition-colors hover:text-footer-foreground"
+              className="inline-flex min-h-[44px] items-center gap-2 font-semibold text-footer-foreground/85 transition-colors hover:text-footer-foreground md:justify-self-end"
             >
               Back to top
               <span aria-hidden>↑</span>
