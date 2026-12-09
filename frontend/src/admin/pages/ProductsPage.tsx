@@ -77,8 +77,8 @@ export function ProductsPage() {
         search: debouncedSearch.trim() || undefined,
         category: categoryFilter !== 'ALL' ? categoryFilter : undefined,
         status: statusFilter !== 'ALL' ? statusFilter : undefined,
-        includeArchived: true,
-        includeDeleted: true,
+        includeArchived: statusFilter === 'ARCHIVED',
+        includeDeleted: false,
       });
       if (requestId !== fetchRequestRef.current) return;
       hasLoadedOnceRef.current = true;

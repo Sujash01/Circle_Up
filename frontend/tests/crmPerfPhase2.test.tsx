@@ -92,8 +92,8 @@ describe('Phase 2 CRM Performance: ProductsPage Server-Side Pagination & Filters
       expect.objectContaining({
         page: 1,
         limit: 25,
-        includeArchived: true,
-        includeDeleted: true,
+        includeArchived: false,
+        includeDeleted: false,
       }),
     );
     expect(container.textContent).toContain('2 of 52 products displayed');
@@ -121,6 +121,37 @@ describe('Phase 2 CRM Performance: ProductsPage Server-Side Pagination & Filters
       }),
     );
     expect(container.textContent).toContain('Curated Piece 26');
+  });
+
+  it('only includes archived products when the archived status filter is selected', async () => {
+    mocks.getProducts.mockResolvedValue({
+      data: [],
+      meta: { total: 0, page: 1, limit: 25, totalPages: 1, hasNext: false },
+    });
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <ProductsPage />
+        </MemoryRouter>,
+      );
+    });
+
+    const statusFilter = container.querySelector('select');
+    expect(statusFilter).toBeTruthy();
+
+    await act(async () => {
+      statusFilter!.value = 'ARCHIVED';
+      statusFilter!.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+
+    expect(mocks.getProducts).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        status: 'ARCHIVED',
+        includeArchived: true,
+        includeDeleted: false,
+      }),
+    );
   });
 
   it('debounces search, passes category/status server-side, and discards stale responses', async () => {

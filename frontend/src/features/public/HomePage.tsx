@@ -4,8 +4,8 @@ import { Heart } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { storefrontApi, type HomepagePayload } from '@/services/storefrontApi';
 
-import accessoriesWorld from '@/assets/accessories-world.webp';
 import bag1 from '@/assets/bag-1.webp';
+import handbagFeature from '@/assets/handbag-feature.webp';
 import communityRooftopCrew from '@/assets/thriftcrew/community-rooftop-crew.jpg';
 import communityStoreBrowsing from '@/assets/thriftcrew/community-store-browsing.jpg';
 import crumpledPaper from '@/assets/crumpled-paper.webp';
@@ -416,7 +416,7 @@ function WinterSection() {
           style={{ transform: 'translateY(calc(var(--p-winter, 0) * 14px))' }}
           className="rounded-[1.5rem] border border-foreground/20 bg-card/60 p-2 will-change-transform"
         >
-          <div className="grid grid-cols-2 overflow-hidden rounded-[1.1rem] lg:h-[31rem] lg:grid-cols-4">
+          <div className="grid grid-cols-2 grid-rows-2 overflow-hidden rounded-[1.1rem] lg:h-[31rem] lg:grid-cols-4 lg:grid-rows-1">
             {winterLooks.map((look) => (
               <img
                 key={look.alt}
@@ -536,7 +536,7 @@ const worlds: Array<{
 }> = [
     { to: '/rentals', title: 'Rentals', note: 'Request a rental · in-store pickup & return', img: rentalsWorld, alt: 'Model wearing feathered sheer lace top, gold fringed corset, and pinstripe trousers' },
     { to: '/thrifted-treasure', title: 'Small Finds', note: 'One-of-one finds', img: smallFindsWorld, alt: 'Green camo handheld radio resting on an antique folded map over weathered wood' },
-    { to: '/accessories', title: 'Accessories', note: 'Bags, scarves and small things', img: accessoriesWorld, alt: 'Model wearing sunglasses, gold crescent earrings, snake ring, and layered choker' },
+    { to: '/accessories', title: 'Accessories', note: 'Bags, scarves and small things', img: handbagFeature, alt: 'Embellished golden shoulder bag' },
     {
       to: '/events',
       title: 'Social Circle',
@@ -565,13 +565,14 @@ function WorldsSection({ tiles }: { tiles?: Array<{ to: string; title: string; n
     ? tiles.map((t) => {
       // Find matching local asset fallback if available; never override custom uploaded images with worldSocial srcSet
       const local = worlds.find((w) => w.to === t.to);
-      const isDefaultPlaceholder = !t.img || DEFAULT_TILE_PLACEHOLDER_ASSETS.has(t.img);
+      const isAccessoriesTile = t.to === '/accessories';
+      const isDefaultPlaceholder = !t.img || DEFAULT_TILE_PLACEHOLDER_ASSETS.has(t.img) || isAccessoriesTile;
       return {
         to: t.to,
         title: t.title,
         note: t.note,
-        img: isDefaultPlaceholder ? (local?.img || t.img || rtw3) : t.img,
-        alt: t.alt || local?.alt || t.title,
+        img: isAccessoriesTile ? handbagFeature : isDefaultPlaceholder ? (local?.img || t.img || rtw3) : t.img,
+        alt: isAccessoriesTile ? 'Embellished golden shoulder bag' : t.alt || local?.alt || t.title,
         srcSet: isDefaultPlaceholder ? local?.srcSet : undefined,
         sizes: isDefaultPlaceholder ? local?.sizes : undefined,
       };
