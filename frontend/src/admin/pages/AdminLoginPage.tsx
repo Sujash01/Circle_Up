@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import circleUpLogo from '@/assets/circle-up-logo.png';
+import { getDefaultAdminRoute } from '@circleup/shared';
 import { useAdminAuth } from '../context/AdminAuthContext';
 import { useAdminToast } from '../context/AdminToastContext';
 import { ShieldAlert, Lock, Mail, Eye, EyeOff, ArrowRight } from 'lucide-react';
@@ -25,9 +26,9 @@ export function AdminLoginPage() {
     try {
       setIsLoading(true);
       setErrorMsg('');
-      await login({ email, password });
+      const loggedInUser = await login({ email, password });
       showToast('Welcome back to the CircleUp Admin workspace!', 'success');
-      navigate('/admin/overview', { replace: true });
+      navigate(getDefaultAdminRoute(loggedInUser), { replace: true });
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Invalid admin credentials.';
       setErrorMsg(msg);

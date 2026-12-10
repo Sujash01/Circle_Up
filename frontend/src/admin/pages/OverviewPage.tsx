@@ -16,7 +16,8 @@ import {
 } from 'lucide-react';
 
 export function OverviewPage() {
-  const { hasPermission } = useAdminAuth();
+  const { isOwner, hasPermission } = useAdminAuth();
+  const canViewOverview = isOwner || hasPermission('overview:view');
   const [orders, setOrders] = useState<Order[]>([]);
   const [metrics, setMetrics] = useState({
     liveProductsCount: 0,
@@ -29,6 +30,11 @@ export function OverviewPage() {
   const [loadError, setLoadError] = useState('');
 
   const loadOverview = async () => {
+    if (!canViewOverview) {
+      setIsLoading(false);
+      setLoadError('Overview permission is required to view store metrics.');
+      return;
+    }
     try {
       setIsLoading(true);
       setLoadError('');
@@ -37,11 +43,11 @@ export function OverviewPage() {
       setMetrics(overview.metrics);
       setOrders(overview.recentOrders || []);
     } catch {
-      // Fallback gracefully to direct paginated lists if overview endpoint is unavailable
+      // Fallback gracefully to permitted paginated lists if overview endpoint is unavailable
       try {
         const [prodData, orderData] = await Promise.all([
-          adminApi.getProducts({ limit: 48 }),
-          adminApi.getOrders({ limit: 10 }),
+          hasPermission('products:view') ? adminApi.getProducts({ limit: 48 }) : Promise.resolve({ data: [], meta: { total: 0 } }),
+          hasPermission('orders:view') ? adminApi.getOrders({ limit: 10 }) : Promise.resolve({ data: [], meta: { total: 0 } }),
         ]);
         setOrders(orderData.data || []);
         setMetrics({
@@ -189,29 +195,33 @@ export function OverviewPage() {
             <Plus className="size-4" />
             Add Thrifted Product
           </Link></>}
-          <Link
-            to="/admin/collections"
-            className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-[#1e2a1c]/20 bg-white/80 text-[#1e2a1c] text-xs font-semibold hover:bg-white transition-all shadow-xs"
-          >
-            Curate Homepage Rails
-          </Link>
+          {hasPermission('settings:view') && (
+            <Link
+              to="/admin/collections"
+              className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-[#1e2a1c]/20 bg-white/80 text-[#1e2a1c] text-xs font-semibold hover:bg-white transition-all shadow-xs"
+            >
+              Curate Homepage Rails
+            </Link>
+          )}
         </div>
       </div>
 
       {/* Recent Orders Overview Table */}
-      <div className="p-6 rounded-3xl border border-[#1e2a1c]/10 bg-white/70 shadow-xs space-y-4">
+      {canViewOverview && <div className="p-6 rounded-3xl border border-[#1e2a1c]/10 bg-white/70 shadow-xs space-y-4">
         <div className="flex items-center justify-between">
           <div className="space-y-0.5">
             <h2 className="font-serif text-lg font-bold text-[#1e2a1c]">Recent Customer Orders</h2>
             <p className="text-xs text-[#1e2a1c]/70">Latest thrift parcel enquiries and checkouts.</p>
           </div>
-          <Link
-            to="/admin/orders"
-            className="flex items-center gap-1 text-xs font-semibold text-[#8b5a3e] hover:text-[#1e2a1c] transition-colors"
-          >
-            <span>View All Orders</span>
-            <ArrowRight className="size-3.5" />
-          </Link>
+          {hasPermission('orders:view') && (
+            <Link
+              to="/admin/orders"
+              className="flex items-center gap-1 text-xs font-semibold text-[#8b5a3e] hover:text-[#1e2a1c] transition-colors"
+            >
+              <span>View All Orders</span>
+              <ArrowRight className="size-3.5" />
+            </Link>
+          )}
         </div>
 
         {orders.length === 0 ? (
@@ -270,7 +280,7 @@ export function OverviewPage() {
             </table>
           </div>
         )}
-      </div>
+      </div>}
     </div>
   );
 }

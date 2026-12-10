@@ -145,9 +145,21 @@ describe('Order & Admin Security Remediation Suite', () => {
     email: 'staff@circleuponline.com',
     name: 'Store Staff',
     role: 'staff',
+    permissions: ['orders:view'],
     csrfToken: 'staff-csrf-token-5678',
     expiresAt: Date.now() + 3600000,
     sessionId: 'fixture-staff-session',
+  });
+
+  const restrictedStaffSessionToken = signSessionToken({
+    userId: 'staff-02',
+    email: 'catalog-only@circleuponline.com',
+    name: 'Catalog Staff',
+    role: 'staff',
+    permissions: ['products:view'],
+    csrfToken: 'restricted-staff-csrf-1234',
+    expiresAt: Date.now() + 3600000,
+    sessionId: 'fixture-restricted-staff-session',
   });
 
   // 1. Order Endpoint Protection
@@ -285,6 +297,13 @@ describe('Order & Admin Security Remediation Suite', () => {
 
       expect(res.status).toBe(200);
       expect(res.body.data.orderNumber).toBe(orderNumberA);
+
+      const deniedRes = await request(app)
+        .get(`/api/v1/orders/${orderNumberA}`)
+        .set('Authorization', `Bearer ${restrictedStaffSessionToken}`);
+
+      expect(deniedRes.status).toBe(403);
+      expect(deniedRes.body.error.code).toBe('FORBIDDEN_ORDER_ACCESS');
     });
   });
 

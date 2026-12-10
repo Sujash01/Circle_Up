@@ -1,5 +1,6 @@
 import type { Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
+import { hasPermission } from '@circleup/shared';
 import { orderService } from './order.service.js';
 import { marketingService } from '../../services/marketing.service.js';
 import { sendCreated, sendSuccess } from '../../utils/apiResponse.js';
@@ -71,8 +72,8 @@ export const orderController = {
         guestAccessExpiresAt?: Date | null;
       };
 
-      // 1. Legitimate admin access: allow if caller has valid admin session
-      if (req.adminUser) {
+      // 1. Legitimate admin access: require owner or explicit orders:view permission
+      if (req.adminUser && (req.adminUser.role === 'owner' || hasPermission(req.adminUser, 'orders:view'))) {
         return sendSuccess(res, withoutGuestCredential(orderRecord));
       }
 

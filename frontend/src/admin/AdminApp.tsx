@@ -1,5 +1,6 @@
 import React, { Suspense, lazy } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
+import { getDefaultAdminRoute } from '@circleup/shared';
 import { AdminAuthProvider, useAdminAuth } from './context/AdminAuthContext';
 import { AdminToastProvider } from './context/AdminToastContext';
 import { AdminLayout } from './components/AdminLayout';
@@ -24,6 +25,11 @@ const AccountPage = lazy(() => import('./pages/AccountPage'));
 const InquiriesPage = lazy(() => import('./pages/InquiriesPage'));
 const TeamManagementPage = lazy(() => import('./pages/TeamManagementPage'));
 
+function DefaultAdminRedirect() {
+  const { user } = useAdminAuth();
+  return <Navigate to={getDefaultAdminRoute(user)} replace />;
+}
+
 function RequirePermission({
   permission,
   ownerOnly = false,
@@ -33,12 +39,12 @@ function RequirePermission({
   ownerOnly?: boolean;
   children: React.ReactElement;
 }) {
-  const { isOwner, hasPermission } = useAdminAuth();
+  const { user, isOwner, hasPermission } = useAdminAuth();
   if (ownerOnly && !isOwner) {
-    return <Navigate to="/admin/overview" replace />;
+    return <Navigate to={getDefaultAdminRoute(user)} replace />;
   }
   if (permission && !isOwner && !hasPermission(permission)) {
-    return <Navigate to="/admin/account" replace />;
+    return <Navigate to={getDefaultAdminRoute(user)} replace />;
   }
   return children;
 }
@@ -71,7 +77,7 @@ function ProtectedAdminRoutes() {
         }
       >
         <Routes>
-          <Route index element={<Navigate to="/admin/overview" replace />} />
+          <Route index element={<DefaultAdminRedirect />} />
           <Route path="overview" element={<RequirePermission permission="overview:view"><OverviewPage /></RequirePermission>} />
           <Route path="products" element={<RequirePermission permission="products:view"><ProductsPage /></RequirePermission>} />
           <Route path="products/new" element={<Navigate to="/admin/products" replace />} />
@@ -79,7 +85,7 @@ function ProtectedAdminRoutes() {
           <Route path="products/new/thrifted" element={<RequirePermission permission="products:create"><ProductFormPage key="thrifted" creationKind="thrifted" /></RequirePermission>} />
           <Route path="products/:id/edit" element={<RequirePermission permission="products:edit"><ProductFormPage /></RequirePermission>} />
           <Route path="products/edit/:id" element={<RequirePermission permission="products:edit"><ProductFormPage /></RequirePermission>} />
-          <Route path="collections" element={<RequirePermission permission="products:view"><CollectionsPage /></RequirePermission>} />
+          <Route path="collections" element={<RequirePermission permission="settings:view"><CollectionsPage /></RequirePermission>} />
           <Route path="drops" element={<RequirePermission permission="products:view"><DropsPage /></RequirePermission>} />
           <Route path="orders" element={<RequirePermission permission="orders:view"><OrdersPage /></RequirePermission>} />
           <Route path="payments" element={<RequirePermission ownerOnly><PaymentsPage /></RequirePermission>} />
@@ -92,7 +98,7 @@ function ProtectedAdminRoutes() {
           <Route path="team" element={<RequirePermission ownerOnly><TeamManagementPage /></RequirePermission>} />
           <Route path="inquiries" element={<RequirePermission permission="inquiries:view"><InquiriesPage /></RequirePermission>} />
           <Route path="account" element={<AccountPage />} />
-          <Route path="*" element={<Navigate to="/admin/overview" replace />} />
+          <Route path="*" element={<DefaultAdminRedirect />} />
         </Routes>
       </Suspense>
     </AdminLayout>

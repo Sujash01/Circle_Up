@@ -303,27 +303,33 @@ export function ProductsPage() {
             {selectedIds.length} item(s) selected
           </span>
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => handleBulkAction('publish')}
-              className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold"
-            >
-              Publish
-            </button>
-            <button
-              type="button"
-              onClick={() => handleBulkAction('unpublish')}
-              className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold"
-            >
-              Unpublish
-            </button>
-            <button
-              type="button"
-              onClick={() => handleBulkAction('archive')}
-              className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold"
-            >
-              Archive
-            </button>
+            {hasPermission('products:edit') && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => handleBulkAction('publish')}
+                  className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold"
+                >
+                  Publish
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleBulkAction('unpublish')}
+                  className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold"
+                >
+                  Unpublish
+                </button>
+              </>
+            )}
+            {hasPermission('products:archive') && (
+              <button
+                type="button"
+                onClick={() => handleBulkAction('archive')}
+                className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold"
+              >
+                Archive
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setSelectedIds([])}

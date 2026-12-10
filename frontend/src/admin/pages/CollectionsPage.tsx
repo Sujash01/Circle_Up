@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Layers, Sparkles, Image as ImageIcon, Save, Check, RefreshCw, Upload, RotateCcw } from 'lucide-react';
 import { adminApi } from '../services/adminApi';
+import { useAdminAuth } from '../context/AdminAuthContext';
 import { useAdminToast } from '../context/AdminToastContext';
 import { AdminCardSkeleton } from '../components/AdminSkeleton';
 import type { Product } from '@circleup/shared';
@@ -57,6 +58,10 @@ function cleanupUnusedTileImages(urls: string[], activeUrls: Set<string>) {
 }
 
 export default function CollectionsPage() {
+  const { isOwner, hasPermission } = useAdminAuth();
+  const canEditTiles = isOwner || hasPermission('settings:manage');
+  const canViewProducts = isOwner || hasPermission('products:view');
+  const canEditProducts = isOwner || hasPermission('products:edit');
   const { showToast } = useAdminToast();
   const [loading, setLoading] = useState(true);
   const [productsLoaded, setProductsLoaded] = useState(false);
@@ -107,12 +112,13 @@ export default function CollectionsPage() {
   }, [fetchSettingsOnly]);
 
   useEffect(() => {
-    if ((activeTab === 'chest' || activeTab === 'rails') && !productsLoaded) {
+    if (canViewProducts && (activeTab === 'chest' || activeTab === 'rails') && !productsLoaded) {
       void fetchProductsForCollections();
     }
-  }, [activeTab, productsLoaded, fetchProductsForCollections]);
+  }, [canViewProducts, activeTab, productsLoaded, fetchProductsForCollections]);
 
   const handleTileChange = (index: number, field: keyof CategoryTile, val: string) => {
+    if (!canEditTiles) return;
     setTiles((prev) => {
       const updated = [...prev];
       const cur = updated[index] || DEFAULT_TILES[index] || { to: '/', title: '', note: '', img: '', alt: '' };
@@ -122,7 +128,7 @@ export default function CollectionsPage() {
   };
 
   const handleTileImageUpload = async (index: number, file: File | undefined) => {
-    if (!file || uploadingTiles[index] || savingTiles) return;
+    if (!canEditTiles || !file || uploadingTiles[index] || savingTiles) return;
     if (!ACCEPTED_TILE_IMAGE_TYPES.has(file.type.toLowerCase())) {
       const message = 'Please upload a JPEG, PNG, WebP, or AVIF image.';
       setTileUploadErrors((prev) => ({ ...prev, [index]: message }));
@@ -157,6 +163,7 @@ export default function CollectionsPage() {
   };
 
   const handleResetTileImage = (index: number) => {
+    if (!canEditTiles) return;
     const fallback = DEFAULT_TILES[index];
     if (!fallback) return;
     setTileUploadErrors((prev) => ({ ...prev, [index]: '' }));
@@ -166,7 +173,7 @@ export default function CollectionsPage() {
   const anyTileUploading = Object.values(uploadingTiles).some(Boolean);
 
   const handleSaveTiles = async () => {
-    if (anyTileUploading) return;
+    if (!canEditTiles || anyTileUploading) return;
     setSavingTiles(true);
     try {
       await adminApi.updateSettings({ categoryTiles: tiles });
@@ -184,6 +191,10 @@ export default function CollectionsPage() {
   };
 
   const toggleChestPick = async (prod: Product) => {
+    if (!canEditProducts) {
+      showToast('error', 'Product editing permission is required to modify chest picks.');
+      return;
+    }
     const nextStatus = !prod.chestPick;
     if (nextStatus && chestPicks.length >= 6) {
       showToast('error', 'Maximum 6 chest picks allowed for the 3D Hero. Please unpick one first.');
@@ -239,7 +250,7 @@ export default function CollectionsPage() {
         <button
           onClick={() => {
             void fetchSettingsOnly();
-            if (activeTab !== 'tiles' || productsLoaded) {
+            if (canViewProducts && (activeTab !== 'tiles' || productsLoaded)) {
               void fetchProductsForCollections();
             }
           }}
@@ -264,48 +275,56 @@ export default function CollectionsPage() {
           <Layers className="size-4" />
           4 Homepage Tiles
         </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab('chest')}
-          className={`pb-3 px-3 text-xs sm:text-sm font-bold border-b-2 transition-colors flex items-center gap-1.5 ${
-            activeTab === 'chest'
-              ? 'border-primary text-primary'
-              : 'border-transparent text-cocoa/60 hover:text-cocoa'
-          }`}
-        >
-          <Sparkles className="size-4" />
-          Chest Picks ({chestPicks.length}/6)
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab('rails')}
-          className={`pb-3 px-3 text-xs sm:text-sm font-bold border-b-2 transition-colors flex items-center gap-1.5 ${
-            activeTab === 'rails'
-              ? 'border-primary text-primary'
-              : 'border-transparent text-cocoa/60 hover:text-cocoa'
-          }`}
-        >
-          <ImageIcon className="size-4" />
-          Collection Rails
-        </button>
+        {canViewProducts && (
+          <>
+            <button
+              type="button"
+              onClick={() => setActiveTab('chest')}
+              className={`pb-3 px-3 text-xs sm:text-sm font-bold border-b-2 transition-colors flex items-center gap-1.5 ${
+                activeTab === 'chest'
+                  ? 'border-primary text-primary'
+                  : 'border-transparent text-cocoa/60 hover:text-cocoa'
+              }`}
+            >
+              <Sparkles className="size-4" />
+              Chest Picks ({chestPicks.length}/6)
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('rails')}
+              className={`pb-3 px-3 text-xs sm:text-sm font-bold border-b-2 transition-colors flex items-center gap-1.5 ${
+                activeTab === 'rails'
+                  ? 'border-primary text-primary'
+                  : 'border-transparent text-cocoa/60 hover:text-cocoa'
+              }`}
+            >
+              <ImageIcon className="size-4" />
+              Collection Rails
+            </button>
+          </>
+        )}
       </div>
 
       {/* Tab 1: 4 Homepage Tiles */}
       {activeTab === 'tiles' && (
         <div className="space-y-6">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-xs text-cocoa/70">
-              These 4 editorial tiles define the entry points on the homepage grid.
+              {canEditTiles
+                ? 'These 4 editorial tiles define the entry points on the homepage grid.'
+                : 'View-only mode. The Manage Site Settings permission is required to edit homepage tiles.'}
             </p>
-            <button
-              type="button"
-              onClick={handleSaveTiles}
-              disabled={savingTiles || anyTileUploading}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-bold text-primary-foreground shadow-xs hover:bg-forest-deep transition-colors disabled:opacity-50"
-            >
-              <Save className="size-4" />
-              {savingTiles ? 'Saving...' : anyTileUploading ? 'Uploading...' : 'Save All Tiles'}
-            </button>
+            {canEditTiles && (
+              <button
+                type="button"
+                onClick={handleSaveTiles}
+                disabled={savingTiles || anyTileUploading}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-bold text-primary-foreground shadow-xs hover:bg-forest-deep transition-colors disabled:opacity-50"
+              >
+                <Save className="size-4" />
+                {savingTiles ? 'Saving...' : anyTileUploading ? 'Uploading...' : 'Save All Tiles'}
+              </button>
+            )}
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
@@ -326,9 +345,10 @@ export default function CollectionsPage() {
                     <label className="block text-xs font-semibold text-cocoa mb-1">Title</label>
                     <input
                       type="text"
+                      disabled={!canEditTiles}
                       value={tile.title}
                       onChange={(e) => handleTileChange(idx, 'title', e.target.value)}
-                      className="w-full rounded-md border border-border bg-background px-3 py-1.5 text-xs text-cocoa focus:border-primary focus:outline-none"
+                      className="w-full rounded-md border border-border bg-background px-3 py-1.5 text-xs text-cocoa focus:border-primary focus:outline-none disabled:opacity-60"
                     />
                   </div>
 
@@ -338,9 +358,10 @@ export default function CollectionsPage() {
                     </label>
                     <input
                       type="text"
+                      disabled={!canEditTiles}
                       value={tile.note}
                       onChange={(e) => handleTileChange(idx, 'note', e.target.value)}
-                      className="w-full rounded-md border border-border bg-background px-3 py-1.5 text-xs text-cocoa focus:border-primary focus:outline-none"
+                      className="w-full rounded-md border border-border bg-background px-3 py-1.5 text-xs text-cocoa focus:border-primary focus:outline-none disabled:opacity-60"
                     />
                   </div>
 
@@ -350,9 +371,10 @@ export default function CollectionsPage() {
                     </label>
                     <input
                       type="text"
+                      disabled={!canEditTiles}
                       value={tile.to}
                       onChange={(e) => handleTileChange(idx, 'to', e.target.value)}
-                      className="w-full rounded-md border border-border bg-background px-3 py-1.5 text-xs text-cocoa focus:border-primary focus:outline-none"
+                      className="w-full rounded-md border border-border bg-background px-3 py-1.5 text-xs text-cocoa focus:border-primary focus:outline-none disabled:opacity-60"
                     />
                   </div>
 
@@ -361,38 +383,40 @@ export default function CollectionsPage() {
                       <label htmlFor={`tile-img-url-${idx}`} className="block text-xs font-semibold text-cocoa">
                         Category Image
                       </label>
-                      <div className="flex items-center gap-2">
-                        <label
-                          htmlFor={`tile-img-upload-${idx}`}
-                          className={`inline-flex items-center gap-1 rounded-md border border-primary/30 bg-primary/10 px-2.5 py-1 text-[0.7rem] font-semibold text-primary hover:bg-primary/15 cursor-pointer transition-colors ${uploadingTiles[idx] ? 'opacity-60 pointer-events-none' : ''}`}
-                        >
-                          <Upload className="size-3" />
-                          <span>{uploadingTiles[idx] ? 'Uploading...' : tile.img ? 'Replace Image' : 'Upload Image'}</span>
-                        </label>
-                        <input
-                          id={`tile-img-upload-${idx}`}
-                          type="file"
-                          accept="image/jpeg,image/png,image/webp,image/avif"
-                          disabled={Boolean(uploadingTiles[idx]) || savingTiles}
-                          onChange={(e) => {
-                            const file = e.target.files?.[0];
-                            e.currentTarget.value = '';
-                            void handleTileImageUpload(idx, file);
-                          }}
-                          className="sr-only"
-                        />
-                        {DEFAULT_TILES[idx] && tile.img !== DEFAULT_TILES[idx]?.img && (
-                          <button
-                            type="button"
-                            onClick={() => handleResetTileImage(idx)}
-                            disabled={Boolean(uploadingTiles[idx]) || savingTiles}
-                            className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-[0.7rem] font-medium text-cocoa/75 hover:bg-muted/30 transition-colors"
+                      {canEditTiles && (
+                        <div className="flex items-center gap-2">
+                          <label
+                            htmlFor={`tile-img-upload-${idx}`}
+                            className={`inline-flex items-center gap-1 rounded-md border border-primary/30 bg-primary/10 px-2.5 py-1 text-[0.7rem] font-semibold text-primary hover:bg-primary/15 cursor-pointer transition-colors ${uploadingTiles[idx] ? 'opacity-60 pointer-events-none' : ''}`}
                           >
-                            <RotateCcw className="size-3" />
-                            <span>Reset</span>
-                          </button>
-                        )}
-                      </div>
+                            <Upload className="size-3" />
+                            <span>{uploadingTiles[idx] ? 'Uploading...' : tile.img ? 'Replace Image' : 'Upload Image'}</span>
+                          </label>
+                          <input
+                            id={`tile-img-upload-${idx}`}
+                            type="file"
+                            accept="image/jpeg,image/png,image/webp,image/avif"
+                            disabled={Boolean(uploadingTiles[idx]) || savingTiles}
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              e.currentTarget.value = '';
+                              void handleTileImageUpload(idx, file);
+                            }}
+                            className="sr-only"
+                          />
+                          {DEFAULT_TILES[idx] && tile.img !== DEFAULT_TILES[idx]?.img && (
+                            <button
+                              type="button"
+                              onClick={() => handleResetTileImage(idx)}
+                              disabled={Boolean(uploadingTiles[idx]) || savingTiles}
+                              className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-[0.7rem] font-medium text-cocoa/75 hover:bg-muted/30 transition-colors"
+                            >
+                              <RotateCcw className="size-3" />
+                              <span>Reset</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
 
                     <div className="flex items-start gap-3">
@@ -419,14 +443,17 @@ export default function CollectionsPage() {
                         <input
                           id={`tile-img-url-${idx}`}
                           type="text"
+                          disabled={!canEditTiles}
                           value={tile.img}
                           onChange={(e) => handleTileChange(idx, 'img', e.target.value)}
                           placeholder="Uploaded image URL or /assets/..."
-                          className="w-full rounded-md border border-border bg-background px-3 py-1.5 text-xs text-cocoa focus:border-primary focus:outline-none"
+                          className="w-full rounded-md border border-border bg-background px-3 py-1.5 text-xs text-cocoa focus:border-primary focus:outline-none disabled:opacity-60"
                         />
-                        <p className="text-[0.68rem] text-cocoa/60">
-                          Upload JPG, PNG, WebP, or AVIF (max 10 MB) or paste an image URL, then click Save All Tiles.
-                        </p>
+                        {canEditTiles && (
+                          <p className="text-[0.68rem] text-cocoa/60">
+                            Upload JPG, PNG, WebP, or AVIF (max 10 MB) or paste an image URL, then click Save All Tiles.
+                          </p>
+                        )}
                         {tileUploadErrors[idx] && (
                           <p role="alert" className="text-[0.7rem] font-medium text-red-700">
                             {tileUploadErrors[idx]}
@@ -442,9 +469,10 @@ export default function CollectionsPage() {
                     </label>
                     <input
                       type="text"
+                      disabled={!canEditTiles}
                       value={tile.alt}
                       onChange={(e) => handleTileChange(idx, 'alt', e.target.value)}
-                      className="w-full rounded-md border border-border bg-background px-3 py-1.5 text-xs text-cocoa focus:border-primary focus:outline-none"
+                      className="w-full rounded-md border border-border bg-background px-3 py-1.5 text-xs text-cocoa focus:border-primary focus:outline-none disabled:opacity-60"
                     />
                   </div>
                 </div>

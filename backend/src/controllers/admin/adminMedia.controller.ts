@@ -27,6 +27,15 @@ export const adminMediaController = {
         (!req.adminUser || !hasPermission(req.adminUser, 'rentals_events:manage'))) {
         throw new ForbiddenError('Event management permission is required.', 'FORBIDDEN_PERMISSION');
       }
+      if (!eventUpload && req.adminUser?.role !== 'owner') {
+        const canEditProducts = Boolean(
+          req.adminUser && (hasPermission(req.adminUser, 'products:create') || hasPermission(req.adminUser, 'products:edit')),
+        );
+        const canEditGeneral = collection === 'general' && Boolean(req.adminUser && hasPermission(req.adminUser, 'settings:manage'));
+        if (!canEditProducts && !canEditGeneral) {
+          throw new ForbiddenError('Product or collection media permission is required.', 'FORBIDDEN_PERMISSION');
+        }
+      }
 
       const results: UploadedImageVariants[] = [];
       try {
@@ -56,8 +65,19 @@ export const adminMediaController = {
   async delete(req: Request, res: Response, next: NextFunction, eventMedia = false) {
     try {
       const { url } = deleteSchema.parse(req.body);
+      const canManageProducts = req.adminUser?.role === 'owner' || Boolean(
+        req.adminUser && (
+          hasPermission(req.adminUser, 'products:create') ||
+          hasPermission(req.adminUser, 'products:edit') ||
+          hasPermission(req.adminUser, 'products:delete')
+        ),
+      );
       const collections = eventMedia ? ['events'] as const
-        : req.adminUser?.role === 'owner' ? undefined : ['products', 'rentals', 'general'] as const;
+        : req.adminUser?.role === 'owner'
+          ? undefined
+          : canManageProducts
+            ? ['products', 'rentals', 'general'] as const
+            : ['general'] as const;
       const result = await storageService.deleteImage(url, collections);
       return sendSuccess(res, result, { message: 'Image deleted successfully.' });
     } catch (error) {

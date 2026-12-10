@@ -77,7 +77,7 @@ adminRouter.post(
   verifyAdminCsrf,
   adminProductController.duplicate,
 );
-adminRouter.post('/products/bulk', requireAdminAuth('products:edit'), verifyAdminCsrf, adminProductController.bulk);
+adminRouter.post('/products/bulk', requireAdminAuth(['products:edit', 'products:archive']), verifyAdminCsrf, adminProductController.bulk);
 adminRouter.delete(
   '/products/:id',
   requireAdminAuth('products:archive'),
@@ -187,15 +187,21 @@ adminRouter.patch('/customers/:id', requireAdminAuth('customers:manage'), verify
 // === MEDIA UPLOAD ===
 adminRouter.post(
   '/media/upload',
-  requireAdminAuth(['products:create', 'products:edit']),
+  requireAdminAuth(['products:create', 'products:edit', 'settings:manage']),
   verifyAdminCsrf,
   upload.any(),
   adminMediaController.upload,
 );
-adminRouter.delete('/media', requireAdminAuth(['products:create', 'products:edit', 'products:delete']), verifyAdminCsrf, adminMediaController.delete);
+adminRouter.delete('/media', requireAdminAuth(['products:create', 'products:edit', 'products:delete', 'settings:manage']), verifyAdminCsrf, adminMediaController.delete);
 
-// === SITE SETTINGS (OWNER ONLY FOR MUTATION) ===
+// === SITE SETTINGS (OWNER ONLY FOR SENSITIVE SETTINGS; SETTINGS:MANAGE FOR CATEGORY TILES) ===
 adminRouter.get('/settings', requireAdminAuth('settings:view'), adminSettingsController.getSettings);
+adminRouter.put(
+  '/settings/category-tiles',
+  requireAdminAuth('settings:manage'),
+  verifyAdminCsrf,
+  adminSettingsController.updateCategoryTiles,
+);
 adminRouter.put(
   '/settings',
   requireAdminAuth('owner'),

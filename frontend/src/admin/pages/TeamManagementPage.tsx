@@ -78,7 +78,7 @@ const EMPTY_FORM: FormState = {
   password: '',
   role: 'staff',
   isActive: true,
-  permissions: ['overview:view', 'products:view', 'orders:view'],
+  permissions: ['products:view'],
 };
 
 export default function TeamManagementPage() {
@@ -112,7 +112,7 @@ export default function TeamManagementPage() {
   const handleOpenCreate = () => {
     setFormData({
       ...EMPTY_FORM,
-      permissions: ['overview:view', 'products:view', 'orders:view'],
+      permissions: ['products:view'],
     });
     setModalOpen(true);
   };
@@ -175,7 +175,6 @@ export default function TeamManagementPage() {
     setFormData((prev) => ({
       ...prev,
       permissions: [
-        'overview:view',
         'products:view',
         'products:create',
         'products:edit',

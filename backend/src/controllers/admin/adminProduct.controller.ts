@@ -13,13 +13,14 @@ import {
   PUBLIC_STOREFRONT_CATEGORY_SLUGS,
   isBrandNewProduct,
   normalizeProductCategories,
+  hasPermission,
   type ProductListQuery,
 } from '@circleup/shared';
 import { adminProductService } from '../../services/adminProduct.service.js';
 import { auditService } from '../../services/audit.service.js';
 import { sendCreated, sendSuccess } from '../../utils/apiResponse.js';
 import { invalidateHomepageCache } from '../../services/homepage.service.js';
-import { BadRequestError } from '../../errors/AppError.js';
+import { BadRequestError, ForbiddenError } from '../../errors/AppError.js';
 
 const ALLOWED_PRODUCT_CATEGORIES = new Set<string>([
   ...PUBLIC_STOREFRONT_CATEGORY_SLUGS,
@@ -260,6 +261,14 @@ export const adminProductController = {
   async bulk(req: Request, res: Response, next: NextFunction) {
     try {
       const { action, ids, payload } = parseOrThrow(adminProductBulkSchema, req.body, 'Invalid bulk product action payload.');
+      const requiredPermission =
+        action === 'archive' || action === 'delete' ? 'products:archive' : 'products:edit';
+      if (req.adminUser?.role !== 'owner' && !hasPermission(req.adminUser, requiredPermission)) {
+        throw new ForbiddenError(
+          `Permission denied: missing "${requiredPermission}" permission.`,
+          'FORBIDDEN_PERMISSION',
+        );
+      }
       const result = await adminProductService.bulkAction(action, ids, payload);
       await auditService.record({
         actor: req.adminUser,

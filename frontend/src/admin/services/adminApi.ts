@@ -665,7 +665,12 @@ export const adminApi = {
 
   async updateSettings(data: SiteSettingsUpdate) {
     try {
-      const res = await adminClient.put<{ data: SiteSettings }>('/settings', data);
+      const isCategoryTilesOnly =
+        Object.keys(data).length === 1 && Array.isArray(data.categoryTiles);
+      const res = await adminClient.put<{ data: SiteSettings }>(
+        isCategoryTilesOnly ? '/settings/category-tiles' : '/settings',
+        isCategoryTilesOnly ? { categoryTiles: data.categoryTiles } : data,
+      );
       clearStorefrontCache();
       if (typeof window !== 'undefined') localStorage.removeItem(SETTINGS_OVERRIDES_KEY);
       return res.data.data;

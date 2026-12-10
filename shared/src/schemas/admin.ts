@@ -81,6 +81,32 @@ export function hasPermission(
   return false;
 }
 
+export const ADMIN_MODULE_LANDING_ORDER: ReadonlyArray<{ path: string; permission: GranularAdminPermission }> = [
+  { path: '/admin/overview', permission: 'overview:view' },
+  { path: '/admin/products', permission: 'products:view' },
+  { path: '/admin/orders', permission: 'orders:view' },
+  { path: '/admin/customers', permission: 'customers:view' },
+  { path: '/admin/inquiries', permission: 'inquiries:view' },
+  { path: '/admin/rentals-events', permission: 'rentals_events:view' },
+  { path: '/admin/coupons', permission: 'coupons:view' },
+  { path: '/admin/collections', permission: 'settings:view' },
+  { path: '/admin/settings', permission: 'settings:view' },
+  { path: '/admin/activity', permission: 'activity:view' },
+];
+
+export function getDefaultAdminRoute(
+  user: { role?: string; permissions?: string[] } | null | undefined,
+): string {
+  if (!user) return '/admin/login';
+  if (user.role === 'owner') return '/admin/overview';
+  const firstPermitted = ADMIN_MODULE_LANDING_ORDER.find((entry) =>
+    hasPermission(user, entry.permission),
+  );
+  return firstPermitted ? firstPermitted.path : '/admin/account';
+}
+
+export const granularAdminPermissionSchema = z.enum(ALL_ADMIN_PERMISSIONS);
+
 export const adminUserSchema = z.object({
   id: z.string(),
   email: z.string().email(),
@@ -105,7 +131,7 @@ export const adminCreateSchema = z.object({
   password: z.string().min(8, 'Password must be at least 8 characters'),
   name: z.string().min(2),
   role: adminRoleSchema.default('staff'),
-  permissions: z.array(z.string()).optional(),
+  permissions: z.array(granularAdminPermissionSchema).transform((list) => Array.from(new Set(list))).optional(),
 });
 export type AdminCreatePayload = z.infer<typeof adminCreateSchema>;
 
@@ -115,6 +141,6 @@ export const adminUpdateUserSchema = z.object({
   role: adminRoleSchema.optional(),
   isActive: z.boolean().optional(),
   password: z.string().min(8).optional(),
-  permissions: z.array(z.string()).optional(),
+  permissions: z.array(granularAdminPermissionSchema).transform((list) => Array.from(new Set(list))).optional(),
 });
 export type AdminUpdateUserPayload = z.infer<typeof adminUpdateUserSchema>;

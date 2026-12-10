@@ -12,7 +12,7 @@ productRouter.get('/', noStoreCache, productController.list);
 productRouter.post('/seed', requireAdminAuth('owner'), verifyAdminCsrf, productController.seed);
 
 // Create a new thrift item (with serialNumber, name, price, stock, images, sizes, etc.)
-productRouter.post('/', requireAdminAuth(), verifyAdminCsrf, productController.create);
+productRouter.post('/', requireAdminAuth('products:create'), verifyAdminCsrf, productController.create);
 
 // Get related products by identifier
 productRouter.get('/:identifier/related', noStoreCache, productController.getRelated);
@@ -21,8 +21,8 @@ productRouter.get('/:identifier/related', noStoreCache, productController.getRel
 productRouter.get('/:identifier', noStoreCache, productController.getOne);
 
 // Update product by serialNumber
-productRouter.put('/:serialNumber', requireAdminAuth(), verifyAdminCsrf, productController.update);
+productRouter.put('/:serialNumber', requireAdminAuth('products:edit'), verifyAdminCsrf, productController.update);
 
 // Archive product by serialNumber
-productRouter.delete('/:serialNumber', requireAdminAuth(), verifyAdminCsrf, productController.delete);
+productRouter.delete('/:serialNumber', requireAdminAuth('products:archive'), verifyAdminCsrf, productController.delete);
 

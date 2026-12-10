@@ -2,7 +2,7 @@ import type { Request, Response, NextFunction } from 'express';
 import { adminAuthService, IDLE_TIMEOUT_MS, SESSION_TTL_MS } from '../../services/adminAuth.service.js';
 import { auditService } from '../../services/audit.service.js';
 import { sendCreated, sendSuccess } from '../../utils/apiResponse.js';
-import { adminLoginSchema } from '@circleup/shared';
+import { adminLoginSchema, granularAdminPermissionSchema } from '@circleup/shared';
 import { z } from 'zod';
 
 const adminCreateSchema = z.object({
@@ -10,7 +10,7 @@ const adminCreateSchema = z.object({
   name: z.string().trim().min(1).max(120),
   password: z.string().min(8).max(256),
   role: z.enum(['owner', 'staff']).default('staff'),
-  permissions: z.array(z.string()).optional(),
+  permissions: z.array(granularAdminPermissionSchema).transform((vals) => Array.from(new Set(vals))).optional(),
 }).strict();
 const adminUpdateSchema = z.object({
   email: z.string().email().max(254).optional(),
@@ -18,7 +18,7 @@ const adminUpdateSchema = z.object({
   role: z.enum(['owner', 'staff']).optional(),
   isActive: z.boolean().optional(),
   password: z.string().min(8).max(256).optional(),
-  permissions: z.array(z.string()).optional(),
+  permissions: z.array(granularAdminPermissionSchema).transform((vals) => Array.from(new Set(vals))).optional(),
 }).strict().refine((value) => Object.keys(value).length > 0, 'At least one field is required.');
 const passwordChangeSchema = z.object({ currentPassword: z.string().min(1).max(256), newPassword: z.string().min(8).max(256) }).strict();
 
@@ -163,7 +163,14 @@ export const adminAuthController = {
       const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
       const input = adminUpdateSchema.parse(req.body);
       const updated = await adminAuthService.updateAdminUser(id, req.adminUser!.userId, input);
-      const safeDiff = { email: input.email, name: input.name, role: input.role, isActive: input.isActive, permissions: input.permissions };
+      const safeDiff = {
+        email: input.email,
+        name: input.name,
+        role: input.role,
+        isActive: input.isActive,
+        permissions: input.permissions,
+        ...(input.password ? { passwordReset: true } : {}),
+      };
       await auditService.record({ actor: req.adminUser, action: 'ADMIN_USER_UPDATE', entity: 'AdminUser', entityId: updated.id, diff: safeDiff, req });
       return sendSuccess(res, updated);
     } catch (error) { next(error); }

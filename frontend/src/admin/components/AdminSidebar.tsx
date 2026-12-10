@@ -1,4 +1,5 @@
 import { Link, useLocation } from 'react-router-dom';
+import { getDefaultAdminRoute } from '@circleup/shared';
 import circleUpLogo from '@/assets/circle-up-logo.png';
 import { useAdminAuth } from '../context/AdminAuthContext';
 import {
@@ -26,7 +27,7 @@ export function AdminSidebar() {
   const allNavItems = [
     { label: 'Overview', to: '/admin/overview', icon: LayoutDashboard, exact: true, permission: 'overview:view' },
     { label: 'Products', to: '/admin/products', icon: Package, permission: 'products:view' },
-    { label: 'Collections', to: '/admin/collections', icon: Layers, permission: 'products:view' },
+    { label: 'Collections', to: '/admin/collections', icon: Layers, permission: 'settings:view' },
     { label: 'Drops', to: '/admin/drops', icon: CalendarClock, permission: 'products:view' },
     { label: 'Orders', to: '/admin/orders', icon: ShoppingBag, permission: 'orders:view' },
     ...(isOwner
@@ -59,7 +60,7 @@ export function AdminSidebar() {
     >
       {/* Brand Cluster */}
       <div className="p-6 border-b border-[#1e2a1c]/10 flex items-center justify-between">
-        <Link to="/admin/overview" className="flex items-center gap-2.5">
+        <Link to={getDefaultAdminRoute(user)} className="flex items-center gap-2.5">
           <img src={circleUpLogo} alt="CircleUp" className="h-8 w-auto object-contain" />
           <div>
             <span className="font-serif text-xl font-bold tracking-tight text-[#1e2a1c] block leading-none">CircleUp</span>

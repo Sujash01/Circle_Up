@@ -22,7 +22,7 @@ interface AdminAuthContextValue {
   sessionExpired: boolean;
   sessionWarningRemainingMs: number | null;
   hasPermission: (permission: string) => boolean;
-  login: (credentials: { email: string; password: string }) => Promise<void>;
+  login: (credentials: { email: string; password: string }) => Promise<AdminUser>;
   logout: () => Promise<void>;
   checkSession: () => Promise<void>;
   renewSession: () => Promise<boolean>;
@@ -200,9 +200,10 @@ export function AdminAuthProvider({ children }: { children: ReactNode }) {
   }, [user, sessionTiming, sessionExpired, broadcastSessionSync]);
 
   const login = useCallback(
-    async (credentials: { email: string; password: string }) => {
+    async (credentials: { email: string; password: string }): Promise<AdminUser> => {
       const data = await adminApi.login(credentials);
       applySessionPayload(data);
+      return data.user;
     },
     [applySessionPayload],
   );

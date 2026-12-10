@@ -1,5 +1,6 @@
 import type { Request, Response, NextFunction } from 'express';
-import { siteSettingsUpdateSchema } from '@circleup/shared';
+import { categoryTileSchema, siteSettingsUpdateSchema } from '@circleup/shared';
+import { z } from 'zod';
 import { BadRequestError } from '../../errors/AppError.js';
 import { settingsRepository } from '../../repositories/settings.repository.js';
 import { auditService } from '../../services/audit.service.js';
@@ -48,6 +49,39 @@ export const adminSettingsController = {
         entity: 'SiteSettings',
         entityId: 'default',
         diff: parsed.data,
+        req,
+      });
+
+      return sendSuccess(res, updated);
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  async updateCategoryTiles(req: Request, res: Response, next: NextFunction) {
+    try {
+      const schema = z.object({ categoryTiles: z.array(categoryTileSchema).length(4) }).strict();
+      const parsed = schema.safeParse(req.body);
+      if (!parsed.success) {
+        throw new BadRequestError(
+          'Category tiles are invalid.',
+          'VALIDATION_ERROR',
+          parsed.error.issues.map((issue) => ({
+            field: issue.path.join('.') || undefined,
+            issue: issue.message,
+          })),
+        );
+      }
+
+      const updated = await settingsRepository.updateSettings({ categoryTiles: parsed.data.categoryTiles });
+      invalidateHomepageCache();
+
+      await auditService.record({
+        actor: req.adminUser,
+        action: 'SETTINGS_CATEGORY_TILES_UPDATE',
+        entity: 'SiteSettings',
+        entityId: 'default',
+        diff: { categoryTiles: parsed.data.categoryTiles },
         req,
       });
 
