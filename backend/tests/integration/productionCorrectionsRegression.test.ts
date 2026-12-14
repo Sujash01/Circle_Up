@@ -445,7 +445,17 @@ describe('CircleUp Production Corrections Regression (Backend + Shared)', () => 
     row.sizes = ['S', 'M', 'L'];
     const detail = await request(app).get('/api/admin/products/' + row.id).set(authHeaders);
     expect(detail.body.data.variants.map((v: { stock: number }) => v.stock)).toEqual([2, 2, 1]);
-    expect(resolveMeasurementConfig({ categorySlug: 'Footwear', categoryCode: 'SET' })?.id).toBe('footwear');
+  });
+
+  it('resolves conflicting legacy guide fields without overriding explicit opt-outs or sets', () => {
+    const tops = { sizeCategory: 'top-bralette', categoryCode: 'SET' };
+    expect(resolveMeasurementConfig({ ...tops, categorySlug: 'Footwear' })?.id).toBe('footwear');
+    expect(resolveMeasurementConfig({ ...tops, subcategory: 'Short Kurti' })?.id).toBe('kurti');
+    expect(resolveMeasurementConfig({ ...tops, categoryCode: 'TCE', categorySlug: 'Accessories' })?.id).toBe('item-dimensions');
+    expect(resolveMeasurementConfig({ sizeCategory: 'skirt', categoryCode: 'WB-J' })?.id).toBe('womens-bottomwear');
+    expect(resolveMeasurementConfig({ sizeCategory: 'skirt', categoryCode: 'SS' })?.id).toBe('skirt');
+    expect(resolveMeasurementConfig({ sizeCategory: 'co-ord-set', subcategory: 'Long Kurti' })?.id).toBe('co-ord-set');
+    expect(resolveMeasurementConfig({ sizeCategory: 'none', categorySlug: 'Footwear' })).toBeUndefined();
   });
 
   it('Issue 2: returns field-specific validation details instead of opaque generic message on bad input', async () => {

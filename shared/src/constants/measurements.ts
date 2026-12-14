@@ -549,6 +549,19 @@ export function resolveMeasurementConfig(options: {
 }): CategoryMeasurementConfig | undefined {
   const sizeCat = (options.sizeCategory ?? '').trim().toLowerCase();
   if (sizeCat === 'none') return undefined;
+  const code = (options.categoryCode ?? '').trim().toUpperCase();
+  const category = options.categorySlug?.trim().toLowerCase();
+  // Older imports assigned generic tops and skirt charts across unrelated categories.
+  if (category === 'footwear') return CATEGORY_MEASUREMENT_CONFIGS['footwear'];
+  if (!sizeCat || sizeCat === 'top-bralette') {
+    if (category === 'kurti' || /^(short |long )?kurti$/i.test(options.subcategory?.trim() ?? '')) {
+      return CATEGORY_MEASUREMENT_CONFIGS['kurti'];
+    }
+    if (category === 'accessories' && code === 'TCE') return CATEGORY_MEASUREMENT_CONFIGS['item-dimensions'];
+  }
+  if (sizeCat === 'skirt' && ['WB', 'WB-J', 'WB-L', 'WB-O'].includes(code)) {
+    return CATEGORY_MEASUREMENT_CONFIGS['womens-bottomwear'];
+  }
   if (sizeCat && CATEGORY_MEASUREMENT_CONFIGS[sizeCat]) {
     return CATEGORY_MEASUREMENT_CONFIGS[sizeCat];
   }
@@ -559,8 +572,6 @@ export function resolveMeasurementConfig(options: {
   if (sizeCat === 'sb' || sizeCat === 'saree-and-blouse') return CATEGORY_MEASUREMENT_CONFIGS['saree-blouse'];
   if (sizeCat === 'handbags' || sizeCat === 'bags') return CATEGORY_MEASUREMENT_CONFIGS['handbag'];
 
-  if (options.categorySlug?.trim().toLowerCase() === 'footwear') return CATEGORY_MEASUREMENT_CONFIGS['footwear'];
-  const code = (options.categoryCode ?? '').trim().toUpperCase();
   const codeMap: Record<string, string> = {
     SET: 'co-ord-set',
     KU: 'kurti',

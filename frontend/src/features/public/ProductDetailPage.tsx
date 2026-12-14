@@ -115,7 +115,7 @@ export function ProductDetailPage() {
 
   const extractedMeasurements = useMemo(() => {
     if (product?.sizeCategory === 'none') return undefined;
-    if (typeof product?.measurements === 'string' && product.measurements.trim().length > 0) {
+    if (typeof product?.measurements === 'string' && product.measurements.trim().length > 0 && product.measurements.trim() !== '-') {
       return product.measurements.trim();
     }
     if (product?.measurements && typeof product.measurements === 'object') {
@@ -146,11 +146,12 @@ export function ProductDetailPage() {
       return product.variants.filter((v) => v && cleanOptionalSizeLabel(v.size || v.label) !== null);
     }
     const cleanSizes = product ? normalizeExplicitSizeList(product.sizes) : [];
+    const stock = product?.stock ?? 0;
     return cleanSizes.map((sz, idx) => ({
       id: `${product?.serialNumber || product?.id || 'var'}-${idx}-${sz.toLowerCase().replace(/[^a-z0-9]/g, '-')}`,
       label: sz,
       size: sz,
-      stock: product?.stock ?? 0,
+      stock: Math.floor(stock / cleanSizes.length) + (idx < stock % cleanSizes.length ? 1 : 0),
     }));
   }, [product]);
 
@@ -656,7 +657,7 @@ export function ProductDetailPage() {
           {/* Size / Variant selector + General Size Guide Trigger */}
           {(availableVariants.length > 0 || (
             product.sizeCategory !== 'none' &&
-            product.sizeCategory !== 'item-dimensions' &&
+            measurementConfig?.id !== 'item-dimensions' &&
             !(product.category === 'thrifted-treasure' && !product.sizeCategory)
           )) && (
             <div className="space-y-2.5">
@@ -670,7 +671,7 @@ export function ProductDetailPage() {
                 )}
 
                 {product.sizeCategory !== 'none' &&
-                  product.sizeCategory !== 'item-dimensions' &&
+                  measurementConfig?.id !== 'item-dimensions' &&
                   !(product.category === 'thrifted-treasure' && !product.sizeCategory) && (
                   <button
                     type="button"
