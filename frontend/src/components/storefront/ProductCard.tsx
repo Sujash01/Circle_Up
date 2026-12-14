@@ -8,10 +8,9 @@ import { cn } from '@/lib/utils';
 import type { Product } from '@/types/storefront';
 import {
   formatPrice,
+  getCustomerStockIndicator,
   INVENTORY_STATUSES,
   type InventoryStatusCode,
-  extractCategoryCodeFromSerial,
-  formatDisplaySerial,
   isBrandNewProduct,
 } from '@circleup/shared';
 
@@ -39,8 +38,6 @@ export function ProductCard({
   );
   const tilt = ((tiltHash % 5) - 2) * 0.22;
 
-  const rawSerial = formatDisplaySerial(product.serialNumber, product.id);
-  const catCode = product.categoryCode || extractCategoryCodeFromSerial(product.serialNumber || '');
   const rawStatus = (product.status || '').toUpperCase() as InventoryStatusCode;
   const statusMeta =
     INVENTORY_STATUSES[rawStatus] ||
@@ -49,6 +46,12 @@ export function ProductCard({
       : product.availability === 'Sold Out'
         ? INVENTORY_STATUSES.SOLD
         : undefined);
+  const stockIndicator = getCustomerStockIndicator({
+    stock: product.stock,
+    status: product.status,
+    productType: product.productType,
+    condition: product.condition,
+  });
 
   return (
     <article
@@ -140,16 +143,19 @@ export function ProductCard({
         </div>
 
         <p className="text-[0.74rem] text-terracotta flex items-center flex-wrap gap-1">
-          {catCode && (
-            <span className="font-mono text-[0.65rem] font-bold px-1 py-0.2 bg-[#1e2a1c]/10 text-[#1e2a1c] rounded">
-              {catCode}
-            </span>
-          )}
-          <span className="font-mono text-[0.68rem] text-cocoa/70 font-semibold">{rawSerial}</span>
-          <span>·</span>
-          {showSubcategory ? <span>{product.subcategory} ·</span> : null}
+          {showSubcategory && product.subcategory ? (
+            <>
+              <span>{product.subcategory}</span>
+              <span>·</span>
+            </>
+          ) : null}
           <span>{product.condition}</span>
-          {product.stock === 1 ? <span className="text-terracotta">· Only 1 left</span> : null}
+          {stockIndicator.availableCount === 1 && (
+            <span className="font-semibold text-destructive">· {stockIndicator.label}</span>
+          )}
+          {stockIndicator.availableCount === 2 && (
+            <span className="font-semibold text-amber-800">· {stockIndicator.label}</span>
+          )}
         </p>
       </div>
     </article>

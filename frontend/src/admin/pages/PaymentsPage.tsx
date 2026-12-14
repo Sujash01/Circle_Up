@@ -3,6 +3,7 @@ import { CircleDollarSign, RefreshCw, Search, X } from 'lucide-react';
 import { formatPrice } from '@circleup/shared';
 import { adminApi, type AdminFinancialOrder } from '../services/adminApi';
 import { useAdminToast } from '../context/AdminToastContext';
+import { WheelSafeNumberInput } from '../components/WheelSafeNumberInput';
 
 type RefundAction = 'approve' | 'reject' | 'pending' | 'settle' | 'fail';
 
@@ -278,7 +279,7 @@ export default function PaymentsPage() {
             </div>
             <label className="block space-y-1 text-xs font-semibold text-cocoa">
               <span>Amount (integer paise)</span>
-              <input type="number" min={1} step={1} max={refundableFor(requestOrder)} required value={amountPaise}
+              <WheelSafeNumberInput min={1} step={1} max={refundableFor(requestOrder)} required value={amountPaise}
                 onChange={(event) => setAmountPaise(event.target.value)}
                 className="w-full rounded-lg border border-border bg-background px-3 py-2" />
               <span className="font-normal text-cocoa/60">Remaining refundable amount: {formatPrice(refundableFor(requestOrder))}</span>

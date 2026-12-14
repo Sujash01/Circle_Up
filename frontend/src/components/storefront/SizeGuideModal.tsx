@@ -1,7 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Ruler, X, Info } from 'lucide-react';
 import {
+  buildMeasurementDisplaySections,
+  CATEGORY_MEASUREMENT_CONFIGS,
+  resolveMeasurementConfig,
+  sanitizeMeasurementsData,
   SIZE_CHARTS,
   resolveSizeChartForCategory,
   type SizeChartDefinition,
@@ -13,18 +17,28 @@ interface SizeGuideModalProps {
   onClose: () => void;
   categoryCode?: string;
   categorySlug?: string;
+  subcategory?: string;
+  sizeCategory?: string;
   productName?: string;
   measurementsData?: Record<string, string>;
   measurementsText?: string;
+  selectedVariantLabel?: string;
+  variantMeasurements?: Record<string, string>;
 }
 
 const CHART_TABS: Array<{ id: string; label: string }> = [
   { id: 'women-blazer', label: 'Women Blazer' },
   { id: 'mens-blazer', label: "Men's Blazer" },
-  { id: 'top-bralette', label: 'Tops & Bralettes' },
+  { id: 'top-bralette', label: 'Tops & Shirts' },
+  { id: 'kurti', label: 'Kurti' },
+  { id: 'womens-bottomwear', label: "Women's Bottoms" },
+  { id: 'blouse', label: 'Blouse' },
+  { id: 'dress', label: 'Dresses' },
+  { id: 'skirt', label: 'Skirts & Shorts' },
   { id: 'mens-pants', label: "Men's Pants" },
-  { id: 'dress', label: 'Dresses & Bodysuits' },
-  { id: 'skirt', label: 'Skirts & Lowers' },
+  { id: 'co-ord-set', label: 'Co-ord Sets' },
+  { id: 'saree-blouse', label: 'Saree & Blouse' },
+  { id: 'handbag', label: 'Handbags' },
   { id: 'footwear', label: 'Footwear' },
 ];
 
@@ -33,23 +47,32 @@ export function SizeGuideModal({
   onClose,
   categoryCode,
   categorySlug,
+  subcategory,
+  sizeCategory,
   productName,
   measurementsData,
   measurementsText,
+  selectedVariantLabel,
+  variantMeasurements,
 }: SizeGuideModalProps) {
-  const initialResolved = resolveSizeChartForCategory(categoryCode || categorySlug || '')?.id || 'women-blazer';
+  const initialResolved =
+    resolveMeasurementConfig({ sizeCategory, categoryCode, categorySlug, subcategory })?.id ||
+    resolveSizeChartForCategory(categoryCode || categorySlug || '')?.id ||
+    'women-blazer';
   const [activeChartId, setActiveChartId] = useState<string>(initialResolved);
   const activeTabRef = useRef<HTMLButtonElement>(null);
 
   // Sync active chart when modal opens with a specific item
   useEffect(() => {
     if (isOpen) {
-      const resolved = resolveSizeChartForCategory(categoryCode || categorySlug || '');
+      const resolved =
+        resolveMeasurementConfig({ sizeCategory, categoryCode, categorySlug, subcategory }) ||
+        resolveSizeChartForCategory(categoryCode || categorySlug || '');
       if (resolved && resolved.id) {
         setActiveChartId(resolved.id);
       }
     }
-  }, [isOpen, categoryCode, categorySlug]);
+  }, [isOpen, sizeCategory, categoryCode, categorySlug, subcategory]);
 
   useEffect(() => {
     if (isOpen) {
@@ -74,11 +97,32 @@ export function SizeGuideModal({
     };
   }, [isOpen, onClose]);
 
+  const effectiveMeasurementConfig = useMemo(
+    () =>
+      CATEGORY_MEASUREMENT_CONFIGS[activeChartId] ||
+      resolveMeasurementConfig({ sizeCategory, categoryCode, categorySlug, subcategory }),
+    [activeChartId, sizeCategory, categoryCode, categorySlug, subcategory],
+  );
+  const mergedPieceMeasurements = useMemo(() => {
+    const base = sanitizeMeasurementsData(measurementsData);
+    const variantSpecific = sanitizeMeasurementsData(variantMeasurements);
+    return { ...base, ...variantSpecific };
+  }, [measurementsData, variantMeasurements]);
+  const pieceMeasurementSections = useMemo(
+    () =>
+      buildMeasurementDisplaySections(
+        mergedPieceMeasurements,
+        effectiveMeasurementConfig,
+        measurementsText,
+      ),
+    [mergedPieceMeasurements, effectiveMeasurementConfig, measurementsText],
+  );
+
   if (!isOpen) return null;
   if (typeof document === 'undefined') return null;
 
-  const activeChart: SizeChartDefinition = (SIZE_CHARTS[activeChartId] || SIZE_CHARTS['women-blazer'])!;
-  const hasExactMeasurements = measurementsData && Object.keys(measurementsData).length > 0;
+  const activeChart: SizeChartDefinition | undefined = SIZE_CHARTS[activeChartId];
+  const hasExactMeasurements = pieceMeasurementSections.length > 0;
 
   return createPortal(
     <div
@@ -118,27 +162,49 @@ export function SizeGuideModal({
           </button>
         </div>
 
-        {/* Exact Garment Measurements Callout (if available for current product) */}
+        {/* Actual Garment Measurements Callout (distinct from general reference charts) */}
         {(hasExactMeasurements || measurementsText) && (
-          <div className="rounded-xl border border-[#1e2a1c]/15 bg-[#f0ebd9] p-4 space-y-2">
-            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#1e2a1c]">
-              <span className="size-2 rounded-full bg-[#1e2a1c]" />
-              <span>
-                Exact {activeChartId === 'footwear' ? 'Footwear' : 'Flat-Lay'} Measurements for this Piece
+          <div className="rounded-xl border border-[#1e2a1c]/20 bg-[#f0ebd9] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold uppercase tracking-wider text-[#1e2a1c]">
+              <div className="flex items-center gap-2">
+                <span className="size-2 rounded-full bg-[#1e2a1c]" />
+                <span>
+                  Actual {activeChartId === 'footwear' ? 'Footwear' : 'Garment'} Measurements for This Piece
+                  {selectedVariantLabel ? ` (${selectedVariantLabel})` : ''}
+                </span>
+              </div>
+              <span className="text-[0.65rem] font-semibold normal-case text-[#8b5a3e]">
+                Measured directly on this item
               </span>
             </div>
-            {hasExactMeasurements && measurementsData ? (
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
-                {Object.entries(measurementsData).map(([key, val]) => (
-                  <div key={key} className="bg-white/80 p-2.5 rounded-lg border border-[#1e2a1c]/10 text-center">
-                    <span className="block text-[0.68rem] uppercase font-bold text-[#8b5a3e] tracking-wider">
-                      {key}
-                    </span>
-                    <span className="font-mono text-sm font-bold text-[#1e2a1c]">
-                      {val.includes('"') || val.toLowerCase().includes('in') ? val : `${val}"`}
-                    </span>
+            {hasExactMeasurements ? (
+              <div className="space-y-3 pt-1">
+                {pieceMeasurementSections.map((section) => (
+                  <div key={section.id} className="space-y-1.5">
+                    {section.title && (
+                      <p className="text-[0.68rem] font-bold uppercase tracking-wider text-[#8b5a3e]">
+                        {section.title}
+                      </p>
+                    )}
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                      {section.entries.map((entry) => (
+                        <div key={entry.key} className="bg-white/85 p-2.5 rounded-lg border border-[#1e2a1c]/10 text-center">
+                          <span className="block text-[0.68rem] uppercase font-bold text-[#8b5a3e] tracking-wider">
+                            {entry.label}
+                          </span>
+                          <span className="font-mono text-sm font-bold text-[#1e2a1c]">
+                            {entry.formattedValue}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 ))}
+                {measurementsText && (
+                  <p className="font-mono text-[0.7rem] text-[#1e2a1c]/75 bg-white/60 px-2.5 py-1.5 rounded-lg">
+                    {measurementsText}
+                  </p>
+                )}
               </div>
             ) : (
               <p className="font-mono text-xs text-[#1e2a1c] bg-white/70 p-2.5 rounded-lg">
@@ -148,11 +214,11 @@ export function SizeGuideModal({
           </div>
         )}
 
-        {/* Tab switcher across the 6 silhouette charts */}
+        {/* Tab switcher across measurement categories */}
         <div className="space-y-3">
           <div className="flex items-center justify-between text-xs">
             <span className="font-semibold uppercase tracking-wider text-[#8b5a3e]">
-              Select Category
+              General Category Measurement Guide
             </span>
             <span className="text-[0.72rem] text-[#2c221e]/60 italic">Measurements in inches (in), unless marked as a shoe size</span>
           </div>
@@ -181,8 +247,8 @@ export function SizeGuideModal({
           </div>
         </div>
 
-        {/* Active Measurement Table */}
-        {activeChart.rows.length > 0 && (
+        {/* Active Reference Size Table (only for categories that have a standard size chart) */}
+        {activeChart && activeChart.rows.length > 0 && (
           <div className="border border-[#1e2a1c]/15 rounded-xl overflow-hidden bg-white/90 shadow-xs">
             <div className="bg-[#e9e3cf] px-4 py-2.5 border-b border-[#1e2a1c]/15 flex items-center justify-between flex-wrap gap-2">
               <h3 className="font-serif text-sm font-bold text-[#1e2a1c]">
@@ -234,18 +300,32 @@ export function SizeGuideModal({
 
         {/* Measurement tips */}
         <div className="border-t border-[#1e2a1c]/15 pt-4 space-y-3">
-          {activeChart.rows.length === 0 && (
-            <h3 className="font-serif text-lg font-bold text-[#1e2a1c]">{activeChart.title}</h3>
+          {(!activeChart || activeChart.rows.length === 0) && (
+            <h3 className="font-serif text-lg font-bold text-[#1e2a1c]">
+              {effectiveMeasurementConfig?.title || activeChart?.title || 'Measurement Guide'}
+            </h3>
           )}
           <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#8b5a3e]">
             <Info className="size-4" />
-            <span>{activeChartId === 'footwear' ? 'How to Measure Footwear' : 'How to Measure Flat Garments'}</span>
+            <span>
+              {effectiveMeasurementConfig?.howToMeasureTitle ||
+                (activeChartId === 'footwear' ? 'How to Measure Footwear' : 'How to Measure Flat Garments')}
+            </span>
           </div>
 
           {activeChartId === 'footwear' ? (
             <p className="text-xs leading-relaxed text-[#2c221e]/85">
               Record the tagged UK, EU, or US size separately. Measure the insole from heel to toe, the widest part of the sole, the heel from the ground to the heel seat, and boot shaft height from the top of the heel.
             </p>
+          ) : effectiveMeasurementConfig ? (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs leading-relaxed text-[#2c221e]/85">
+              {effectiveMeasurementConfig.howToMeasureSteps.map((step) => (
+                <div key={step.label} className="bg-white/60 p-3 rounded-lg border border-[#1e2a1c]/10 space-y-1">
+                  <span className="font-bold text-[#1e2a1c] block">{step.label}</span>
+                  <p>{step.instruction}</p>
+                </div>
+              ))}
+            </div>
           ) : (
             <div className="space-y-3">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs leading-relaxed text-[#2c221e]/85">

@@ -9,11 +9,14 @@ import {
   INVENTORY_CATEGORIES,
   extractCategoryCodeFromSerial,
   normalizePriceToPaise,
-  cleanSizeLabel,
+  cleanOptionalSizeLabel,
   formatDisplaySerial,
   isBrandNewProduct,
   isThriftedProduct,
   isBrandNewLowStock,
+  normalizeExplicitSizeList,
+  productMatchesCategorySlug,
+  sanitizeMeasurementsData,
 } from '@circleup/shared';
 import type {
   CategoryMeta,
@@ -112,6 +115,9 @@ export function normalizeCategorySlug(rawCategory?: string, rawSerial?: string):
   if (c.includes('footwear') || c.includes('shoe') || c.includes('boot') || c.includes('sneaker')) {
     return 'footwear';
   }
+  if (c === 'kurti' || c === 'kurtis' || c === 'short kurti' || c === 'long kurti') {
+    return 'kurti';
+  }
   if (c.includes('ethnic') || c.includes('kurta') || c.includes('saree')) {
     return 'ethnic-wear';
   }
@@ -190,36 +196,39 @@ function notifyListeners() {
  */
 export function mapRawProductToStorefront(row: Record<string, unknown>): Product {
   const stock = Number(row.stock ?? 1);
-  const images = Array.isArray(row.images) ? (row.images as string[]) : [];
-  const sizes = Array.isArray(row.sizes) ? (row.sizes as string[]) : [];
-  const tags = Array.isArray(row.tags) ? (row.tags as string[]) : [];
+  const images = Array.isArray(row.images) ? (row.images as string[]).filter((u) => typeof u === 'string' && u.length > 0) : [];
+  const rawSizes = Array.isArray(row.sizes) ? (row.sizes as string[]) : [];
+  const cleanSizes = normalizeExplicitSizeList(rawSizes);
+  const tags = Array.isArray(row.tags)
+    ? (row.tags as unknown[]).map((t) => String(t ?? '').trim()).filter(Boolean)
+    : [];
 
   const rawSerial = (row.serial_number as string) || (row.serialNumber as string) || undefined;
   const displaySerial = formatDisplaySerial(rawSerial, row.id as string);
   const rawStatus = (row.status as string) || (stock > 0 ? 'AVAILABLE' : 'SOLD');
   const catCode = (row.category_code as string) || (row.categoryCode as string) || (rawSerial ? extractCategoryCodeFromSerial(rawSerial) : undefined);
 
+  const explicitVariants = Array.isArray(row.variants)
+    ? (row.variants as Product['variants']).filter((v) => v && (cleanOptionalSizeLabel(v.size || v.label) !== null))
+    : [];
   const resolvedVariants: Product['variants'] =
-    Array.isArray(row.variants) && row.variants.length > 0
-      ? (row.variants as Product['variants'])
-      : (sizes.length > 0 ? sizes : ['One Size']).map((sz, idx) => {
-          const cleanSz = cleanSizeLabel(sz);
-          return {
-            id: `${displaySerial || 'var'}-${idx}-${cleanSz.toLowerCase().replace(/[^a-z0-9]/g, '-')}`,
-            label: cleanSz,
-            size: cleanSz,
-            stock: Math.max(1, Math.floor(stock / (sizes.length || 1))),
-          };
-        });
+    explicitVariants.length > 0
+      ? explicitVariants
+      : cleanSizes.map((sz, idx) => ({
+          id: `${displaySerial || 'var'}-${idx}-${sz.toLowerCase().replace(/[^a-z0-9]/g, '-')}`,
+          label: sz,
+          size: sz,
+          stock: Math.floor(stock / cleanSizes.length) + (idx < stock % cleanSizes.length ? 1 : 0),
+        }));
 
   const origPrice = row.original_price ?? row.originalPrice;
   const compPrice = row.compare_at_price ?? row.compareAtPrice;
 
   const rawMeasurementsData =
     row.measurements_data && typeof row.measurements_data === 'object' && !Array.isArray(row.measurements_data)
-      ? (row.measurements_data as Record<string, string>)
+      ? sanitizeMeasurementsData(row.measurements_data)
       : row.measurementsData && typeof row.measurementsData === 'object' && !Array.isArray(row.measurementsData)
-        ? (row.measurementsData as Record<string, string>)
+        ? sanitizeMeasurementsData(row.measurementsData)
         : undefined;
   const cleanMeasurementsData =
     rawMeasurementsData && Object.keys(rawMeasurementsData).length > 0 ? rawMeasurementsData : undefined;
@@ -259,7 +268,7 @@ export function mapRawProductToStorefront(row: Record<string, unknown>): Product
     stock,
     images,
     imageDetails: Array.isArray(imageDetails) ? alignProductImageDetails(images, imageDetails) : undefined,
-    sizes: sizes.length > 0 ? sizes : ['One Size'],
+    sizes: cleanSizes,
     variants: resolvedVariants,
     category,
     categories,
@@ -271,6 +280,7 @@ export function mapRawProductToStorefront(row: Record<string, unknown>): Product
     measurements: cleanMeasurementsText,
     makerNote: (row.maker_note as string) || (row.makerNote as string) || undefined,
     tags,
+    badge: typeof row.badge === 'string' && row.badge.trim() ? row.badge.trim() : undefined,
     featured: Boolean(row.featured),
     chestPick: Boolean(row.chest_pick ?? row.chestPick),
     isNewArrival: Boolean(row.is_new_arrival ?? row.isNewArrival),
@@ -403,7 +413,7 @@ export const productService = {
   async initLiveSync(): Promise<void> {
     if (liveSyncPromise) return liveSyncPromise;
     const syncColumns =
-      'id, serial_number, category_code, size_category, name, slug, description, price, original_price, compare_at_price, stock, images, image_details, sizes, variants, category, categories, category_label, subcategory, product_type, condition, gender, tags, featured, chest_pick, is_new_arrival, badge, status, created_at, updated_at';
+      'id, serial_number, category_code, size_category, name, slug, description, price, original_price, compare_at_price, stock, images, image_details, sizes, variants, category, categories, category_label, subcategory, product_type, condition, gender, measurements, measurements_data, maker_note, tags, featured, chest_pick, is_new_arrival, badge, status, created_at, updated_at';
 
     const run = (async () => {
       try {
@@ -570,8 +580,7 @@ export const productService = {
       }
       if (
         category !== 'all' &&
-        product.category !== category &&
-        !product.categories?.includes(category)
+        !productMatchesCategorySlug(product, category)
       ) {
         return false;
       }
@@ -661,10 +670,10 @@ export const productService = {
     return saved;
   },
 
-  async updateProduct(serialNumber: string, updates: Partial<Product>): Promise<Product> {
-    const response = await apiClient.put<{ success: true; data: Product }>(`/products/${serialNumber}`, updates);
+  async updateProduct(id: string, updates: Partial<Product>): Promise<Product> {
+    const response = await apiClient.put<{ success: true; data: Product }>(`/products/${id}`, updates);
     const updated = response.data.data;
-    productCache = productCache.map((p) => (p.serialNumber === serialNumber ? updated : p));
+    productCache = productCache.map((p) => (p.id === id ? updated : p));
     notifyListeners();
     return updated;
   },
@@ -674,10 +683,15 @@ if (typeof window !== 'undefined') {
   (window as unknown as { productService: typeof productService }).productService = productService;
 }
 
-// Initial live sync deferred after client hydration/idle (skipped during unit tests)
+// Initial live sync deferred after client hydration/idle (skipped during unit tests and inside /admin CRM)
+let lastVisibilitySyncAt = 0;
 if (typeof window !== 'undefined' && import.meta.env.MODE !== 'test') {
   const refreshWhenVisible = () => {
     if (document.visibilityState !== 'visible') return;
+    if (window.location.pathname.startsWith('/admin')) return;
+    const now = Date.now();
+    if (now - lastVisibilitySyncAt < 60_000) return;
+    lastVisibilitySyncAt = now;
     clearStorefrontCache();
     void productService.refreshLiveSync();
     void productService.refreshActiveDrop();
@@ -685,7 +699,9 @@ if (typeof window !== 'undefined' && import.meta.env.MODE !== 'test') {
   window.addEventListener('focus', refreshWhenVisible);
   document.addEventListener('visibilitychange', refreshWhenVisible);
   window.addEventListener('storage', (event) => {
-    if (event.key === dropPublicationKey) void productService.refreshAfterDropPublication(false);
+    if (event.key === dropPublicationKey && !window.location.pathname.startsWith('/admin')) {
+      void productService.refreshAfterDropPublication(false);
+    }
   });
   window.setInterval(() => {
     if (document.visibilityState === 'visible' && !window.location.pathname.startsWith('/admin')) {
@@ -694,8 +710,10 @@ if (typeof window !== 'undefined' && import.meta.env.MODE !== 'test') {
   }, 30_000);
 
   const initialize = async () => {
+    if (window.location.pathname.startsWith('/admin')) return;
+    lastVisibilitySyncAt = Date.now();
     const catalog = productService.initLiveSync();
-    if (!window.location.pathname.startsWith('/admin')) void productService.refreshActiveDrop();
+    void productService.refreshActiveDrop();
     await catalog;
   };
 

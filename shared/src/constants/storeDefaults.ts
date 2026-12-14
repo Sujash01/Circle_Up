@@ -42,6 +42,7 @@ export const PUBLIC_STOREFRONT_CATEGORY_SLUGS = [
   'womens-one-piece',
   'mens-upperwear',
   'mens-bottomwear',
+  'kurti',
   'footwear',
   'ethnic-wear',
   'thrifted-treasure',

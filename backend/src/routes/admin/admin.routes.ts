@@ -71,6 +71,8 @@ adminRouter.get('/products', requireAdminAuth('products:view'), adminProductCont
 adminRouter.get('/products/:id', requireAdminAuth('products:view'), adminProductController.getById);
 adminRouter.post('/products', requireAdminAuth('products:create'), verifyAdminCsrf, adminProductController.create);
 adminRouter.put('/products/:id', requireAdminAuth('products:edit'), verifyAdminCsrf, adminProductController.update);
+adminRouter.patch('/products/:id', requireAdminAuth('products:edit'), verifyAdminCsrf, adminProductController.update);
+adminRouter.patch('/products/:id/status', requireAdminAuth('products:edit'), verifyAdminCsrf, adminProductController.updateStatus);
 adminRouter.post(
   '/products/:id/duplicate',
   requireAdminAuth('products:copy'),

@@ -19,7 +19,8 @@ const DEFAULT_CATEGORIES = [
     subcategories: [...THRIFTED_TREASURE_SUBCATEGORIES],
   },
   { slug: 'handcrafted', name: 'Handcrafted', subcategories: ['Artisan Knits', 'Bags'] },
-  { slug: 'ethnic-wear', name: 'Ethnic Wear', subcategories: ['Kurtas', 'Dupattas'] },
+  { slug: 'kurti', name: 'Kurti', subcategories: ['Short Kurti', 'Long Kurti', 'Tunics'] },
+  { slug: 'ethnic-wear', name: 'Ethnic Wear', subcategories: ['Saree & Blouse', 'Blouses', 'Dupattas'] },
 ];
 
 export const categoryController = {

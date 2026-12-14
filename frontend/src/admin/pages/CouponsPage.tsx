@@ -23,6 +23,7 @@ import {
 } from '@circleup/shared';
 import { adminApi } from '../services/adminApi';
 import { useAdminToast } from '../context/AdminToastContext';
+import { WheelSafeNumberInput } from '../components/WheelSafeNumberInput';
 
 type CouponStatus = 'active' | 'scheduled' | 'expired' | 'exhausted' | 'disabled';
 type CouponFilter = 'all' | CouponStatus | 'personal';
@@ -1021,8 +1022,7 @@ export default function CouponsPage() {
                   <label className="block text-xs font-semibold text-cocoa mb-1">
                     {formType === 'PERCENTAGE' ? 'Discount (%)' : 'Discount (₹)'}
                   </label>
-                  <input
-                    type="number"
+                  <WheelSafeNumberInput
                     required
                     min={1}
                     step={formType === 'PERCENTAGE' ? 1 : 0.01}
@@ -1034,8 +1034,7 @@ export default function CouponsPage() {
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-cocoa mb-1">Min Order (₹)</label>
-                  <input
-                    type="number"
+                  <WheelSafeNumberInput
                     min={0}
                     step="0.01"
                     value={formMinOrderRupees}
@@ -1045,8 +1044,7 @@ export default function CouponsPage() {
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-cocoa mb-1">Max Cap (₹)</label>
-                  <input
-                    type="number"
+                  <WheelSafeNumberInput
                     min={0}
                     step="0.01"
                     value={formMaxDiscountRupees}
@@ -1060,8 +1058,7 @@ export default function CouponsPage() {
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label className="block text-xs font-semibold text-cocoa mb-1">Global Usage Limit</label>
-                  <input
-                    type="number"
+                  <WheelSafeNumberInput
                     min={1}
                     value={formUsageLimit}
                     onChange={(e) => setFormUsageLimit(e.target.value)}
@@ -1071,8 +1068,7 @@ export default function CouponsPage() {
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-cocoa mb-1">Per-Customer Limit</label>
-                  <input
-                    type="number"
+                  <WheelSafeNumberInput
                     min={1}
                     value={formPerCustomerLimit}
                     onChange={(e) => setFormPerCustomerLimit(e.target.value)}
@@ -1276,8 +1272,7 @@ export default function CouponsPage() {
                   <label className="block text-xs font-semibold text-cocoa mb-1">
                     {custType === 'FLAT' ? 'Amount (₹)' : 'Discount (%)'}
                   </label>
-                  <input
-                    type="number"
+                  <WheelSafeNumberInput
                     required
                     min={1}
                     max={custType === 'PERCENTAGE' ? 100 : undefined}
@@ -1288,8 +1283,7 @@ export default function CouponsPage() {
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-cocoa mb-1">Min Order (₹)</label>
-                  <input
-                    type="number"
+                  <WheelSafeNumberInput
                     min={0}
                     value={custMinOrderRupees}
                     onChange={(e) => setCustMinOrderRupees(Number(e.target.value))}
@@ -1298,8 +1292,7 @@ export default function CouponsPage() {
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-cocoa mb-1">Max Uses</label>
-                  <input
-                    type="number"
+                  <WheelSafeNumberInput
                     min={1}
                     max={10}
                     required

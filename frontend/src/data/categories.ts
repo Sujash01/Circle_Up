@@ -59,9 +59,16 @@ export const CATEGORIES: CategoryMeta[] = [
   {
     slug: 'ethnic-wear',
     title: 'Ethnic Wear',
-    subtitle: 'Pre-loved kurtas, embroidered sarees & blouses, bandhgalas, and timeless festive drapes.',
-    subcategories: ["Women's Ethnic", "Men's Ethnic", 'Saree & Blouse', 'Festive Sets'],
+    subtitle: 'Pre-loved sarees & blouses, bandhgalas, dupattas, and timeless festive drapes.',
+    subcategories: ["Women's Ethnic", "Men's Ethnic", 'Saree & Blouse', 'Blouses', 'Festive Sets'],
     supportsGenderFilter: true,
+  },
+  {
+    slug: 'kurti',
+    title: 'Kurti',
+    subtitle: 'Curated short kurtis, long kurtis, handloom tunics, and breathable everyday ethnic silhouettes.',
+    subcategories: ['Short Kurti', 'Long Kurti', 'Tunics'],
+    supportsGenderFilter: false,
   },
   {
     slug: 'thrifted-treasure',

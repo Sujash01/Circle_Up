@@ -1,5 +1,6 @@
 export * from './constants/enums.js';
 export * from './constants/storeDefaults.js';
+export * from './constants/measurements.js';
 export * from './constants/inventoryCodes.js';
 export * from './constants/homepageRails.js';
 

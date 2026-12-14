@@ -40,11 +40,17 @@ export const productMeasurementsSchema = z.object({
   waist: z.string().optional(),
   shoulder: z.string().optional(),
   sleeve: z.string().optional(),
+  sleeveLength: z.string().optional(),
   chest: z.string().optional(),
   length: z.string().optional(),
   underbust: z.string().optional(),
   hip: z.string().optional(),
+  width: z.string().optional(),
   inseam: z.string().optional(),
+  rise: z.string().optional(),
+  outseam: z.string().optional(),
+  armhole: z.string().optional(),
+  legOpening: z.string().optional(),
 }).passthrough();
 export type ProductMeasurements = z.infer<typeof productMeasurementsSchema>;
 
@@ -187,9 +193,9 @@ export const productListQuerySchema = z.object({
   newArrivalsOnly: z.coerce.boolean().optional(),
   featuredOnly: z.coerce.boolean().optional(),
   search: z.string().optional(),
-  sort: z.enum(['newest', 'price-asc', 'price-desc']).optional(),
+  sort: z.enum(['newest', 'oldest', 'price-asc', 'price-desc', 'stock-asc', 'stock-desc', 'name-asc']).optional(),
   page: z.coerce.number().int().min(1).optional(),
-  limit: z.coerce.number().int().min(1).max(48).optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
 });
 export type ProductListQuery = z.infer<typeof productListQuerySchema>;
 
@@ -229,5 +235,204 @@ export function normalizeProductCategories(
   return {
     category: normalized[0]!,
     categories: normalized,
+  };
+}
+
+const LEGACY_CATEGORY_ALIASES: Record<string, string> = {
+  'women wear upperwear': 'womens-upperwear',
+  'womens upperwear': 'womens-upperwear',
+  "women's upperwear": 'womens-upperwear',
+  'women upper': 'womens-upperwear',
+  tops: 'womens-upperwear',
+  top: 'womens-upperwear',
+  'women bottom': 'womens-bottomwear',
+  'womens bottom': 'womens-bottomwear',
+  'womens bottomwear': 'womens-bottomwear',
+  "women's bottomwear": 'womens-bottomwear',
+  'women bottom-jeans': 'womens-bottomwear',
+  'women bottom-lower': 'womens-bottomwear',
+  'women bottom-office': 'womens-bottomwear',
+  'shorts & skirts': 'womens-bottomwear',
+  'women one piece': 'womens-one-piece',
+  'womens one piece': 'womens-one-piece',
+  "women's one piece": 'womens-one-piece',
+  "women's one-piece": 'womens-one-piece',
+  dresses: 'womens-one-piece',
+  'co-ords': 'womens-one-piece',
+  'mens upper': 'mens-upperwear',
+  'men upperwear': 'mens-upperwear',
+  "men's upperwear": 'mens-upperwear',
+  'mens bottom': 'mens-bottomwear',
+  'men bottomwear': 'mens-bottomwear',
+  "men's bottomwear": 'mens-bottomwear',
+  'ethnic wear': 'ethnic-wear',
+  kurti: 'kurti',
+  kurtis: 'kurti',
+  'short kurti': 'kurti',
+  'long kurti': 'kurti',
+  footwear: 'footwear',
+  jewellery: 'jewellery',
+  jewelry: 'jewellery',
+  accessories: 'accessories',
+  accessory: 'accessories',
+  handcrafted: 'handcrafted',
+  'thrifted treasure': 'thrifted-treasure',
+  'thrifted finds': 'thrifted-treasure',
+  'small finds': 'thrifted-treasure',
+  rental: 'rentals',
+  rentals: 'rentals',
+};
+
+export function normalizeCategorySlug(raw?: string | null): string {
+  if (!raw || typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const lower = trimmed.toLowerCase().replace(/\s+/g, ' ');
+  if (LEGACY_CATEGORY_ALIASES[lower]) {
+    return LEGACY_CATEGORY_ALIASES[lower]!;
+  }
+  const slugified = lower.replace(/[’']/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  return LEGACY_CATEGORY_ALIASES[slugified] ?? slugified;
+}
+
+export function productMatchesCategorySlug(
+  product: {
+    category?: string | null;
+    categories?: readonly string[] | null;
+    subcategory?: string | null;
+    categoryLabel?: string | null;
+    categoryCode?: string | null;
+  },
+  targetSlug?: string | null,
+): boolean {
+  const target = normalizeCategorySlug(targetSlug);
+  if (!target) return true;
+
+  const productSlugs = new Set<string>();
+  if (product.category) productSlugs.add(normalizeCategorySlug(product.category));
+  if (Array.isArray(product.categories)) {
+    for (const c of product.categories) {
+      const normalized = normalizeCategorySlug(c);
+      if (normalized) productSlugs.add(normalized);
+    }
+  }
+  if (productSlugs.has(target)) return true;
+
+  // Preserve non-destructive legacy discovery for kurti stored under ethnic-wear + Short/Long Kurti subcategory
+  if (target === 'kurti') {
+    const subLower = (product.subcategory ?? '').toLowerCase();
+    const labelLower = (product.categoryLabel ?? '').toLowerCase();
+    const codeUpper = (product.categoryCode ?? '').toUpperCase();
+    return subLower.includes('kurti') || labelLower.includes('kurti') || codeUpper === 'KU';
+  }
+  if (target === 'ethnic-wear' && productSlugs.has('kurti')) {
+    return false;
+  }
+
+  return false;
+}
+
+const INTERNAL_OR_CLASSIFICATION_TAGS = new Set([
+  'thrift',
+  'thrifted',
+  'pre-loved',
+  'preloved',
+  "pre'loved",
+  'brand new',
+  'brand-new',
+  'fresh find',
+  'fresh-find',
+  'handcrafted',
+  'rental',
+  'rentals',
+  'internal',
+  'admin',
+  'draft',
+  'staged',
+  'drop-staged',
+  'archived',
+  'deleted',
+  'missing',
+  'need_attention',
+  'booked',
+  'sold',
+  'sold_out',
+]);
+
+export function getCustomerVisibleProductTags(product: {
+  tags?: readonly string[] | null;
+  serialNumber?: string | null;
+  categoryCode?: string | null;
+}): string[] {
+  if (!Array.isArray(product.tags) || product.tags.length === 0) return [];
+  const serialUpper = (product.serialNumber ?? '').trim().toUpperCase();
+  const codeUpper = (product.categoryCode ?? '').trim().toUpperCase();
+  const seen = new Set<string>();
+  const visible: string[] = [];
+
+  for (const rawTag of product.tags) {
+    const trimmed = typeof rawTag === 'string' ? rawTag.trim() : '';
+    if (!trimmed) continue;
+    const lower = trimmed.toLowerCase();
+    const upper = trimmed.toUpperCase();
+    if (
+      INTERNAL_OR_CLASSIFICATION_TAGS.has(lower) ||
+      lower.startsWith('internal:') ||
+      lower.startsWith('admin:') ||
+      lower.startsWith('crm:') ||
+      (serialUpper && upper === serialUpper) ||
+      (codeUpper && upper === codeUpper)
+    ) {
+      continue;
+    }
+    if (seen.has(lower)) continue;
+    seen.add(lower);
+    visible.push(trimmed);
+  }
+
+  return visible;
+}
+
+export type StockIndicatorTone = 'green' | 'amber' | 'red' | 'neutral';
+
+export interface CustomerStockIndicator {
+  tone: StockIndicatorTone;
+  label: string;
+  availableCount: number;
+}
+
+export function getCustomerStockIndicator(product: {
+  stock?: number | null;
+  status?: string | null;
+  productType?: string | null;
+  condition?: string | null;
+}): CustomerStockIndicator {
+  const status = (product.status ?? 'AVAILABLE').toUpperCase();
+  const numericStock = Math.max(0, Number(product.stock ?? 0) || 0);
+
+  if (status === 'SOLD' || status === 'SOLD_OUT' || status === 'ARCHIVED' || numericStock <= 0) {
+    return { tone: 'neutral', label: 'Sold out', availableCount: 0 };
+  }
+  if (status === 'BOOKED') {
+    return { tone: 'neutral', label: 'Booked / Reserved', availableCount: 0 };
+  }
+  if (numericStock === 1) {
+    return {
+      tone: 'red',
+      label: isThriftedProduct(product) ? 'Only one available' : 'Only 1 left',
+      availableCount: 1,
+    };
+  }
+  if (numericStock === 2) {
+    return {
+      tone: 'amber',
+      label: 'Limited stock — only 2 left',
+      availableCount: 2,
+    };
+  }
+  return {
+    tone: 'green',
+    label: 'In stock',
+    availableCount: numericStock,
   };
 }

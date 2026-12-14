@@ -229,7 +229,7 @@ export const cartService = {
       `• ${product.name}${variantLabel ? ` (${variantLabel})` : ''}`,
       `• Price: ${formatPrice(unitPrice)}`,
       `• Ref: ${formatDisplaySerial(product.serialNumber, product.id)}`,
-      ...(selection ? [`• Size: ${selection.size}`] : []),
+      ...(selection && selection.size ? [`• Size: ${selection.size}`] : []),
       `• Quantity: ${quantity}`,
       `Estimated Shipping: ${formatPrice(shipping)}`,
       `Estimated Total: ${formatPrice(subtotal + shipping)}`,

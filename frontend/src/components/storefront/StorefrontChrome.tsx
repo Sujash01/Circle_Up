@@ -31,6 +31,7 @@ const NAV_GROUPS = [
       { label: "Women's One Piece", to: '/womens-one-piece' },
       { label: "Men's Upperwear (Unisex)", to: '/mens-upperwear' },
       { label: "Men's Bottomwear (Unisex)", to: '/mens-bottomwear' },
+      { label: 'Kurti', to: '/kurti' },
       { label: 'Ethnic Wear', to: '/ethnic-wear' },
     ],
   },

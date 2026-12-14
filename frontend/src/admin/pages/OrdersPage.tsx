@@ -20,6 +20,7 @@ import { useAdminToast } from '../context/AdminToastContext';
 import { useAdminAuth } from '../context/AdminAuthContext';
 import { AdminTableSkeleton } from '../components/AdminSkeleton';
 import { PackingSlipModal } from '../components/PackingSlipModal';
+import { WheelSafeNumberInput } from '../components/WheelSafeNumberInput';
 import type { AdminFinancialOrder } from '../services/adminApi';
 import type { AdminCancellationInventoryReview, Order, OrderStatus } from '@circleup/shared';
 import {
@@ -995,7 +996,7 @@ export default function OrdersPage() {
               </p>
               <label className="block space-y-1 text-xs font-semibold">
                 <span>Amount actually received (integer paise)</span>
-                <input type="number" min={1} step={1} required value={paymentAmountInput}
+                <WheelSafeNumberInput min={1} step={1} required value={paymentAmountInput}
                   onChange={(event) => setPaymentAmountInput(event.target.value)}
                   className="w-full rounded-lg border border-border bg-background px-3 py-2" />
               </label>

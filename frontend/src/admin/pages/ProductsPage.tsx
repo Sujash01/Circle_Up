@@ -1,10 +1,11 @@
-import { useEffect, useState, useMemo, useCallback, useRef } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useEffect, useState, useMemo, useCallback, useRef, type FormEvent } from 'react';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { adminApi } from '../services/adminApi';
 import { dropApi } from '../services/dropApi';
 import { useAdminAuth } from '../context/AdminAuthContext';
 import { useAdminToast } from '../context/AdminToastContext';
 import { AdminTableSkeleton } from '../components/AdminSkeleton';
+import { WheelSafeNumberInput } from '../components/WheelSafeNumberInput';
 import { CATEGORIES } from '@/data/categories';
 import { cn } from '@/lib/utils';
 import {
@@ -29,38 +30,101 @@ import {
   CheckSquare,
   Square,
   AlertOctagon,
+  ChevronsLeft,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsRight,
 } from 'lucide-react';
+
+const PAGE_SIZE_OPTIONS = [10, 25, 50, 100] as const;
+const SCROLL_STORAGE_PREFIX = 'circleup_admin_products_scroll:';
+const RETURN_SEARCH_KEY = 'circleup_admin_products_return_search';
+
+function parsePositiveInt(raw: string | null, fallback: number): number {
+  if (!raw) return fallback;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed >= 1 ? parsed : fallback;
+}
 
 export function ProductsPage() {
   const navigate = useNavigate();
+  const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { hasPermission } = useAdminAuth();
   const { showToast } = useAdminToast();
+  const showToastRef = useRef(showToast);
+  showToastRef.current = showToast;
+
+  const page = parsePositiveInt(searchParams.get('page'), 1);
+  const rawLimit = parsePositiveInt(searchParams.get('limit'), 25);
+  const limit = PAGE_SIZE_OPTIONS.includes(rawLimit as (typeof PAGE_SIZE_OPTIONS)[number]) ? rawLimit : 25;
+  const urlSearch = searchParams.get('q') ?? '';
+  const statusFilter = searchParams.get('status') || 'ALL';
+  const categoryFilter = searchParams.get('category') || 'ALL';
+  const sortOrder = (searchParams.get('sort') || 'newest') as
+    | 'newest'
+    | 'oldest'
+    | 'price-asc'
+    | 'price-desc'
+    | 'stock-asc'
+    | 'stock-desc'
+    | 'name-asc';
 
   const [products, setProducts] = useState<AdminCatalogProduct[]>([]);
   const [total, setTotal] = useState(0);
-  const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [search, setSearch] = useState('');
-  const [debouncedSearch, setDebouncedSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('ALL');
-  const [categoryFilter, setCategoryFilter] = useState('ALL');
+  const [search, setSearch] = useState(urlSearch);
+  const [pageInput, setPageInput] = useState(String(page));
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [permanentDeleteTarget, setPermanentDeleteTarget] = useState<Product | null>(null);
   const [releasingProductId, setReleasingProductId] = useState<string>();
+  const [updatingStatusIds, setUpdatingStatusIds] = useState<Record<string, boolean>>({});
   const fetchRequestRef = useRef(0);
   const hasLoadedOnceRef = useRef(false);
+  const restoredScrollKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (search === debouncedSearch) return;
+    setSearch(urlSearch);
+  }, [urlSearch]);
+
+  useEffect(() => {
+    setPageInput(String(page));
+  }, [page]);
+
+  const updateListingParams = useCallback(
+    (
+      updater: (next: URLSearchParams) => void,
+      options: { replace?: boolean } = {},
+    ) => {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          updater(next);
+          return next;
+        },
+        options,
+      );
+    },
+    [setSearchParams],
+  );
+
+  useEffect(() => {
+    if (search === urlSearch) return;
     const timer = setTimeout(() => {
-      setDebouncedSearch(search);
-      setPage(1);
+      updateListingParams(
+        (next) => {
+          if (search.trim()) next.set('q', search.trim());
+          else next.delete('q');
+          next.set('page', '1');
+        },
+        { replace: true },
+      );
     }, 250);
     return () => clearTimeout(timer);
-  }, [search, debouncedSearch]);
+  }, [search, urlSearch, updateListingParams]);
 
   const loadProducts = useCallback(async (isInitial = false) => {
     const requestId = ++fetchRequestRef.current;
@@ -73,47 +137,138 @@ export function ProductsPage() {
       }
       const res = await adminApi.getProducts({
         page,
-        limit: 25,
-        search: debouncedSearch.trim() || undefined,
+        limit,
+        search: urlSearch.trim() || undefined,
         category: categoryFilter !== 'ALL' ? categoryFilter : undefined,
         status: statusFilter !== 'ALL' ? statusFilter : undefined,
+        sort: sortOrder,
         includeArchived: statusFilter === 'ARCHIVED',
         includeDeleted: false,
       });
       if (requestId !== fetchRequestRef.current) return;
       hasLoadedOnceRef.current = true;
+      const nextTotal = res.meta?.total ?? (res.data?.length || 0);
+      const nextTotalPages = Math.max(res.meta?.totalPages || Math.ceil(nextTotal / limit) || 1, 1);
+      if (page > nextTotalPages) {
+        updateListingParams(
+          (next) => {
+            next.set('page', String(nextTotalPages));
+          },
+          { replace: true },
+        );
+        return;
+      }
       setProducts(res.data || []);
-      setTotal(res.meta?.total ?? (res.data?.length || 0));
-      setTotalPages(Math.max(res.meta?.totalPages || 1, 1));
+      setTotal(nextTotal);
+      setTotalPages(nextTotalPages);
     } catch (err: unknown) {
       if (requestId !== fetchRequestRef.current) return;
       const msg = err instanceof Error ? err.message : 'Failed to load products.';
       setLoadError(msg);
-      showToast(msg, 'error');
+      showToastRef.current(msg, 'error');
     } finally {
       if (requestId === fetchRequestRef.current) {
         setIsLoading(false);
         setIsRefreshing(false);
       }
     }
-  }, [page, debouncedSearch, categoryFilter, statusFilter, showToast]);
+  }, [page, limit, urlSearch, categoryFilter, statusFilter, sortOrder, updateListingParams]);
 
   useEffect(() => {
     void loadProducts(!hasLoadedOnceRef.current);
   }, [loadProducts]);
 
+  // Restore exact scroll position once list has rendered for the current query string
+  useEffect(() => {
+    if (isLoading || products.length === 0) return;
+    const scrollKey = `${SCROLL_STORAGE_PREFIX}${location.search}`;
+    if (restoredScrollKeyRef.current === scrollKey) return;
+    restoredScrollKeyRef.current = scrollKey;
+    try {
+      const saved = window.sessionStorage.getItem(scrollKey);
+      if (saved !== null) {
+        window.sessionStorage.removeItem(scrollKey);
+        const y = Number(saved);
+        if (Number.isFinite(y) && y > 0) {
+          window.requestAnimationFrame(() => {
+            window.scrollTo({ top: y, behavior: 'instant' });
+          });
+        }
+      }
+    } catch {
+      // ignore storage failures
+    }
+  }, [isLoading, products.length, location.search]);
+
+  const goToPage = (targetPage: number) => {
+    const clamped = Math.min(Math.max(1, targetPage), totalPages);
+    setSelectedIds([]);
+    setPageInput(String(clamped));
+    if (clamped === page) return;
+    updateListingParams((next) => {
+      next.set('page', String(clamped));
+    });
+  };
+
+  const handleDirectPageJump = (e: FormEvent) => {
+    e.preventDefault();
+    const parsed = Number.parseInt(pageInput, 10);
+    if (!Number.isFinite(parsed)) {
+      setPageInput(String(page));
+      return;
+    }
+    goToPage(parsed);
+  };
+
+  const handleNavigateToEdit = (productKey: string) => {
+    try {
+      window.sessionStorage.setItem(`${SCROLL_STORAGE_PREFIX}${location.search}`, String(window.scrollY));
+      window.sessionStorage.setItem(RETURN_SEARCH_KEY, location.search);
+    } catch {
+      // ignore storage errors
+    }
+    navigate(`/admin/products/${encodeURIComponent(productKey)}/edit`, {
+      state: { returnSearch: location.search },
+    });
+  };
+
   const filteredProducts = products;
+  const rowIdentifier = (p: AdminCatalogProduct | Product) => p.id || '';
 
   const toggleSelectAll = () => {
     if (selectedIds.length === filteredProducts.length) {
       setSelectedIds([]);
     } else {
-      setSelectedIds(filteredProducts.map((p) => p.serialNumber));
+      setSelectedIds(filteredProducts.map(rowIdentifier).filter(Boolean));
     }
   };
 
   const toggleSelectOne = (id: string) => {
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
+  };
+
+  const handleStatusChange = async (product: AdminCatalogProduct, nextStatus: string) => {
+    const targetId = rowIdentifier(product);
+    if (!targetId || updatingStatusIds[targetId] || product.status === nextStatus) return;
+
+    setUpdatingStatusIds((prev) => ({ ...prev, [targetId]: true }));
+    try {
+      const updated = await adminApi.updateProductStatus(targetId, nextStatus);
+      setProducts((prev) =>
+        prev.map((item) =>
+          rowIdentifier(item) === targetId ? { ...item, ...updated, dropStaged: item.dropStaged } : item,
+        ),
+      );
+      showToast(`Status updated to ${INVENTORY_STATUSES[nextStatus as InventoryStatusCode]?.label || nextStatus}.`, 'success');
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Failed to update inventory status.', 'error');
+    } finally {
+      setUpdatingStatusIds((prev) => {
+        const next = { ...prev };
+        delete next[targetId];
+        return next;
+      });
+    }
   };
 
   const handleDuplicate = async (id: string) => {
@@ -162,11 +317,15 @@ export function ProductsPage() {
   const handlePermanentDelete = async () => {
     if (!permanentDeleteTarget) return;
     try {
-      const targetId = permanentDeleteTarget.serialNumber;
+      const targetId = rowIdentifier(permanentDeleteTarget);
       const result = await adminApi.permanentDeleteProduct(targetId);
-      showToast(result?.data?.message ?? `Product ${targetId} permanently deleted.`, 'success');
+      showToast(result?.data?.message ?? `Product ${permanentDeleteTarget.serialNumber || targetId} permanently deleted.`, 'success');
       setPermanentDeleteTarget(null);
-      await loadProducts();
+      if (products.length === 1 && page > 1) {
+        goToPage(page - 1);
+      } else {
+        await loadProducts();
+      }
     } catch (err: unknown) {
       showToast(err instanceof Error ? err.message : 'Cannot delete product associated with customer orders.', 'error');
     }
@@ -184,21 +343,24 @@ export function ProductsPage() {
     }
   };
 
-  const categories = useMemo(() => {
-    const set = new Set<string>(CATEGORIES.map((c) => c.slug));
+  const categoryOptions = useMemo(() => {
+    const map = new Map<string, string>(CATEGORIES.map((c) => [c.slug, c.title]));
+    if (!map.has('kurti')) map.set('kurti', 'Kurti');
+    if (!map.has('womens-bottomwear')) map.set('womens-bottomwear', "Women's Bottomwear");
+    if (!map.has('rentals')) map.set('rentals', 'Rentals');
     for (const p of products) {
-      if (p.category) set.add(p.category);
+      if (p.category && !map.has(p.category)) map.set(p.category, p.category);
       if (Array.isArray(p.categories)) {
         for (const c of p.categories) {
-          if (c) set.add(c);
+          if (c && !map.has(c)) map.set(c, c);
         }
       }
     }
-    return Array.from(set);
+    return Array.from(map.entries()).map(([slug, label]) => ({ slug, label }));
   }, [products]);
 
   const hasActiveFilters =
-    Boolean(debouncedSearch.trim()) || statusFilter !== 'ALL' || categoryFilter !== 'ALL';
+    Boolean(urlSearch.trim()) || statusFilter !== 'ALL' || categoryFilter !== 'ALL' || sortOrder !== 'newest';
 
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
@@ -246,11 +408,16 @@ export function ProductsPage() {
           <div className="flex items-center gap-1.5 text-xs">
             <Filter className="size-3.5 text-[#8b5a3e]" />
             <select
+              aria-label="Filter by status"
               value={statusFilter}
               onChange={(e) => {
-                setStatusFilter(e.target.value);
-                setPage(1);
+                const val = e.target.value;
                 setSelectedIds([]);
+                updateListingParams((next) => {
+                  if (val === 'ALL') next.delete('status');
+                  else next.set('status', val);
+                  next.set('page', '1');
+                });
               }}
               className="bg-white/80 border border-[#1e2a1c]/15 rounded-xl px-2.5 py-1.5 text-xs text-[#1e2a1c] focus:outline-none font-medium"
             >
@@ -268,20 +435,48 @@ export function ProductsPage() {
           </div>
 
           <select
+            aria-label="Filter by category"
             value={categoryFilter}
             onChange={(e) => {
-              setCategoryFilter(e.target.value);
-              setPage(1);
+              const val = e.target.value;
               setSelectedIds([]);
+              updateListingParams((next) => {
+                if (val === 'ALL') next.delete('category');
+                else next.set('category', val);
+                next.set('page', '1');
+              });
             }}
             className="bg-white/80 border border-[#1e2a1c]/15 rounded-xl px-2.5 py-1.5 text-xs text-[#1e2a1c] focus:outline-none font-medium"
           >
             <option value="ALL">All Categories</option>
-            {categories.map((c) => (
-              <option key={c} value={c}>
-                {c}
+            {categoryOptions.map((c) => (
+              <option key={c.slug} value={c.slug}>
+                {c.label}
               </option>
             ))}
+          </select>
+
+          <select
+            aria-label="Sort catalog products"
+            value={sortOrder}
+            onChange={(e) => {
+              const val = e.target.value;
+              setSelectedIds([]);
+              updateListingParams((next) => {
+                if (val === 'newest') next.delete('sort');
+                else next.set('sort', val);
+                next.set('page', '1');
+              });
+            }}
+            className="bg-white/80 border border-[#1e2a1c]/15 rounded-xl px-2.5 py-1.5 text-xs text-[#1e2a1c] focus:outline-none font-medium"
+          >
+            <option value="newest">Sort: Newest</option>
+            <option value="oldest">Sort: Oldest</option>
+            <option value="price-asc">Price: Low to High</option>
+            <option value="price-desc">Price: High to Low</option>
+            <option value="stock-asc">Stock: Low to High</option>
+            <option value="stock-desc">Stock: High to Low</option>
+            <option value="name-asc">Name: A to Z</option>
           </select>
 
           <button
@@ -367,11 +562,8 @@ export function ProductsPage() {
             type="button"
             onClick={() => {
               setSearch('');
-              setDebouncedSearch('');
-              setStatusFilter('ALL');
-              setCategoryFilter('ALL');
-              setPage(1);
               setSelectedIds([]);
+              setSearchParams(new URLSearchParams(), { replace: true });
             }}
             className="px-4 py-2 rounded-xl bg-[#1e2a1c]/10 text-xs font-bold text-[#1e2a1c] hover:bg-[#1e2a1c]/20"
           >
@@ -411,21 +603,23 @@ export function ProductsPage() {
               </thead>
               <tbody className="divide-y divide-[#1e2a1c]/5">
                 {filteredProducts.map((p) => {
-                  const isSelected = selectedIds.includes(p.serialNumber);
+                  const itemKey = rowIdentifier(p);
+                  const isSelected = selectedIds.includes(itemKey);
                   const isArchived = p.status === 'ARCHIVED';
                   const catCode = p.categoryCode || extractCategoryCodeFromSerial(p.serialNumber);
                   const rawStatus = (p.status || '').toUpperCase() as InventoryStatusCode;
                   const statusMeta = INVENTORY_STATUSES[rawStatus];
+                  const isUpdatingStatus = Boolean(updatingStatusIds[itemKey]);
 
                   return (
                     <tr
-                      key={p.serialNumber}
+                      key={itemKey}
                       className={`hover:bg-[#1e2a1c]/5 transition-colors ${isSelected ? 'bg-[#1e2a1c]/8' : ''}`}
                     >
                       <td className="py-3 px-3 text-center">
                         <button
                           type="button"
-                          onClick={() => toggleSelectOne(p.serialNumber)}
+                          onClick={() => toggleSelectOne(itemKey)}
                           className="text-[#1e2a1c]/70 hover:text-[#1e2a1c]"
                           aria-label={`Select ${p.name}`}
                         >
@@ -503,7 +697,32 @@ export function ProductsPage() {
                       </td>
 
                       <td className="py-3 px-3 text-center">
-                        {statusMeta ? (
+                        {hasPermission('products:edit') && !p.dropStaged ? (
+                          <select
+                            aria-label={`Inventory status for ${p.name}`}
+                            disabled={isUpdatingStatus}
+                            value={rawStatus}
+                            onChange={(e) => void handleStatusChange(p, e.target.value)}
+                            style={
+                              statusMeta
+                                ? {
+                                    backgroundColor: statusMeta.bgColor,
+                                    color: statusMeta.textColor,
+                                    borderColor: statusMeta.borderColor,
+                                  }
+                                : undefined
+                            }
+                            className="inline-block max-w-[140px] px-2 py-1 rounded-full text-[0.65rem] font-bold uppercase tracking-wider border shadow-2xs cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#1e2a1c]/40 disabled:opacity-60"
+                          >
+                            {Object.values(INVENTORY_STATUSES).map((st) => (
+                              <option key={st.code} value={st.code}>
+                                {st.badgeText}
+                              </option>
+                            ))}
+                            <option value="DRAFT">Draft</option>
+                            <option value="ARCHIVED">Archived</option>
+                          </select>
+                        ) : statusMeta ? (
                           <span
                             style={{
                               backgroundColor: statusMeta.bgColor,
@@ -556,7 +775,7 @@ export function ProductsPage() {
                           {hasPermission('products:edit') && (
                             <button
                               type="button"
-                              onClick={() => navigate(`/admin/products/${encodeURIComponent(p.serialNumber || p.id || '')}/edit`)}
+                              onClick={() => handleNavigateToEdit(itemKey)}
                               className="p-1.5 rounded-lg hover:bg-[#1e2a1c]/10 text-[#1e2a1c]/70 hover:text-[#1e2a1c] transition-colors"
                               title="Edit product"
                             >
@@ -567,7 +786,7 @@ export function ProductsPage() {
                           {hasPermission('products:copy') && (
                             <button
                               type="button"
-                              onClick={() => handleDuplicate(p.serialNumber)}
+                              onClick={() => handleDuplicate(itemKey)}
                               className="p-1.5 rounded-lg hover:bg-[#1e2a1c]/10 text-[#1e2a1c]/70 hover:text-[#1e2a1c] transition-colors"
                               title="Duplicate as draft copy"
                             >
@@ -579,7 +798,7 @@ export function ProductsPage() {
                             isArchived ? (
                               <button
                                 type="button"
-                                onClick={() => handleRestore(p.serialNumber)}
+                                onClick={() => handleRestore(itemKey)}
                                 className="p-1.5 rounded-lg hover:bg-emerald-100 text-emerald-800 transition-colors"
                                 title="Restore to catalog"
                               >
@@ -588,7 +807,7 @@ export function ProductsPage() {
                             ) : (
                               <button
                                 type="button"
-                                onClick={() => handleSoftDelete(p.serialNumber)}
+                                onClick={() => handleSoftDelete(itemKey)}
                                 className="p-1.5 rounded-lg hover:bg-stone-200 text-stone-700 transition-colors"
                                 title="Archive / Soft Delete"
                               >
@@ -615,37 +834,101 @@ export function ProductsPage() {
               </tbody>
             </table>
           </div>
-          {totalPages > 1 && (
-            <div className="flex items-center justify-between px-4 py-3 border-t border-[#1e2a1c]/10 bg-white/60 text-xs">
-              <span className="text-[#1e2a1c]/70">
-                Page {page} of {totalPages} ({total} total)
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-t border-[#1e2a1c]/10 bg-white/60 text-xs">
+            <div className="flex flex-wrap items-center gap-3 text-[#1e2a1c]/75">
+              <span>
+                Page <strong className="text-[#1e2a1c]">{page}</strong> of <strong className="text-[#1e2a1c]">{totalPages}</strong> ({total} total)
               </span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={page <= 1 || isRefreshing}
-                  onClick={() => {
+              <label className="inline-flex items-center gap-1.5">
+                <span>Rows:</span>
+                <select
+                  aria-label="Products per page"
+                  value={limit}
+                  onChange={(e) => {
+                    const nextLimit = Number.parseInt(e.target.value, 10) || 25;
                     setSelectedIds([]);
-                    setPage((p) => Math.max(1, p - 1));
+                    updateListingParams((next) => {
+                      next.set('limit', String(nextLimit));
+                      next.set('page', '1');
+                    });
                   }}
-                  className="px-3 py-1.5 rounded-lg border border-[#1e2a1c]/15 bg-white hover:bg-[#1e2a1c]/5 disabled:opacity-40 font-semibold text-[#1e2a1c]"
+                  className="rounded-lg border border-[#1e2a1c]/15 bg-white px-2 py-1 text-xs font-semibold text-[#1e2a1c]"
                 >
-                  Previous
-                </button>
-                <button
-                  type="button"
-                  disabled={page >= totalPages || isRefreshing}
-                  onClick={() => {
-                    setSelectedIds([]);
-                    setPage((p) => Math.min(totalPages, p + 1));
-                  }}
-                  className="px-3 py-1.5 rounded-lg border border-[#1e2a1c]/15 bg-white hover:bg-[#1e2a1c]/5 disabled:opacity-40 font-semibold text-[#1e2a1c]"
-                >
-                  Next
-                </button>
-              </div>
+                  {PAGE_SIZE_OPTIONS.map((opt) => (
+                    <option key={opt} value={opt}>
+                      {opt}
+                    </option>
+                  ))}
+                </select>
+              </label>
             </div>
-          )}
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                aria-label="First page"
+                disabled={page <= 1 || isRefreshing}
+                onClick={() => goToPage(1)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#1e2a1c]/15 bg-white hover:bg-[#1e2a1c]/5 disabled:opacity-40 font-semibold text-[#1e2a1c]"
+              >
+                <ChevronsLeft className="size-3.5" />
+                <span className="hidden sm:inline">First</span>
+              </button>
+              <button
+                type="button"
+                aria-label="Previous page"
+                disabled={page <= 1 || isRefreshing}
+                onClick={() => goToPage(page - 1)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#1e2a1c]/15 bg-white hover:bg-[#1e2a1c]/5 disabled:opacity-40 font-semibold text-[#1e2a1c]"
+              >
+                <ChevronLeft className="size-3.5" />
+                <span>Previous</span>
+              </button>
+
+              <form onSubmit={handleDirectPageJump} className="inline-flex items-center gap-1 mx-1">
+                <label htmlFor="admin-products-page-jump" className="sr-only">
+                  Go to page
+                </label>
+                <WheelSafeNumberInput
+                  id="admin-products-page-jump"
+                  min={1}
+                  max={totalPages}
+                  value={pageInput}
+                  onChange={(e) => setPageInput(e.target.value)}
+                  className="w-14 rounded-lg border border-[#1e2a1c]/20 bg-white px-2 py-1 text-center text-xs font-semibold text-[#1e2a1c]"
+                  aria-label="Page number"
+                />
+                <button
+                  type="submit"
+                  disabled={isRefreshing}
+                  className="px-2.5 py-1.5 rounded-lg border border-[#1e2a1c]/15 bg-white hover:bg-[#1e2a1c]/5 disabled:opacity-40 font-semibold text-[#1e2a1c]"
+                >
+                  Go
+                </button>
+              </form>
+
+              <button
+                type="button"
+                aria-label="Next page"
+                disabled={page >= totalPages || isRefreshing}
+                onClick={() => goToPage(page + 1)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#1e2a1c]/15 bg-white hover:bg-[#1e2a1c]/5 disabled:opacity-40 font-semibold text-[#1e2a1c]"
+              >
+                <span>Next</span>
+                <ChevronRight className="size-3.5" />
+              </button>
+              <button
+                type="button"
+                aria-label="Last page"
+                disabled={page >= totalPages || isRefreshing}
+                onClick={() => goToPage(totalPages)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#1e2a1c]/15 bg-white hover:bg-[#1e2a1c]/5 disabled:opacity-40 font-semibold text-[#1e2a1c]"
+              >
+                <span className="hidden sm:inline">Last</span>
+                <ChevronsRight className="size-3.5" />
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

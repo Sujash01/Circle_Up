@@ -1,7 +1,6 @@
 import axios, { type AxiosInstance } from 'axios';
 import { normalizeApiError } from '@/services/apiClient';
 import { clearStorefrontCache } from '@/services/storefrontApi';
-import { productService } from '@/services/productService';
 import type {
   AdminUser,
   AdminCatalogProduct,
@@ -87,8 +86,10 @@ const SETTINGS_OVERRIDES_KEY = 'circleup_site_settings_override';
 
 function refreshCatalogAfterWrite() {
   clearStorefrontCache();
-  void productService.refreshLiveSync();
 }
+
+const inFlightProductUpdates = new Map<string, Promise<Product>>();
+const inFlightStatusUpdates = new Map<string, Promise<Product>>();
 
 let currentCsrfToken = typeof window !== 'undefined' ? (localStorage.getItem(CSRF_TOKEN_KEY) || '') : '';
 
@@ -359,18 +360,51 @@ export const adminApi = {
   },
 
   async updateProduct(id: string, data: Partial<AdminProductFormValues>) {
-    try {
-      const res = await adminClient.put<{ data: Product }>(`/products/${id}`, data);
-      refreshCatalogAfterWrite();
-      return res.data.data;
-    } catch (err) {
-      throw normalizeApiError(err);
-    }
+    const encoded = encodeURIComponent(id);
+    const existing = inFlightProductUpdates.get(encoded);
+    if (existing) return existing;
+
+    const reqPromise = (async () => {
+      try {
+        const res = await adminClient.put<{ data: Product }>(`/products/${encoded}`, data);
+        refreshCatalogAfterWrite();
+        return res.data.data;
+      } catch (err) {
+        throw normalizeApiError(err);
+      } finally {
+        inFlightProductUpdates.delete(encoded);
+      }
+    })();
+
+    inFlightProductUpdates.set(encoded, reqPromise);
+    return reqPromise;
+  },
+
+  async updateProductStatus(id: string, status: string) {
+    const encoded = encodeURIComponent(id);
+    const flightKey = `${encoded}:${status}`;
+    const existing = inFlightStatusUpdates.get(flightKey);
+    if (existing) return existing;
+
+    const reqPromise = (async () => {
+      try {
+        const res = await adminClient.patch<{ data: Product }>(`/products/${encoded}/status`, { status });
+        refreshCatalogAfterWrite();
+        return res.data.data;
+      } catch (err) {
+        throw normalizeApiError(err);
+      } finally {
+        inFlightStatusUpdates.delete(flightKey);
+      }
+    })();
+
+    inFlightStatusUpdates.set(flightKey, reqPromise);
+    return reqPromise;
   },
 
   async duplicateProduct(id: string) {
     try {
-      const res = await adminClient.post<{ data: Product }>(`/products/${id}/duplicate`);
+      const res = await adminClient.post<{ data: Product }>(`/products/${encodeURIComponent(id)}/duplicate`);
       refreshCatalogAfterWrite();
       return res.data.data;
     } catch (err) {
@@ -390,7 +424,7 @@ export const adminApi = {
 
   async softDeleteProduct(id: string) {
     try {
-      const res = await adminClient.delete(`/products/${id}`);
+      const res = await adminClient.delete(`/products/${encodeURIComponent(id)}`);
       refreshCatalogAfterWrite();
       return res.data;
     } catch (err) {
@@ -400,7 +434,7 @@ export const adminApi = {
 
   async restoreProduct(id: string) {
     try {
-      const res = await adminClient.post<{ data: { message: string } }>(`/products/${id}/restore`);
+      const res = await adminClient.post<{ data: { message: string } }>(`/products/${encodeURIComponent(id)}/restore`);
       refreshCatalogAfterWrite();
       return res.data;
     } catch (err) {
@@ -410,7 +444,7 @@ export const adminApi = {
 
   async permanentDeleteProduct(id: string) {
     try {
-      const res = await adminClient.delete<{ data: { message: string; archivedForDrop?: true } }>(`/products/${id}/permanent`);
+      const res = await adminClient.delete<{ data: { message: string; archivedForDrop?: true } }>(`/products/${encodeURIComponent(id)}/permanent`);
       refreshCatalogAfterWrite();
       return res.data;
     } catch (err) {

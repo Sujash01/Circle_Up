@@ -19,9 +19,12 @@ import {
   isBrandNewProduct,
   isThriftedProduct,
   normalizeCategoryLabel,
+  normalizeCategorySlug,
+  normalizeExplicitSizeList,
   normalizePriceToPaise,
   normalizeProductCategories,
   productMatchesHomepageRail,
+  sanitizeMeasurementsData,
   type HomepageRailId,
   type IProductItem,
   type ProductListQuery,
@@ -141,6 +144,28 @@ export async function generateUniqueSlug(
   return candidate;
 }
 
+function sanitizeVariants(rawVariants: unknown): ProductType['variants'] {
+  if (!Array.isArray(rawVariants)) return [];
+  const valid: ProductType['variants'] = [];
+  for (const variant of rawVariants) {
+    if (!variant || typeof variant !== 'object') continue;
+    const rec = variant as Record<string, unknown>;
+    const size = typeof rec.size === 'string' ? rec.size.trim() : '';
+    const label = typeof rec.label === 'string' ? rec.label.trim() : size;
+    if (!size && !label) continue;
+    const rawMeas = sanitizeMeasurementsData(rec.measurements);
+    valid.push({
+      id: typeof rec.id === 'string' && rec.id.trim() ? rec.id.trim() : `var-${valid.length}-${size.toLowerCase().replace(/[^a-z0-9]/g, '-')}`,
+      label: label || size,
+      size: size || label,
+      stock: Math.max(0, Math.floor(Number(rec.stock ?? 0) || 0)),
+      ...(rec.priceOverride != null ? { priceOverride: normalizePriceToPaise(rec.priceOverride) } : {}),
+      ...(Object.keys(rawMeas).length > 0 ? { measurements: rawMeas } : {}),
+    });
+  }
+  return valid;
+}
+
 function buildProductRow(
   data: Partial<ProductType>,
   serialNumber: string,
@@ -148,13 +173,18 @@ function buildProductRow(
   categoryCode: string | undefined,
 ): Record<string, unknown> {
   const measurements = data.measurements;
-  const measurementsData = (data as Partial<ProductType> & { measurementsData?: Record<string, string> }).measurementsData;
+  const rawMeasurementsData = (data as Partial<ProductType> & { measurementsData?: Record<string, string> }).measurementsData;
+  const cleanedMeasData = sanitizeMeasurementsData(
+    rawMeasurementsData || (typeof measurements === 'object' && measurements ? measurements : {}),
+  );
+  const cleanedSizes = normalizeExplicitSizeList(data.sizes);
+  const cleanedVariants = sanitizeVariants(data.variants);
   return {
     serial_number: serialNumber,
     category_code: categoryCode || null,
     size_category: data.sizeCategory || null,
-    measurements: typeof measurements === 'string' ? measurements : null,
-    measurements_data: measurementsData || (typeof measurements === 'object' && measurements ? measurements : {}),
+    measurements: typeof measurements === 'string' && measurements.trim() ? measurements.trim() : null,
+    measurements_data: cleanedMeasData,
     maker_note: data.makerNote || null,
     name: data.name,
     slug,
@@ -167,8 +197,8 @@ function buildProductRow(
     ...(Array.isArray(data.imageDetails)
       ? { image_details: alignProductImageDetails(data.images ?? [], data.imageDetails) }
       : {}),
-    sizes: Array.isArray(data.sizes) ? data.sizes : [],
-    variants: Array.isArray(data.variants) ? data.variants : [],
+    sizes: cleanedSizes,
+    variants: cleanedVariants,
     ...normalizeProductCategories(data.category, data.categories),
     category_label: data.categoryLabel || (data.productType === 'Fresh Find' ? 'Brand New' : 'Small Finds'),
     subcategory: data.subcategory || '',
@@ -193,14 +223,19 @@ function buildProductRow(
  */
 export function mapSupabaseRowToProductItem(row: Record<string, unknown>): IProductItem {
   const stock = typeof row.stock === 'number' ? row.stock : Number(row.stock ?? 0);
-  const images = Array.isArray(row.images) ? (row.images as string[]) : [];
-  const sizes = Array.isArray(row.sizes) ? (row.sizes as string[]) : [];
-  const tags = Array.isArray(row.tags) ? (row.tags as string[]) : [];
+  const images = Array.isArray(row.images) ? (row.images as string[]).filter((u) => typeof u === 'string' && u.length > 0) : [];
+  const rawSizes = Array.isArray(row.sizes) ? (row.sizes as string[]) : [];
+  const sizes = normalizeExplicitSizeList(rawSizes);
+  const tags = Array.isArray(row.tags)
+    ? (row.tags as unknown[]).map((t) => String(t ?? '').trim()).filter(Boolean)
+    : [];
   const rawSerial = String(row.serial_number || row.id || '').toUpperCase();
   const serialForCode = rawSerial.startsWith('CU-') ? rawSerial.slice(3) : rawSerial;
   const catCode =
     (row.category_code as string) ||
     (serialForCode ? extractCategoryCodeFromSerial(serialForCode) : undefined);
+  const explicitVariants = sanitizeVariants(row.variants);
+  const cleanedMeasData = sanitizeMeasurementsData(row.measurements_data);
 
   return {
     id: String(row.id),
@@ -219,14 +254,14 @@ export function mapSupabaseRowToProductItem(row: Record<string, unknown>): IProd
     imageDetails: Array.isArray(row.image_details) ? alignProductImageDetails(images, row.image_details) : undefined,
     sizes,
     variants:
-      Array.isArray(row.variants) && row.variants.length > 0
-        ? (row.variants as ProductType['variants'])
-        : (sizes.length > 0 ? sizes : ['One Size']).map((sz, idx) => ({
-          id: `${rawSerial || 'var'}-${idx}-${sz.toLowerCase().replace(/[^a-z0-9]/g, '-')}`,
-          label: sz,
-          size: sz,
-          stock: stock === 0 ? 0 : Math.max(1, Math.floor(stock / (sizes.length || 1))),
-        })),
+      explicitVariants.length > 0
+        ? explicitVariants
+        : sizes.map((sz, idx) => ({
+            id: `${rawSerial || 'var'}-${idx}-${sz.toLowerCase().replace(/[^a-z0-9]/g, '-')}`,
+            label: sz,
+            size: sz,
+            stock: Math.floor(stock / sizes.length) + (idx < stock % sizes.length ? 1 : 0),
+          })),
     ...normalizeProductCategories(
       String(row.category || ''),
       Array.isArray(row.categories) ? (row.categories as string[]) : undefined,
@@ -242,10 +277,7 @@ export function mapSupabaseRowToProductItem(row: Record<string, unknown>): IProd
       typeof row.measurements === 'string' && row.measurements.trim().length > 0
         ? row.measurements
         : undefined,
-    measurementsData:
-      row.measurements_data && typeof row.measurements_data === 'object'
-        ? (row.measurements_data as Record<string, string>)
-        : undefined,
+    measurementsData: Object.keys(cleanedMeasData).length > 0 ? cleanedMeasData : undefined,
     makerNote: (row.maker_note as string) || undefined,
     tags,
     featured: Boolean(row.featured),
@@ -271,6 +303,7 @@ async function getAnyProductRowByIdentifier(
     const { data, error } = await client.from('products').select('*').eq('id', trimmed).maybeSingle();
     if (error) throw catalogDbError('Failed to retrieve product from catalog database.', error, 'DATABASE_UNAVAILABLE');
     if (data) return data;
+    throw new NotFoundError('Product not found.', 'PRODUCT_NOT_FOUND');
   }
   const { data: bySerial, error: serialError } = await client
     .from('products').select('*').eq('serial_number', trimmed.toUpperCase()).maybeSingle();
@@ -314,7 +347,10 @@ export const supabaseCatalogService = {
     const list = async (source: string) => {
       let dbQuery = client
         .from(source)
-        .select('*', { count: 'exact' })
+        .select(
+          'id, serial_number, category_code, size_category, name, slug, price, original_price, compare_at_price, stock, images, image_details, sizes, variants, category, categories, category_label, subcategory, product_type, condition, gender, measurements, measurements_data, tags, featured, is_new_arrival, chest_pick, badge, status, created_at, updated_at',
+          { count: 'exact' },
+        );
 
       // 1. Storefront visibility gate: exclude internal back-of-house statuses
       if (inStockOnly) {
@@ -325,10 +361,14 @@ export const supabaseCatalogService = {
         dbQuery = dbQuery.in('status', PUBLIC_STOREFRONT_STATUSES);
       }
 
-      // 2. Category (matches primary category or multi-category membership)
+      // 2. Category (matches primary category, multi-category membership, and canonical legacy aliases)
       if (category && category !== 'all') {
-        const cleanCat = cleanFilterText(category);
-        if (cleanCat) {
+        const cleanCat = cleanFilterText(normalizeCategorySlug(category) || category);
+        if (cleanCat === 'kurti') {
+          dbQuery = dbQuery.or('category.eq.kurti,categories.cs.{kurti},subcategory.ilike.%kurti%,category_code.eq.KU');
+        } else if (cleanCat === 'womens-bottomwear') {
+          dbQuery = dbQuery.or('category.eq.womens-bottomwear,categories.cs.{womens-bottomwear},category.ilike.Women bottom%');
+        } else if (cleanCat) {
           dbQuery = dbQuery.or(`category.eq.${cleanCat},categories.cs.{${cleanCat}}`);
         }
       }
@@ -379,6 +419,8 @@ export const supabaseCatalogService = {
       // 11. Sorting
       if (newArrivalsOnly) {
         dbQuery = dbQuery.order('drop_position');
+      } else if (sort === 'oldest') {
+        dbQuery = dbQuery.order('created_at', { ascending: true });
       } else if (sort === 'price-asc') {
         dbQuery = dbQuery.order('price', { ascending: true });
       } else if (sort === 'price-desc') {
@@ -659,7 +701,7 @@ export const supabaseCatalogService = {
     let dbQuery = client
       .from('products')
       .select(
-        'id, serial_number, category_code, size_category, name, slug, price, original_price, compare_at_price, stock, images, image_details, sizes, variants, category, categories, category_label, subcategory, product_type, condition, gender, featured, chest_pick, is_new_arrival, badge, status, created_at, updated_at, drop_staged',
+        'id, serial_number, category_code, size_category, name, slug, price, original_price, compare_at_price, stock, images, image_details, sizes, variants, category, categories, category_label, subcategory, product_type, condition, gender, featured, chest_pick, is_new_arrival, badge, tags, status, created_at, updated_at, drop_staged',
         { count: 'exact' },
       );
 
@@ -679,8 +721,12 @@ export const supabaseCatalogService = {
     }
 
     if (query.category && query.category !== 'all' && query.category !== 'ALL') {
-      const cleanCat = cleanFilterText(query.category);
-      if (cleanCat) {
+      const cleanCat = cleanFilterText(normalizeCategorySlug(query.category) || query.category);
+      if (cleanCat === 'kurti') {
+        dbQuery = dbQuery.or('category.eq.kurti,categories.cs.{kurti},subcategory.ilike.%kurti%,category_code.eq.KU');
+      } else if (cleanCat === 'womens-bottomwear') {
+        dbQuery = dbQuery.or('category.eq.womens-bottomwear,categories.cs.{womens-bottomwear},category.ilike.Women bottom%');
+      } else if (cleanCat) {
         dbQuery = dbQuery.or(`category.eq.${cleanCat},categories.cs.{${cleanCat}}`);
       }
     }
@@ -694,7 +740,22 @@ export const supabaseCatalogService = {
       }
     }
 
-    dbQuery = dbQuery.order('created_at', { ascending: false }).range(skip, skip + limit - 1);
+    if (query.sort === 'oldest') {
+      dbQuery = dbQuery.order('created_at', { ascending: true });
+    } else if (query.sort === 'price-asc') {
+      dbQuery = dbQuery.order('price', { ascending: true });
+    } else if (query.sort === 'price-desc') {
+      dbQuery = dbQuery.order('price', { ascending: false });
+    } else if (query.sort === 'stock-asc') {
+      dbQuery = dbQuery.order('stock', { ascending: true });
+    } else if (query.sort === 'stock-desc') {
+      dbQuery = dbQuery.order('stock', { ascending: false });
+    } else if (query.sort === 'name-asc') {
+      dbQuery = dbQuery.order('name', { ascending: true });
+    } else {
+      dbQuery = dbQuery.order('created_at', { ascending: false });
+    }
+    dbQuery = dbQuery.range(skip, skip + limit - 1);
 
     const { data, error, count } = await dbQuery;
 
@@ -826,23 +887,23 @@ export const supabaseCatalogService = {
       rowUpdates.stock = updates.stock;
     }
     if (updates.images !== undefined) rowUpdates.images = updates.images;
-    if (updates.sizes !== undefined) rowUpdates.sizes = updates.sizes;
-    if (updates.variants !== undefined) rowUpdates.variants = updates.variants;
+    if (updates.sizes !== undefined) rowUpdates.sizes = normalizeExplicitSizeList(updates.sizes);
+    if (updates.variants !== undefined) rowUpdates.variants = sanitizeVariants(updates.variants);
     if (updates.category !== undefined || updates.categories !== undefined) {
       const normalized = normalizeProductCategories(updates.category, updates.categories);
       rowUpdates.category = normalized.category;
       rowUpdates.categories = normalized.categories;
     }
-    if (updates.categoryLabel !== undefined) rowUpdates.category_label = updates.categoryLabel;
-    if (updates.categoryCode !== undefined) rowUpdates.category_code = updates.categoryCode;
-    if (updates.sizeCategory !== undefined) rowUpdates.size_category = updates.sizeCategory;
+    if (updates.categoryLabel !== undefined) rowUpdates.category_label = updates.categoryLabel || null;
+    if (updates.categoryCode !== undefined) rowUpdates.category_code = updates.categoryCode || null;
+    if (updates.sizeCategory !== undefined) rowUpdates.size_category = updates.sizeCategory || null;
     if (updates.measurements !== undefined) {
-      rowUpdates.measurements = typeof updates.measurements === 'string' ? updates.measurements : null;
+      rowUpdates.measurements = typeof updates.measurements === 'string' && updates.measurements.trim() ? updates.measurements.trim() : null;
       if (typeof updates.measurements === 'object' && updates.measurements !== null) {
-        rowUpdates.measurements_data = updates.measurements;
+        rowUpdates.measurements_data = sanitizeMeasurementsData(updates.measurements);
       }
     }
-    if (updates.measurementsData !== undefined) rowUpdates.measurements_data = updates.measurementsData;
+    if (updates.measurementsData !== undefined) rowUpdates.measurements_data = sanitizeMeasurementsData(updates.measurementsData);
     if (updates.makerNote !== undefined) rowUpdates.maker_note = updates.makerNote;
     if (updates.subcategory !== undefined) rowUpdates.subcategory = updates.subcategory;
     if (updates.productType !== undefined) rowUpdates.product_type = updates.productType;
@@ -883,7 +944,7 @@ export const supabaseCatalogService = {
         ...(existing.imageDetails ?? []),
       ]);
     }
-    if (updates.variants !== undefined && updates.stock === undefined) {
+    if (updates.variants?.length && updates.stock === undefined) {
       rowUpdates.stock = updates.variants.reduce((sum, v) => sum + Math.max(0, Number(v.stock ?? 0)), 0);
     }
     const effectiveStock = rowUpdates.stock !== undefined ? Number(rowUpdates.stock) : updates.stock;
@@ -895,9 +956,15 @@ export const supabaseCatalogService = {
         rowUpdates.status = 'ACTIVE';
       }
     }
+    if (existingRow.drop_staged && rowUpdates.status && !['DRAFT', 'ARCHIVED', 'MISSING', 'NEED_ATTENTION'].includes(String(rowUpdates.status))) {
+      throw new ConflictError('This product will go live when its drop is published.', 'DROP_PRODUCT_STAGED');
+    }
+    if (updates.status && ['AVAILABLE', 'PUBLISHED', 'ACTIVE'].includes(updates.status) && (effectiveStock ?? existing.stock) === 0) {
+      throw new ConflictError('Restock this product before making it available.', 'INVENTORY_CONFLICT');
+    }
     const query = client.from('products').update(rowUpdates).eq('id', existing.id);
     const changesStock = updates.stock !== undefined || updates.variants !== undefined;
-    const checksVersion = (changesStock || changesImages || rowUpdates.variants !== undefined) && typeof existingRow.updated_at === 'string';
+    const checksVersion = (changesStock || updates.status !== undefined || changesImages || rowUpdates.variants !== undefined) && typeof existingRow.updated_at === 'string';
     if (checksVersion) {
       query.eq('updated_at', existingRow.updated_at);
     }
@@ -1152,8 +1219,8 @@ export const supabaseCatalogService = {
     const countMap = new Map<string, number>();
     const pageSize = 500;
     for (let offset = 0; ; offset += pageSize) {
-      const { data, error } = await client.from('storefront_curated_products').select('category, categories')
-        .in('status', ['ACTIVE', 'PUBLISHED']).range(offset, offset + pageSize - 1);
+      const { data, error } = await client.from('storefront_curated_products').select('category, categories, subcategory, category_code')
+        .in('status', ['AVAILABLE', 'ACTIVE', 'PUBLISHED']).range(offset, offset + pageSize - 1);
       if (error) throw catalogDbError('Failed to fetch category counts.', error, 'DATABASE_ERROR');
       for (const row of data || []) {
         const cats = normalizeProductCategories(
@@ -1161,8 +1228,18 @@ export const supabaseCatalogService = {
           Array.isArray(row.categories) ? (row.categories as string[]) : undefined,
           '',
         ).categories;
+        const countedForRow = new Set<string>();
         for (const cat of cats) {
-          if (cat) countMap.set(cat, (countMap.get(cat) || 0) + 1);
+          const slug = normalizeCategorySlug(cat) || cat;
+          if (slug && !countedForRow.has(slug)) {
+            countedForRow.add(slug);
+            countMap.set(slug, (countMap.get(slug) || 0) + 1);
+          }
+        }
+        const sub = String(row.subcategory || '').toLowerCase();
+        const code = String(row.category_code || '').toUpperCase();
+        if ((sub.includes('kurti') || code === 'KU') && !countedForRow.has('kurti')) {
+          countMap.set('kurti', (countMap.get('kurti') || 0) + 1);
         }
       }
       if (!data || data.length < pageSize) break;
@@ -1181,7 +1258,7 @@ export const supabaseCatalogService = {
       const { data, error } = await client
         .from('storefront_public_products')
         .select('id, serial_number, name, description, slug, category, category_label, price, images, tags, subcategory')
-        .in('status', ['ACTIVE', 'PUBLISHED'])
+        .in('status', ['AVAILABLE', 'ACTIVE', 'PUBLISHED'])
         .range(offset, offset + pageSize - 1);
       if (error) throw catalogDbError('Failed to fetch products for search.', error, 'DATABASE_ERROR');
       rows.push(...(data || []) as Array<Record<string, unknown>>);

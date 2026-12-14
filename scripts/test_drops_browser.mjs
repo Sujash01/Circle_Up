@@ -91,7 +91,7 @@ async function intercept(request) {
   if (endpoint === '/admin/products/bulk' && method === 'POST') {
     const { action, ids } = JSON.parse(request.postData() ?? '{}');
     assert.equal(action, 'publish');
-    const selected = products.filter((product) => ids.includes(product.serialNumber));
+    const selected = products.filter((product) => ids.includes(product.id));
     assert.equal(selected.length, ids.length);
     for (const product of selected) {
       assert.equal(product.dropStaged, false);
@@ -169,6 +169,12 @@ async function click(page, label) {
   const handle = await button.waitHandle();
   try {
     await handle.evaluate((element) => element.scrollIntoView({ block: 'center', inline: 'nearest' }));
+    await page.waitForFunction((element) => {
+      const rect = element.getBoundingClientRect();
+      return element.matches(':enabled') && element.contains(document.elementFromPoint(
+        rect.left + rect.width / 2, rect.top + rect.height / 2,
+      ));
+    }, {}, handle);
     await button.click();
   } finally {
     await handle.dispose();
@@ -218,10 +224,12 @@ async function verifyStagingRelease(admin) {
   );
   await click(admin, 'Save as draft');
   await savedRemoval;
+  await admin.waitForSelector('button[aria-label="Stage Removed drop bag"]:enabled');
 
   await click(admin, 'New drop');
   await fill(admin, 'Drop name', 'Delete staged stock');
   await click(admin, 'Stage Deleted drop bag');
+  await admin.waitForSelector('button[aria-label="Remove Deleted drop bag"]', { visible: true });
   await click(admin, 'Save as draft');
   await admin.waitForFunction(() => document.querySelector('#drop-editor')?.textContent === 'Delete staged stock');
   const draftToDelete = [...drops.values()].find((drop) => drop.name === 'Delete staged stock');

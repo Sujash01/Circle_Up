@@ -33,6 +33,8 @@ export const InventoryCategoryCode = {
   J: 'J', // Jewellery
   CJ: 'CJ', // Counter jewellery
   SB: 'SB', // Saree & blouse
+  KU: 'KU', // Kurti
+  WB: 'WB', // Women's Bottomwear
   R: 'R', // Rental
   EX: 'EX', // Extras (toys, thrift finds etc.)
 } as const;
@@ -45,7 +47,7 @@ export interface InventoryCategoryMeta {
   name: string;
   department: 'Women' | 'Men' | 'Unisex' | 'Accessories' | 'Special';
   defaultCategorySlug: string;
-  sizeChartType?: 'women-blazer' | 'mens-blazer' | 'top-bralette' | 'mens-pants' | 'dress' | 'skirt' | 'footwear';
+  sizeChartType?: 'women-blazer' | 'mens-blazer' | 'top-bralette' | 'mens-pants' | 'dress' | 'skirt' | 'footwear' | 'kurti' | 'womens-bottomwear' | 'co-ord-set' | 'saree' | 'blouse' | 'saree-blouse' | 'handbag';
   description?: string;
 }
 
@@ -55,7 +57,7 @@ export const INVENTORY_CATEGORIES: Record<string, InventoryCategoryMeta> = {
     name: 'Co-Ords',
     department: 'Women',
     defaultCategorySlug: 'womens-one-piece',
-    sizeChartType: 'top-bralette',
+    sizeChartType: 'co-ord-set',
     description: 'Matching two-piece and multi-piece coordinated sets.',
   },
   H: {
@@ -143,7 +145,7 @@ export const INVENTORY_CATEGORIES: Record<string, InventoryCategoryMeta> = {
     name: 'Women bottom-Jeans',
     department: 'Women',
     defaultCategorySlug: 'womens-bottomwear',
-    sizeChartType: 'skirt',
+    sizeChartType: 'womens-bottomwear',
     description: 'High-waisted, flared, mom fit, and wide-leg denim.',
   },
   CWZ: {
@@ -191,6 +193,7 @@ export const INVENTORY_CATEGORIES: Record<string, InventoryCategoryMeta> = {
     name: 'Shawls',
     department: 'Accessories',
     defaultCategorySlug: 'accessories',
+    sizeChartType: 'handbag',
     description: 'Pashminas, woolen stoles, embroidered shawls, and drapes.',
   },
   BB: {
@@ -198,6 +201,7 @@ export const INVENTORY_CATEGORIES: Record<string, InventoryCategoryMeta> = {
     name: 'Bags and belts',
     department: 'Accessories',
     defaultCategorySlug: 'accessories',
+    sizeChartType: 'handbag',
     description: 'Leather handbags, shoulder bags, totes, and vintage belts.',
   },
   TCE: {
@@ -242,7 +246,7 @@ export const INVENTORY_CATEGORIES: Record<string, InventoryCategoryMeta> = {
     name: 'Women bottom-Lower',
     department: 'Women',
     defaultCategorySlug: 'womens-bottomwear',
-    sizeChartType: 'skirt',
+    sizeChartType: 'womens-bottomwear',
     description: "Women's lounge pants, joggers, and casual lowers.",
   },
   'WB-O': {
@@ -250,8 +254,24 @@ export const INVENTORY_CATEGORIES: Record<string, InventoryCategoryMeta> = {
     name: 'Women bottom-Office',
     department: 'Women',
     defaultCategorySlug: 'womens-bottomwear',
-    sizeChartType: 'skirt',
+    sizeChartType: 'womens-bottomwear',
     description: "Women's tailored formal trousers, culottes, and work slacks.",
+  },
+  WB: {
+    code: 'WB',
+    name: "Women's Bottomwear",
+    department: 'Women',
+    defaultCategorySlug: 'womens-bottomwear',
+    sizeChartType: 'womens-bottomwear',
+    description: "Women's trousers, jeans, cargos, skirts, and everyday bottoms.",
+  },
+  KU: {
+    code: 'KU',
+    name: 'Kurti',
+    department: 'Women',
+    defaultCategorySlug: 'kurti',
+    sizeChartType: 'kurti',
+    description: 'Short kurtis, long kurtis, handloom tunics, and everyday ethnic tops.',
   },
   J: {
     code: 'J',
@@ -280,6 +300,7 @@ export const INVENTORY_CATEGORIES: Record<string, InventoryCategoryMeta> = {
     name: 'Saree & blouse',
     department: 'Special',
     defaultCategorySlug: 'ethnic-wear',
+    sizeChartType: 'saree-blouse',
     description: 'Vintage silk sarees, embroidered drapes, and heritage blouses.',
   },
   R: {
@@ -427,9 +448,9 @@ export interface SizeChartDefinition {
 export const SIZE_CHARTS: Record<string, SizeChartDefinition> = {
   'women-blazer': {
     id: 'women-blazer',
-    title: 'Women Blazer Size',
-    targetGarments: 'Blazers, Tailored Jackets, Waistcoats',
-    dimensions: ['Bust', 'Waist', 'Shoulder', 'Sleeve', 'Length'],
+    title: 'Women Blazer & Outerwear Size',
+    targetGarments: 'Blazers, Tailored Jackets, Outerwear, Coats',
+    dimensions: ['Bust', 'Waist', 'Shoulder', 'Armhole', 'Sleeve Length', 'Length'],
     rows: [
       { size: 'XXS', Bust: '29-31', Waist: '23-25', Shoulder: '12.5-13', Sleeve: '20-21', Length: '23-24' },
       { size: 'XS', Bust: '31-33', Waist: '25-27', Shoulder: '13-13.5', Sleeve: '21-22', Length: '24-25' },
@@ -443,9 +464,9 @@ export const SIZE_CHARTS: Record<string, SizeChartDefinition> = {
 
   'mens-blazer': {
     id: 'mens-blazer',
-    title: "Men's Blazer",
-    targetGarments: "Men's Blazers, Suit Jackets, Outercoats, Formal Shirts",
-    dimensions: ['Chest', 'Waist', 'Shoulder', 'Sleeve', 'Length'],
+    title: "Men's / Unisex Shirts & Blazers",
+    targetGarments: "Men's Blazers, Suit Jackets, Outercoats, Shirts",
+    dimensions: ['Chest', 'Waist', 'Shoulder', 'Armhole', 'Sleeve Length', 'Length'],
     rows: [
       { size: 'XS', Chest: '34', Waist: '28', Shoulder: '16.5', Sleeve: '23.5', Length: '26' },
       { size: 'S', Chest: '36', Waist: '30', Shoulder: '17', Sleeve: '24', Length: '27' },
@@ -458,9 +479,9 @@ export const SIZE_CHARTS: Record<string, SizeChartDefinition> = {
 
   'top-bralette': {
     id: 'top-bralette',
-    title: 'Top & Bralettes',
-    targetGarments: 'Tops, Bralettes, Corsets, Camis, Blouses, Hoodies, Sweaters',
-    dimensions: ['Bust', 'Underbust', 'Waist', 'Shoulder', 'Length'],
+    title: 'Tops, Shirts & Bralettes',
+    targetGarments: 'Tops, Shirts, Bralettes, Corsets, Camis, Hoodies, Sweaters',
+    dimensions: ['Bust', 'Underbust', 'Waist', 'Shoulder', 'Armhole', 'Sleeve Length', 'Length'],
     rows: [
       { size: 'XXS', Bust: '28-30', Underbust: '25-26', Waist: '22-24', Shoulder: '13-13.5', Length: '15-17' },
       { size: 'XS', Bust: '30-32', Underbust: '26-27', Waist: '24-26', Shoulder: '13.5-14', Length: '16-18' },
@@ -476,7 +497,7 @@ export const SIZE_CHARTS: Record<string, SizeChartDefinition> = {
     id: 'mens-pants',
     title: "Men's pants",
     targetGarments: "Men's Jeans, Trousers, Office Slacks, Cargo Pants, Lowers",
-    dimensions: ['Waist', 'Hip', 'Inseam', 'Length'],
+    dimensions: ['Waist', 'Hip', 'Rise', 'Inseam', 'Outseam', 'Leg Opening', 'Length'],
     rows: [
       { size: 'XS', Waist: '28', Hip: '34', Inseam: '29', Length: '39' },
       { size: 'S', Waist: '30', Hip: '36', Inseam: '30', Length: '40' },
@@ -490,8 +511,8 @@ export const SIZE_CHARTS: Record<string, SizeChartDefinition> = {
   dress: {
     id: 'dress',
     title: 'Dresses',
-    targetGarments: 'Dresses, Bodysuits, Jumpsuits, Rompers, Co-Ord Sets',
-    dimensions: ['Bust', 'Waist', 'Hip', 'Shoulder', 'Length'],
+    targetGarments: 'Dresses, Bodysuits, Jumpsuits, Rompers',
+    dimensions: ['Bust', 'Waist', 'Hip', 'Shoulder', 'Armhole', 'Sleeve Length', 'Length'],
     rows: [
       { size: 'XXS', Bust: '28-30', Waist: '22-24', Hip: '30-32', Shoulder: '13-13.5', Length: '31-33' },
       { size: 'XS', Bust: '30-32', Waist: '24-26', Hip: '32-34', Shoulder: '13.5-14', Length: '32-34' },
@@ -505,9 +526,9 @@ export const SIZE_CHARTS: Record<string, SizeChartDefinition> = {
 
   skirt: {
     id: 'skirt',
-    title: 'Skirts & Bottoms',
-    targetGarments: 'Skirts, Shorts, Women Denim Jeans, Lowers, Office Pants',
-    dimensions: ['Waist', 'Hip', 'Length'],
+    title: 'Skirts & Shorts',
+    targetGarments: 'Skirts & Shorts',
+    dimensions: ['Waist', 'Hip', 'Length', 'Leg Opening'],
     rows: [
       { size: 'XXS', Waist: '22-24', Hip: '30-32', Length: '14-16' },
       { size: 'XS', Waist: '24-26', Hip: '32-34', Length: '15-17' },
@@ -524,6 +545,89 @@ export const SIZE_CHARTS: Record<string, SizeChartDefinition> = {
     title: 'Footwear Measurements',
     targetGarments: 'Shoes, boots, heels, and trainers',
     dimensions: ['Insole Length', 'Ball Width', 'Heel Height', 'Shaft Height'],
+    rows: [],
+  },
+
+  kurti: {
+    id: 'kurti',
+    title: 'Kurti Size & Fit Guide',
+    targetGarments: 'Short Kurtis, Long Kurtis & Tunics',
+    dimensions: ['Bust', 'Waist', 'Hip', 'Shoulder', 'Armhole', 'Sleeve Length', 'Length'],
+    rows: [
+      { size: 'XS', Bust: '32-34', Waist: '26-28', Hip: '35-37', Shoulder: '13.5', Length: '30-42' },
+      { size: 'S', Bust: '34-36', Waist: '28-30', Hip: '37-39', Shoulder: '14', Length: '31-43' },
+      { size: 'M', Bust: '36-38', Waist: '30-32', Hip: '39-41', Shoulder: '14.5', Length: '32-44' },
+      { size: 'L', Bust: '38-40', Waist: '32-34', Hip: '41-43', Shoulder: '15', Length: '33-45' },
+      { size: 'XL', Bust: '40-42', Waist: '34-36', Hip: '43-45', Shoulder: '15.5', Length: '34-46' },
+      { size: 'XXL', Bust: '42-44', Waist: '36-38', Hip: '45-47', Shoulder: '16', Length: '34-46' },
+    ],
+  },
+
+  'womens-bottomwear': {
+    id: 'womens-bottomwear',
+    title: "Women's Bottomwear Size Guide",
+    targetGarments: "Women's Jeans, Trousers, Work Pants, Cargos & Lowers",
+    dimensions: ['Waist', 'Hip', 'Rise', 'Inseam', 'Outseam', 'Leg Opening', 'Length'],
+    rows: [
+      { size: 'XXS', Waist: '22-24', Hip: '31-33', Rise: '9.5', Inseam: '27', Length: '37' },
+      { size: 'XS', Waist: '24-26', Hip: '33-35', Rise: '10', Inseam: '28', Length: '38' },
+      { size: 'S', Waist: '26-28', Hip: '35-37', Rise: '10.5', Inseam: '28.5', Length: '39' },
+      { size: 'M', Waist: '28-30', Hip: '37-39', Rise: '11', Inseam: '29', Length: '40' },
+      { size: 'L', Waist: '30-32', Hip: '39-41', Rise: '11.5', Inseam: '29.5', Length: '40.5' },
+      { size: 'XL', Waist: '32-34', Hip: '41-43', Rise: '12', Inseam: '30', Length: '41' },
+      { size: 'XXL', Waist: '34-36', Hip: '43-45', Rise: '12.5', Inseam: '30', Length: '41' },
+    ],
+  },
+
+  blouse: {
+    id: 'blouse',
+    title: 'Blouse Size Guide',
+    targetGarments: 'Saree Blouses & Tailored Ethnic Blouses',
+    dimensions: ['Bust', 'Underbust', 'Waist', 'Shoulder', 'Armhole', 'Sleeve Length', 'Length'],
+    rows: [
+      { size: 'XS', Bust: '32', Underbust: '26-27', Waist: '26', Shoulder: '13.5', Length: '13.5-14.5' },
+      { size: 'S', Bust: '34', Underbust: '28-29', Waist: '28', Shoulder: '14', Length: '14-15' },
+      { size: 'M', Bust: '36', Underbust: '30-31', Waist: '30', Shoulder: '14.5', Length: '14.5-15.5' },
+      { size: 'L', Bust: '38', Underbust: '32-33', Waist: '32', Shoulder: '15', Length: '15-16' },
+      { size: 'XL', Bust: '40', Underbust: '34-35', Waist: '34', Shoulder: '15.5', Length: '15.5-16.5' },
+    ],
+  },
+
+  saree: {
+    id: 'saree',
+    title: 'Saree Dimensions Guide',
+    targetGarments: 'Sarees & Heritage Drapes',
+    dimensions: ['Saree Length', 'Saree Width'],
+    rows: [],
+  },
+
+  'co-ord-set': {
+    id: 'co-ord-set',
+    title: 'Co-ord Set Measurement Guide',
+    targetGarments: 'Top & Bottomwear Co-ord Sets',
+    dimensions: [
+      'Top Bust', 'Top Waist', 'Top Shoulder', 'Top Armhole', 'Top Sleeve Length', 'Top Length',
+      'Bottom Waist', 'Bottom Hip', 'Bottom Rise', 'Bottom Inseam', 'Bottom Outseam', 'Bottom Leg Opening', 'Bottom Length',
+    ],
+    rows: [],
+  },
+
+  'saree-blouse': {
+    id: 'saree-blouse',
+    title: 'Saree & Blouse Set Guide',
+    targetGarments: 'Matched Sarees & Blouses',
+    dimensions: [
+      'Saree Length', 'Saree Width',
+      'Blouse Bust', 'Blouse Waist', 'Blouse Shoulder', 'Blouse Armhole', 'Blouse Sleeve Length', 'Blouse Length',
+    ],
+    rows: [],
+  },
+
+  handbag: {
+    id: 'handbag',
+    title: 'Handbags & Accessories Dimensions',
+    targetGarments: 'Handbags, Slings, Totes & Belts',
+    dimensions: ['Width', 'Height', 'Depth', 'Strap Drop', 'Length'],
     rows: [],
   },
 };
@@ -567,13 +671,34 @@ export function resolveSizeChartForCategory(
   if (lower.includes('footwear') || lower.includes('shoe')) {
     return SIZE_CHARTS['footwear'];
   }
-  if (lower.includes('blazer') || lower.includes('jacket') || lower.includes('coat')) {
+  if (lower.includes('co-ord') || lower.includes('coord') || lower === 'set') {
+    return SIZE_CHARTS['co-ord-set'];
+  }
+  if (lower.includes('saree') && lower.includes('blouse')) {
+    return SIZE_CHARTS['saree-blouse'];
+  }
+  if (lower.includes('saree')) {
+    return SIZE_CHARTS['saree'];
+  }
+  if (lower.includes('blouse')) {
+    return SIZE_CHARTS['blouse'];
+  }
+  if (lower.includes('kurti')) {
+    return SIZE_CHARTS['kurti'];
+  }
+  if (lower.includes('handbag') || lower.includes('bag') || lower.includes('accessories')) {
+    return SIZE_CHARTS['handbag'];
+  }
+  if (lower.includes('blazer') || lower.includes('jacket') || lower.includes('coat') || lower.includes('outerwear')) {
     return lower.includes('men') ? SIZE_CHARTS['mens-blazer'] : SIZE_CHARTS['women-blazer'];
   }
-  if (lower.includes('dress') || lower.includes('bodysuit') || lower.includes('jumpsuit') || lower.includes('romper') || lower.includes('one-piece') || lower.includes('co-ord')) {
+  if (lower.includes('dress') || lower.includes('bodysuit') || lower.includes('jumpsuit') || lower.includes('romper') || lower.includes('one-piece')) {
     return SIZE_CHARTS['dress'];
   }
-  if (lower.includes('skirt') || lower.includes('short') || (lower.includes('women') && (lower.includes('jean') || lower.includes('bottom')))) {
+  if (lower.includes('womens-bottomwear') || (lower.includes('women') && (lower.includes('jean') || lower.includes('bottom')))) {
+    return SIZE_CHARTS['womens-bottomwear'];
+  }
+  if (lower.includes('skirt') || lower.includes('short')) {
     return SIZE_CHARTS['skirt'];
   }
   if (lower.includes('pant') || lower.includes('trouser') || lower.includes('lower') || lower.includes('bottom') || lower.includes('men')) {
@@ -610,36 +735,53 @@ export function formatDisplaySerial(serialNumber?: string | null, id?: string | 
  * Extracts a clean, concise size code (e.g. "L", "S-M", "One Size", "UK 3")
  * from complex raw inventory strings containing embedded measurements.
  */
-export function cleanSizeLabel(rawSize?: string | null): string {
+/**
+ * Extracts an optional clean size label WITHOUT silently manufacturing "One Size"
+ * when no size is present (used where products legitimately have no applicable size).
+ */
+export function cleanOptionalSizeLabel(rawSize?: string | null): string | null {
   if (!rawSize || typeof rawSize !== 'string') {
-    return 'One Size';
+    return null;
   }
 
   const trimmed = rawSize.trim();
   if (!trimmed || trimmed === '-' || trimmed === '—') {
-    return 'One Size';
+    return null;
   }
 
-  // If the size string begins with measurement brackets like "(length-14')" or "{bust-32'}"
-  if (trimmed.startsWith('(') || trimmed.startsWith('{')) {
-    return 'One Size';
+  if (trimmed.startsWith('(') || trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    return null;
   }
 
-  // If size contains delimiter before measurements, e.g. "L {Kurti..." or "S-M (chest..."
-  const beforeBracket = trimmed.split(/[{\(]/)[0]?.trim();
-  if (beforeBracket && beforeBracket.length > 0) {
-    if (/^UK\s*\d+$/i.test(beforeBracket)) {
-      return beforeBracket.replace(/^UK\s*(\d+)$/i, 'UK $1');
-    }
-    return beforeBracket;
+  const beforeBracket = trimmed.split(/[{\(\[]/)[0]?.trim();
+  if (!beforeBracket) return null;
+
+  if (/^UK\s*\d+$/i.test(beforeBracket)) {
+    return beforeBracket.replace(/^UK\s*(\d+)$/i, 'UK $1');
   }
 
-  // Normalize UK sizes like "UK4" -> "UK 4"
-  if (/^UK\s*\d+$/i.test(trimmed)) {
-    return trimmed.replace(/^UK\s*(\d+)$/i, 'UK $1');
-  }
+  return beforeBracket;
+}
 
-  return trimmed;
+/**
+ * Normalizes a list of explicit product size strings, dropping blanks/placeholders
+ * without fabricating "One Size".
+ */
+export function normalizeExplicitSizeList(rawSizes?: readonly (string | null | undefined)[] | null): string[] {
+  if (!Array.isArray(rawSizes)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of rawSizes) {
+    const cleaned = cleanOptionalSizeLabel(item);
+    if (!cleaned || seen.has(cleaned)) continue;
+    seen.add(cleaned);
+    out.push(cleaned);
+  }
+  return out;
+}
+
+export function cleanSizeLabel(rawSize?: string | null): string {
+  return cleanOptionalSizeLabel(rawSize) ?? 'One Size';
 }
 
 /**

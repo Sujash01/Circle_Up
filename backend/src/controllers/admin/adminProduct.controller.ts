@@ -12,8 +12,11 @@ import {
   MAX_PRODUCT_STOCK,
   PUBLIC_STOREFRONT_CATEGORY_SLUGS,
   isBrandNewProduct,
+  normalizeCategorySlug,
+  normalizeExplicitSizeList,
   normalizeProductCategories,
   hasPermission,
+  sanitizeMeasurementsData,
   type ProductListQuery,
 } from '@circleup/shared';
 import { adminProductService } from '../../services/adminProduct.service.js';
@@ -36,64 +39,119 @@ const validCategoryValueSchema = z
   .trim()
   .min(1, 'Category is required')
   .max(100)
+  .transform((value) => (ALLOWED_PRODUCT_CATEGORIES.has(value) ? value : normalizeCategorySlug(value)))
   .refine((value) => ALLOWED_PRODUCT_CATEGORIES.has(value), {
     message: 'Category is not a supported CircleUp category.',
   });
 
-const adminConditionSchema = z.union([
+const adminConditionSchema = z.preprocess(
+  (val) => {
+    if (typeof val !== 'string') return val;
+    const trimmed = val.trim();
+    if (trimmed === 'Vintage Worn') return 'Vintage Wear';
+    if (trimmed.toLowerCase() === 'pre-loved' || trimmed.toLowerCase() === 'preloved') return 'Gently Used';
+    return trimmed;
+  },
   productConditionSchema,
-  z.literal('Vintage Worn').transform(() => 'Vintage Wear' as const),
-]);
+);
+
+const adminProductTypeSchema = z.preprocess(
+  (val) => {
+    if (typeof val !== 'string') return val;
+    const lower = val.trim().toLowerCase();
+    if (lower === 'pre-loved' || lower === 'preloved' || lower === "pre'loved") return 'Pre-Loved';
+    if (lower === 'brand new' || lower === 'fresh find') return 'Fresh Find';
+    if (lower === 'handcrafted') return 'Handcrafted';
+    if (lower === 'rental') return 'Rental';
+    return val.trim();
+  },
+  productTypeSchema,
+);
+
+const nullableOptionalText = (maxLen: number) =>
+  z.preprocess(
+    (val) => (val === null ? '' : typeof val === 'string' ? val.trim() : val),
+    z.string().max(maxLen).optional(),
+  );
+
+const sanitizedSizesSchema = z.preprocess(
+  (val) => (Array.isArray(val) ? normalizeExplicitSizeList(val) : val),
+  z.array(z.string().trim().min(1).max(40)).default([]),
+);
+
+const sanitizedMeasurementsDataSchema = z.preprocess(
+  (val) => (val === null ? {} : val && typeof val === 'object' ? sanitizeMeasurementsData(val) : val),
+  z.record(z.string().max(120)).nullable().optional(),
+);
+
+const sanitizedVariantSchema = productVariantSchema.extend({
+  label: z.string().trim().min(1).max(64),
+  size: z.string().trim().min(1).max(40),
+  stock: z.coerce.number().int().nonnegative().max(MAX_PRODUCT_STOCK).default(1),
+  priceOverride: moneyPaiseSchema.nullable().optional().transform((v) => v ?? undefined),
+  measurements: z.preprocess(
+    (val) => (val === null ? undefined : val && typeof val === 'object' ? sanitizeMeasurementsData(val) : val),
+    productVariantSchema.shape.measurements,
+  ),
+});
 
 const adminProductListQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
   category: z.string().max(100).optional(),
   status: z.string().trim().max(64).optional(),
+  sort: z.enum(['newest', 'oldest', 'price-asc', 'price-desc', 'stock-asc', 'stock-desc', 'name-asc']).optional(),
   search: z.string().max(200).optional(),
   includeArchived: z.enum(['true', 'false']).optional().transform((v) => v === 'true'),
   includeDeleted: z.enum(['true', 'false']).optional().transform((v) => v === 'true'),
 });
 
 const adminProductCreateSchema = z.object({
-  serialNumber: z.string().trim().min(1).max(64).optional(),
-  categoryCode: z.string().trim().max(32).optional(),
-  sizeCategory: z.string().trim().max(64).optional(),
+  serialNumber: z.string().trim().min(1).max(64).nullable().optional().transform((v) => v ?? undefined),
+  categoryCode: nullableOptionalText(32),
+  sizeCategory: nullableOptionalText(64),
   name: z.string().trim().min(1, 'Product name is required').max(200),
-  slug: z.string().trim().min(1).max(200).optional(),
-  description: z.string().max(10000).default(''),
+  slug: z.string().trim().min(1).max(200).nullable().optional().transform((v) => v ?? undefined),
+  description: z.preprocess((v) => (v == null ? '' : v), z.string().max(10000).default('')),
   price: moneyPaiseSchema,
   originalPrice: moneyPaiseSchema.nullable().optional(),
   compareAtPrice: moneyPaiseSchema.nullable().optional(),
   stock: z.coerce.number().int().nonnegative().max(MAX_PRODUCT_STOCK).default(1),
   images: z.array(z.string().min(1)).default([]),
-  imageDetails: z.array(productImageSchema).optional(),
-  sizes: z.array(z.string().trim().min(1).max(40)).default([]),
-  variants: z.array(productVariantSchema).default([]),
-  category: validCategoryValueSchema.optional(),
-  categories: z.array(validCategoryValueSchema).max(20).optional(),
-  categoryLabel: z.string().trim().max(100).optional(),
-  subcategory: z.string().trim().max(100).optional(),
-  productType: productTypeSchema.optional(),
-  condition: adminConditionSchema.optional(),
-  gender: productGenderSchema.optional(),
+  imageDetails: z.array(productImageSchema).nullable().optional().transform((v) => v ?? undefined),
+  sizes: sanitizedSizesSchema,
+  variants: z.array(sanitizedVariantSchema).default([]),
+  category: validCategoryValueSchema.nullable().optional().transform((v) => v ?? undefined),
+  categories: z.array(validCategoryValueSchema).max(20).nullable().optional().transform((v) => v ?? undefined),
+  categoryLabel: nullableOptionalText(100),
+  subcategory: nullableOptionalText(100),
+  productType: adminProductTypeSchema.nullable().optional().transform((v) => v ?? undefined),
+  condition: adminConditionSchema.nullable().optional().transform((v) => v ?? undefined),
+  gender: productGenderSchema.nullable().optional().transform((v) => v ?? undefined),
   measurements: productMeasurementValueSchema
     .refine((value) => typeof value !== 'string' || value.length <= 2000, 'Measurements must be at most 2000 characters.')
     .optional(),
-  measurementsData: z.record(z.string()).optional(),
-  makerNote: z.string().max(2000).optional(),
-  tags: z.array(z.string().trim().max(64)).default([]),
+  measurementsData: sanitizedMeasurementsDataSchema,
+  makerNote: nullableOptionalText(2000),
+  tags: z.preprocess(
+    (val) => (Array.isArray(val) ? val.map((t) => String(t ?? '').trim()).filter(Boolean) : val === null ? [] : val),
+    z.array(z.string().max(64)).default([]),
+  ),
   featured: z.boolean().optional(),
   isNewArrival: z.boolean().optional(),
   chestPick: z.boolean().optional(),
-  badge: z.string().max(64).optional(),
-  sku: z.string().max(64).optional(),
-  seoTitle: z.string().max(200).optional(),
-  seoDescription: z.string().max(500).optional(),
+  badge: nullableOptionalText(64),
+  sku: nullableOptionalText(64),
+  seoTitle: nullableOptionalText(200),
+  seoDescription: nullableOptionalText(500),
   status: productStatusSchema.optional(),
 });
 
 const adminProductUpdateSchema = adminProductCreateSchema.partial();
+
+const adminProductStatusUpdateSchema = z.object({
+  status: productStatusSchema,
+});
 
 const adminProductBulkSchema = z.object({
   action: z.enum(['publish', 'unpublish', 'archive', 'changeCategory', 'delete']),
@@ -110,13 +168,19 @@ function parseOrThrow<TSchema extends z.ZodTypeAny>(
 ): z.infer<TSchema> {
   const parsed = schema.safeParse(input);
   if (!parsed.success) {
+    const details = parsed.error.issues.map((issue) => ({
+      field: issue.path.join('.') || 'payload',
+      issue: issue.message,
+      message: issue.message,
+    }));
+    const summary = details
+      .slice(0, 3)
+      .map((d) => `${d.field}: ${d.message}`)
+      .join('; ');
     throw new BadRequestError(
-      message,
+      summary ? `${message} (${summary})` : message,
       'VALIDATION_ERROR',
-      parsed.error.issues.map((issue) => ({
-        field: issue.path.join('.'),
-        message: issue.message,
-      })),
+      details,
     );
   }
   return parsed.data;
@@ -124,8 +188,10 @@ function parseOrThrow<TSchema extends z.ZodTypeAny>(
 
 function parseProductIdParam(rawId: unknown): string {
   const id = String(rawId || '').trim();
-  if (!id || id.length > 128 || /[\s/\\]/.test(id)) {
-    throw new BadRequestError('Product ID is invalid.', 'VALIDATION_ERROR');
+  if (!id || id.length > 128 || /[\s/\\]/.test(id) || /[\0\r\n]/.test(id) || id.includes('..')) {
+    throw new BadRequestError('Product ID is invalid.', 'VALIDATION_ERROR', [
+      { field: 'id', message: 'Product ID must be a non-empty UUID, serial number, or slug without slashes or spaces.' },
+    ]);
   }
   return id;
 }
@@ -181,6 +247,7 @@ export const adminProductController = {
         ...payload,
         originalPrice: payload.originalPrice ?? undefined,
         compareAtPrice: payload.compareAtPrice ?? undefined,
+        measurementsData: payload.measurementsData ?? undefined,
         category: normalizedCats.category,
         categories: normalizedCats.categories,
         productType: payload.productType ??
@@ -225,16 +292,40 @@ export const adminProductController = {
             }
           : payload;
       const product = await adminProductService.update(id, normalizedPayload as Record<string, unknown>);
+      invalidateHomepageCache();
       await auditService.record({
         actor: req.adminUser,
         action: 'PRODUCT_UPDATE',
         entity: 'Product',
-        entityId: id,
+        entityId: product.id || id,
         diff: normalizedPayload,
         req,
       });
-      invalidateHomepageCache();
       return sendSuccess(res, product, { message: 'Product updated successfully.' });
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  async updateStatus(req: Request, res: Response, next: NextFunction) {
+    try {
+      const id = parseProductIdParam(req.params.id);
+      const { status } = parseOrThrow(
+        adminProductStatusUpdateSchema,
+        req.body,
+        'Invalid inventory status payload.',
+      );
+      const product = await adminProductService.update(id, { status });
+      invalidateHomepageCache();
+      await auditService.record({
+        actor: req.adminUser,
+        action: 'PRODUCT_STATUS_UPDATE',
+        entity: 'Product',
+        entityId: product.id || id,
+        diff: { status },
+        req,
+      });
+      return sendSuccess(res, product, { message: 'Inventory status updated successfully.' });
     } catch (error) {
       next(error);
     }

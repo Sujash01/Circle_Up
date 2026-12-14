@@ -167,6 +167,10 @@ export const router = createBrowserRouter([
             path: 'ethnic-wear',
             element: <CategoryListingPage categorySlug="ethnic-wear" />,
           },
+          {
+            path: 'kurti',
+            element: <CategoryListingPage categorySlug="kurti" />,
+          },
           { path: 'rentals', element: <RentalsPage /> },
           { path: 'rentals/:slug', element: <RentalDetailPage /> },
           { path: 'rental', element: <Navigate to="/rentals" replace /> },

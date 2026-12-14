@@ -195,6 +195,10 @@ export default function CollectionsPage() {
       showToast('error', 'Product editing permission is required to modify chest picks.');
       return;
     }
+    if (!prod.id) {
+      showToast('error', 'Reload the product before changing chest picks.');
+      return;
+    }
     const nextStatus = !prod.chestPick;
     if (nextStatus && chestPicks.length >= 6) {
       showToast('error', 'Maximum 6 chest picks allowed for the 3D Hero. Please unpick one first.');
@@ -209,7 +213,7 @@ export default function CollectionsPage() {
     );
 
     try {
-      await adminApi.updateProduct(prod.id || prod.serialNumber, { chestPick: nextStatus });
+      await adminApi.updateProduct(prod.id, { chestPick: nextStatus });
       showToast(
         'success',
         nextStatus

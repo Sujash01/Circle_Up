@@ -16,6 +16,7 @@ import { adminApi } from '../services/adminApi';
 import { formatEventDateLabel, parseEventDateAndTime } from '@/services/storefrontApi';
 import { useAdminToast } from '../context/AdminToastContext';
 import { AdminCardSkeleton } from '../components/AdminSkeleton';
+import { WheelSafeNumberInput } from '../components/WheelSafeNumberInput';
 import { convertRupeesToPaise, formatPrice, eventEntryLabel, eventTypeLabels, rentalCatalogItemSchema, RENTAL_BOOKING_TRANSITIONS, MAX_EVENT_PHOTOS, type StoreEvent, type AdminRentalBooking, type RentalBookingStatus, type RentalCatalogItem } from '@circleup/shared';
 import { useAdminAuth } from '../context/AdminAuthContext';
 
@@ -667,8 +668,7 @@ export default function RentalsEventsPage() {
               <div className="grid grid-cols-3 gap-2">
                 <div>
                   <label className="block font-semibold text-cocoa mb-1">3-Day Rate (Paise)</label>
-                  <input
-                    type="number"
+                  <WheelSafeNumberInput
                     value={editingRental.rentalPrice3Days || 0}
                     onChange={(e) =>
                       setEditingRental({
@@ -681,8 +681,7 @@ export default function RentalsEventsPage() {
                 </div>
                 <div>
                   <label className="block font-semibold text-cocoa mb-1">7-Day Rate (Paise)</label>
-                  <input
-                    type="number"
+                  <WheelSafeNumberInput
                     value={editingRental.rentalPrice7Days || 0}
                     onChange={(e) =>
                       setEditingRental({
@@ -695,8 +694,7 @@ export default function RentalsEventsPage() {
                 </div>
                 <div>
                   <label className="block font-semibold text-cocoa mb-1">14-Day Rate (Paise)</label>
-                  <input
-                    type="number"
+                  <WheelSafeNumberInput
                     value={editingRental.rentalPrice14Days || 0}
                     onChange={(e) =>
                       setEditingRental({
@@ -711,8 +709,7 @@ export default function RentalsEventsPage() {
 
               <div>
                 <label className="block font-semibold text-cocoa mb-1">Security Deposit (Paise)</label>
-                <input
-                  type="number"
+                <WheelSafeNumberInput
                   value={editingRental.securityDeposit || 0}
                   onChange={(e) =>
                     setEditingRental({
@@ -863,8 +860,7 @@ export default function RentalsEventsPage() {
                 </div>
                 <div>
                   <label className="block font-semibold text-cocoa mb-1">Max Capacity</label>
-                  <input
-                    type="number"
+                  <WheelSafeNumberInput
                     value={editingEvent.capacity || 100}
                     onChange={(e) =>
                       setEditingEvent({ ...editingEvent, capacity: Number(e.target.value) })
@@ -893,8 +889,7 @@ export default function RentalsEventsPage() {
                 {feeRupees !== null && (
                   <label className="block font-semibold text-cocoa">
                     Entry fee (₹)
-                    <input
-                      type="number"
+                    <WheelSafeNumberInput
                       required
                       min="1"
                       max="21474836.47"

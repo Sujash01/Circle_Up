@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { adminApi, type AdminProductFormValues } from '../services/adminApi';
 import { useAdminToast } from '../context/AdminToastContext';
+import { WheelSafeNumberInput } from '../components/WheelSafeNumberInput';
 import {
   ArrowLeft,
   ExternalLink,
@@ -15,17 +16,25 @@ import {
 import {
   type Product,
   isDropRetailProduct,
+  CATEGORY_MEASUREMENT_CONFIGS,
   INVENTORY_CATEGORIES,
   INVENTORY_STATUSES,
+  MEASUREMENT_FIELDS,
   type InventoryStatusCode,
   SIZE_CHARTS,
-  resolveSizeChartForCategory,
+  cleanOptionalSizeLabel,
   extractCategoryCodeFromSerial,
   convertRupeesToPaise,
   alignProductImageDetails,
+  normalizeCategorySlug,
+  normalizeExplicitSizeList,
+  parseMeasurementsText,
   productImageFramingSchema,
   productImageSchema,
   productTypeSchema,
+  resolveMeasurementConfig,
+  sanitizeMeasurementsData,
+  serializeMeasurementsData,
   type ProductImage,
   THRIFTED_TREASURE_SUBCATEGORIES,
   normalizeProductCategories,
@@ -37,6 +46,7 @@ const PRODUCT_CATEGORY_OPTIONS = [
   { value: 'womens-bottomwear', label: "Women's Bottomwear" },
   { value: 'mens-upperwear', label: "Men's Upperwear (Unisex)" },
   { value: 'mens-bottomwear', label: "Men's Bottomwear (Unisex)" },
+  { value: 'kurti', label: 'Kurti' },
   { value: 'footwear', label: 'Footwear' },
   { value: 'accessories', label: 'Accessories' },
   { value: 'jewellery', label: 'Jewellery' },
@@ -112,9 +122,21 @@ export function ProductFormPage({ creationKind, dropFlow }: {
 } = {}) {
   const { id } = useParams<{ id?: string }>();
   const isEditing = Boolean(id);
+  const [loadedProductId, setLoadedProductId] = useState<string>();
   const creationType = isEditing ? undefined : creationKind === 'brand-new' ? 'Fresh Find' : creationKind === 'thrifted' ? 'Pre-Loved' : undefined;
+  const location = useLocation();
   const navigate = useNavigate();
   const { showToast } = useAdminToast();
+  const returnSearch = (() => {
+    const fromState = (location.state as { returnSearch?: string } | null)?.returnSearch;
+    if (typeof fromState === 'string') return fromState;
+    try {
+      return window.sessionStorage.getItem('circleup_admin_products_return_search') || '';
+    } catch {
+      return '';
+    }
+  })();
+  const navigateToListing = () => navigate(`/admin/products${returnSearch}`);
 
   const [isLoading, setIsLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -157,6 +179,7 @@ export function ProductFormPage({ creationKind, dropFlow }: {
   const [variantPrices, setVariantPrices] = useState<Record<string, number | undefined>>({});
   const [variantMeasurements, setVariantMeasurements] = useState<Record<string, Record<string, string>>>({});
   const [variantFieldsModified, setVariantFieldsModified] = useState(false);
+  const [sizesExplicitlyEdited, setSizesExplicitlyEdited] = useState(false);
   const [customSizeInput, setCustomSizeInput] = useState('');
 
   // Images with required alt text and cover flag
@@ -185,28 +208,8 @@ export function ProductFormPage({ creationKind, dropFlow }: {
     async function loadProduct() {
       try {
         setIsLoading(true);
-        let found: Product | null = null;
-        try {
-          found = await adminApi.getProduct(productId);
-        } catch {
-          // Fallback to searching paginated product list by serialNumber, slug, or ID
-          let page = 1;
-          let hasNext = true;
-          while (!found && hasNext && page <= 10) {
-            const res = await adminApi.getProducts({ page, limit: 100, includeArchived: true, includeDeleted: true });
-            found =
-              res.data.find(
-                (p) =>
-                  p.serialNumber?.toLowerCase() === productId.toLowerCase() ||
-                  p.slug?.toLowerCase() === productId.toLowerCase() ||
-                  p.id?.toLowerCase() === productId.toLowerCase(),
-              ) || null;
-            hasNext = Boolean(res.meta?.hasNext);
-            page += 1;
-          }
-        }
-
-        if (!found) {
+        const found = await adminApi.getProduct(productId);
+        if (!found?.id) {
           if (mounted) {
             showToast(`Product "${productId}" could not be found.`, 'error');
             navigate('/admin/products');
@@ -215,16 +218,22 @@ export function ProductFormPage({ creationKind, dropFlow }: {
         }
 
         if (mounted) {
+          setLoadedProductId(found.id);
           setName(found.name);
           setSlug(found.slug || '');
           setAutoSlug(false);
           setSerialNumber(found.serialNumber || '');
           setDescription(found.description || '');
-          setPriceRupees(String(Math.round(found.price / 100)));
-          if (found.originalPrice) setOriginalPriceRupees(String(Math.round(found.originalPrice / 100)));
-          if (found.compareAtPrice) setCompareAtPriceRupees(String(Math.round(found.compareAtPrice / 100)));
+          setPriceRupees(String(Number((found.price / 100).toFixed(2))));
+          if (found.originalPrice) setOriginalPriceRupees(String(Number((found.originalPrice / 100).toFixed(2))));
+          if (found.compareAtPrice) setCompareAtPriceRupees(String(Number((found.compareAtPrice / 100).toFixed(2))));
           setStock(String(found.stock ?? 1));
-          const normalizedCats = normalizeProductCategories(found.category || 'womens-one-piece', found.categories);
+          const normalizedCats = normalizeProductCategories(
+            normalizeCategorySlug(found.category || 'womens-one-piece') || found.category || 'womens-one-piece',
+            Array.isArray(found.categories)
+              ? found.categories.map((c) => normalizeCategorySlug(c) || c).filter(Boolean)
+              : undefined,
+          );
           setCategory(normalizedCats.category);
           setCategories(normalizedCats.categories);
           setSubcategory(found.subcategory || '');
@@ -233,6 +242,7 @@ export function ProductFormPage({ creationKind, dropFlow }: {
           setProductTypeModified(false);
           setMeasurementsModified(false);
           setVariantFieldsModified(false);
+          setSizesExplicitlyEdited(false);
           setMakerNote((found as { makerNote?: string }).makerNote || '');
           setGender(found.gender || 'Women');
           setBadge(found.badge || '');
@@ -251,8 +261,13 @@ export function ProductFormPage({ creationKind, dropFlow }: {
             code === 'EX';
           const rawSizeCat =
             (found as { sizeCategory?: string }).sizeCategory ||
-            resolveSizeChartForCategory(code || found.category || '')?.id ||
-            (isThriftedItem ? 'none' : 'top-bralette');
+            (isThriftedItem
+              ? 'none'
+              : resolveMeasurementConfig({
+                  categoryCode: code,
+                  categorySlug: normalizedCats.category,
+                  subcategory: found.subcategory,
+                })?.id || 'top-bralette');
           const sizeCat =
             rawSizeCat === 'men-blazer'
               ? 'mens-blazer'
@@ -262,21 +277,13 @@ export function ProductFormPage({ creationKind, dropFlow }: {
           setSizeCategory(sizeCat);
 
           const rawMeasData = (found as { measurementsData?: Record<string, string> }).measurementsData;
-          if (rawMeasData && Object.keys(rawMeasData).length > 0) {
-            setMeasurementsData(rawMeasData);
+          const sanitizedFromData = sanitizeMeasurementsData(rawMeasData);
+          if (Object.keys(sanitizedFromData).length > 0) {
+            setMeasurementsData(sanitizedFromData);
           } else if (found.measurements && typeof found.measurements === 'string') {
-            // Best effort parse e.g. "Bust: 34 · Waist: 28"
-            const parts = found.measurements.split('·').map((p: string) => p.trim());
-            const parsed: Record<string, string> = {};
-            parts.forEach((part: string) => {
-              const [k, v] = part.split(':').map((s: string) => s.trim());
-              if (k && v) parsed[k] = v.replace(/"/g, '');
-            });
-            setMeasurementsData(parsed);
+            setMeasurementsData(parseMeasurementsText(found.measurements));
           } else if (found.measurements && typeof found.measurements === 'object') {
-            setMeasurementsData(Object.fromEntries(
-              Object.entries(found.measurements).filter((entry): entry is [string, string] => typeof entry[1] === 'string'),
-            ));
+            setMeasurementsData(sanitizeMeasurementsData(found.measurements));
           } else {
             setMeasurementsData({});
           }
@@ -288,30 +295,33 @@ export function ProductFormPage({ creationKind, dropFlow }: {
             const prices: Record<string, number | undefined> = {};
             const meas: Record<string, Record<string, string>> = {};
             found.variants.forEach((v) => {
-              const sz = v.size || v.label || 'One Size';
+              const sz = cleanOptionalSizeLabel(v.size || v.label);
+              if (!sz) return;
               if (!sizesList.includes(sz)) sizesList.push(sz);
               stocks[sz] = (stocks[sz] ?? 0) + stockQuantity(v.stock ?? 0);
               if (v.id) ids[sz] = v.id;
               if (v.priceOverride !== undefined) prices[sz] = v.priceOverride;
               if (v.measurements && typeof v.measurements === 'object') {
-                meas[sz] = Object.fromEntries(
-                  Object.entries(v.measurements).map(([k, val]) => [k, String(val ?? '')]),
-                );
+                meas[sz] = sanitizeMeasurementsData(v.measurements);
               }
             });
             setSelectedSizes(sizesList);
             setSizeStocks(stocks);
-            setStock(String(sumSizeStock(sizesList, stocks)));
+            setStock(String(sizesList.length > 0 ? sumSizeStock(sizesList, stocks) : stockQuantity(found.stock ?? 0)));
             setVariantIds(ids);
             setVariantPrices(prices);
             setVariantMeasurements(meas);
           } else {
-            const sizes = [...new Set(found.sizes ?? [])];
+            const sizes = normalizeExplicitSizeList(found.sizes);
             const total = stockQuantity(found.stock ?? 0);
             setSelectedSizes(sizes);
-            setSizeStocks(Object.fromEntries(sizes.map((size, index) => [
-              size, Math.floor(total / sizes.length) + (index < total % sizes.length ? 1 : 0),
-            ])));
+            setSizeStocks(
+              sizes.length > 0
+                ? Object.fromEntries(sizes.map((size, index) => [
+                    size, Math.floor(total / sizes.length) + (index < total % sizes.length ? 1 : 0),
+                  ]))
+                : {},
+            );
             setVariantIds({});
             setVariantPrices({});
             setVariantMeasurements({});
@@ -596,6 +606,7 @@ export function ProductFormPage({ creationKind, dropFlow }: {
     setSelectedSizes(sizes);
     setSizeStocks(stocks);
     if (sizes.length) setStock(String(sumSizeStock(sizes, stocks)));
+    setSizesExplicitlyEdited(true);
     setVariantFieldsModified(true);
     setIsDirty(true);
   };
@@ -615,11 +626,20 @@ export function ProductFormPage({ creationKind, dropFlow }: {
           : [meta.defaultCategorySlug],
       );
       setSubcategory(meta.name);
-      const nextSizeCat = meta.sizeChartType || 'none';
+      const nextSizeCat = meta.sizeChartType || (newCode === 'EX' ? 'none' : 'item-dimensions');
       setSizeCategory(nextSizeCat);
-      if (!isEditing && selectedSizes.length === 1 && selectedSizes[0] === 'M') {
-        const preset = nextSizeCat === 'footwear' ? 'UK 7' : nextSizeCat === 'none' ? 'One Size' : undefined;
-        if (preset) updateSizeSelection([preset], { [preset]: stockQuantity(sizeStocks.M ?? 0) });
+      if (!isEditing && !sizesExplicitlyEdited && selectedSizes.length === 1 && selectedSizes[0] === 'M') {
+        const currentQty = stockQuantity(sizeStocks.M ?? stock ?? 0);
+        if (nextSizeCat === 'footwear') {
+          setSelectedSizes(['UK 7']);
+          setSizeStocks({ 'UK 7': currentQty });
+        } else if (newCode === 'EX') {
+          setSelectedSizes(['One Size']);
+          setSizeStocks({ 'One Size': currentQty });
+        } else if (['SH', 'BB', 'TCE', 'JW', 'J', 'CJ', 'SB'].includes(newCode)) {
+          setSelectedSizes([]);
+          setSizeStocks({});
+        }
       }
       if (meta.department === 'Men') setGender('Men');
       else if (meta.department === 'Women') setGender('Women');
@@ -707,13 +727,16 @@ export function ProductFormPage({ creationKind, dropFlow }: {
     const sortedImages = sortedImageItems.map((img) => img.url);
 
     // Compile clean measurements string e.g. "Bust: 34" · Waist: 28""
-    const effectiveMeasurementsData = Object.fromEntries(
-      Object.entries(measurementsData).filter(([, value]) => value.trim()).map(([key, value]) => [key, value.trim()]),
-    );
-    const measurementsSummary = Object.entries(effectiveMeasurementsData)
-      .map(([key, value]) => `${key}: ${sizeCategory === 'item-dimensions' || value.endsWith('"') ? value : `${value}"`}`)
-      .join(' · ');
-    const saveMeasurements = measurementsModified || (!isEditing && sizeCategory !== 'none' && Boolean(measurementsSummary));
+    const effectiveMeasurementsData = sanitizeMeasurementsData(measurementsData);
+    const measurementsSummary =
+      sizeCategory === 'none'
+        ? null
+        : serializeMeasurementsData(
+            effectiveMeasurementsData,
+            CATEGORY_MEASUREMENT_CONFIGS[sizeCategory]?.dimensions,
+          );
+    const saveMeasurements =
+      measurementsModified || (!isEditing && sizeCategory !== 'none' && Boolean(measurementsSummary));
 
     const resolvedProductType = productTypeModified ? productType : creationType;
     const normalizedCats = normalizeProductCategories(category, categories);
@@ -784,7 +807,8 @@ export function ProductFormPage({ creationKind, dropFlow }: {
       setIsSaving(true);
       let created: Product | undefined;
       if (isEditing && id) {
-        await adminApi.updateProduct(id, variantFieldsModified ? { ...payload, ...inventory } : payload);
+        if (!loadedProductId) throw new Error('Reload the product before saving.');
+        await adminApi.updateProduct(loadedProductId, variantFieldsModified ? { ...payload, ...inventory } : payload);
       } else {
         const newProduct = { ...payload, ...inventory };
         created = dropFlow
@@ -812,7 +836,7 @@ export function ProductFormPage({ creationKind, dropFlow }: {
       setPendingDraft(null);
       setIsDirty(false);
       if (dropFlow && created) dropFlow.onCreated(created);
-      else navigate('/admin/products');
+      else navigateToListing();
     } catch (err: unknown) {
       showToast(err instanceof Error ? err.message : 'Failed to save product.', 'error');
     } finally {
@@ -832,14 +856,18 @@ export function ProductFormPage({ creationKind, dropFlow }: {
   const STANDARD_SIZES = ['XXS', 'XS', 'S', 'M', 'L', 'XL', 'XXL', 'Free Size', 'One Size'];
   const NUMERIC_SIZES = ['28', '30', '32', '34', '36', '38'];
   const FOOTWEAR_SIZES = ['UK 3', 'UK 4', 'UK 5', 'UK 6', 'UK 7', 'UK 8', 'UK 9', 'UK 10', 'UK 11', 'One Size'];
-  const ITEM_DIMENSIONS_FIELDS = ['Length', 'Width', 'Height'];
+  const activeConfig = sizeCategory === 'none' ? undefined : CATEGORY_MEASUREMENT_CONFIGS[sizeCategory];
   const isFootwearProduct = sizeCategory === 'footwear' || category === 'footwear' || categories.includes('footwear');
   const activeMeasurementDimensions =
     sizeCategory === 'none'
       ? []
-      : sizeCategory === 'item-dimensions'
-        ? ITEM_DIMENSIONS_FIELDS
+      : activeConfig
+        ? [...activeConfig.dimensions]
         : (SIZE_CHARTS[sizeCategory]?.dimensions ?? []);
+  const extraEnteredMeasurementKeys =
+    sizeCategory === 'none'
+      ? []
+      : Object.keys(measurementsData).filter((k) => k && !activeMeasurementDimensions.includes(k));
   const PRESET_SIZES = isFootwearProduct ? FOOTWEAR_SIZES : [...STANDARD_SIZES, ...NUMERIC_SIZES];
   const CUSTOM_SELECTED_SIZES = selectedSizes.filter((s) => !PRESET_SIZES.includes(s));
   const ALL_SIZES = [...PRESET_SIZES, ...CUSTOM_SELECTED_SIZES];
@@ -853,7 +881,7 @@ export function ProductFormPage({ creationKind, dropFlow }: {
           onClick={() => {
             if (isDirty && !window.confirm('You have unsaved changes. Leave anyway?')) return;
             if (dropFlow) dropFlow.onBack();
-            else navigate('/admin/products');
+            else navigateToListing();
           }}
           className="flex items-center gap-2 text-xs font-semibold text-[#8b5a3e] hover:text-[#1e2a1c] transition-colors"
         >
@@ -1009,18 +1037,17 @@ export function ProductFormPage({ creationKind, dropFlow }: {
               <label className="block text-xs font-bold uppercase tracking-wider text-[#1e2a1c]/80 mb-1">
                 Selling Price (₹) *
               </label>
-              <input
-                type="number"
+              <WheelSafeNumberInput
                 required
                 min="0"
-                step="1"
+                step="0.01"
                 value={priceRupees}
                 onChange={(e) => setPriceRupees(e.target.value)}
                 placeholder="2550"
                 className="w-full px-3.5 py-2.5 rounded-xl border border-[#1e2a1c]/20 bg-white text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-[#1e2a1c]"
               />
               <span className="text-[0.68rem] text-[#1e2a1c]/60 mt-1 block">
-                {priceRupees ? `Stored as ${Number(priceRupees) * 100} paise` : 'e.g. ₹2,550'}
+                {priceRupees ? `Stored as ${Math.round(Number(priceRupees || 0) * 100)} paise` : 'e.g. ₹2,550'}
               </span>
             </div>
 
@@ -1028,10 +1055,9 @@ export function ProductFormPage({ creationKind, dropFlow }: {
               <label className="block text-xs font-bold uppercase tracking-wider text-[#1e2a1c]/80 mb-1">
                 Compare-at / Tag Price (₹)
               </label>
-              <input
-                type="number"
+              <WheelSafeNumberInput
                 min="0"
-                step="1"
+                step="0.01"
                 value={compareAtPriceRupees}
                 onChange={(e) => setCompareAtPriceRupees(e.target.value)}
                 placeholder="4500"
@@ -1043,8 +1069,7 @@ export function ProductFormPage({ creationKind, dropFlow }: {
               <label className="block text-xs font-bold uppercase tracking-wider text-[#1e2a1c]/80 mb-1">
                 Total Stock
               </label>
-              <input
-                type="number"
+              <WheelSafeNumberInput
                 required
                 min="0"
                 readOnly={selectedSizes.length > 1}
@@ -1132,8 +1157,7 @@ export function ProductFormPage({ creationKind, dropFlow }: {
                     </div>
                     <div>
                       <label className="block text-[0.65rem] font-semibold text-[#1e2a1c]/70 mb-0.5">Stock</label>
-                      <input
-                        type="number"
+                      <WheelSafeNumberInput
                         min="0"
                         value={sizeStocks[sz] ?? 0}
                         onChange={(e) => {
@@ -1207,13 +1231,20 @@ export function ProductFormPage({ creationKind, dropFlow }: {
                     }}
                     className="px-2 py-1 rounded-lg border border-[#1e2a1c]/20 bg-white text-xs font-semibold"
                   >
-                    <option value="women-blazer">Women Blazer (Bust, Waist, Shoulder, Sleeve, Length)</option>
-                    <option value="mens-blazer">Men's Blazer (Chest, Waist, Shoulder, Sleeve, Length)</option>
-                    <option value="top-bralette">Top &amp; Bralettes (Bust, Underbust, Waist, Shoulder, Length)</option>
-                    <option value="mens-pants">Men's Pants (Waist, Hip, Inseam, Length)</option>
-                    <option value="dress">Dresses &amp; Bodysuits (Bust, Waist, Hip, Shoulder, Length)</option>
-                    <option value="skirt">Skirts &amp; Bottoms (Waist, Hip, Length)</option>
-                    <option value="footwear">Footwear (Insole, Ball Width, Heel, Shaft)</option>
+                    <option value="top-bralette">Tops &amp; Shirts (Bust, Underbust, Waist, Shoulder, Armhole, Sleeve Length, Length)</option>
+                    <option value="kurti">Kurti (Bust, Waist, Hip, Shoulder, Armhole, Sleeve Length, Length)</option>
+                    <option value="womens-bottomwear">Women&apos;s Bottomwear (Waist, Hip, Rise, Inseam, Outseam, Leg Opening, Length)</option>
+                    <option value="dress">Dresses &amp; One-Pieces (Bust, Waist, Hip, Shoulder, Armhole, Sleeve Length, Length)</option>
+                    <option value="co-ord-set">Co-ord Sets (Top &amp; Bottomwear Measurements)</option>
+                    <option value="saree">Saree (Saree Length, Saree Width)</option>
+                    <option value="blouse">Blouse (Bust, Underbust, Waist, Shoulder, Armhole, Sleeve Length, Length)</option>
+                    <option value="saree-blouse">Saree &amp; Blouse Set (Saree + Blouse Measurements)</option>
+                    <option value="skirt">Skirts &amp; Shorts (Waist, Hip, Length, Leg Opening)</option>
+                    <option value="women-blazer">Women&apos;s Outerwear &amp; Blazers (Bust, Waist, Shoulder, Armhole, Sleeve Length, Length)</option>
+                    <option value="mens-blazer">Men&apos;s / Unisex Shirts &amp; Blazers (Chest, Waist, Shoulder, Armhole, Sleeve Length, Length)</option>
+                    <option value="mens-pants">Men&apos;s / Unisex Bottomwear (Waist, Hip, Rise, Inseam, Outseam, Leg Opening, Length)</option>
+                    <option value="footwear">Footwear (Insole, Width, Ball Width, Heel, Shaft)</option>
+                    <option value="handbag">Handbags &amp; Accessories (Width, Height, Depth, Strap Drop, Length)</option>
                     <option value="item-dimensions">Item Dimensions (Length, Width, Height)</option>
                     <option value="none">Not applicable / No measurements</option>
                   </select>
@@ -1225,35 +1256,102 @@ export function ProductFormPage({ creationKind, dropFlow }: {
                   No garment measurements required for this item type. The clothing Size Guide link will stay hidden on its storefront page.
                 </p>
               ) : activeMeasurementDimensions.length > 0 && (
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-[#faf7ee] p-3.5 rounded-2xl border border-[#1e2a1c]/10">
-                  {activeMeasurementDimensions.map((dim) => {
-                    const dimPlaceholder =
-                      dim === 'Insole Length' ? 'e.g. 9.5"' :
-                      dim === 'Ball Width' ? 'e.g. 3.5"' :
-                      dim === 'Heel Height' ? 'e.g. 1.5"' :
-                      dim === 'Shaft Height' ? 'e.g. 5"' :
-                      sizeCategory === 'item-dimensions' ? 'e.g. 12' :
-                      'e.g. 34"';
-                    return (
-                      <div key={dim} className="space-y-1">
-                        <label className="block text-[0.68rem] font-bold uppercase tracking-wider text-[#1e2a1c]/80">
-                          {dim} ({sizeCategory === 'item-dimensions' ? 'in/cm' : 'in'})
-                        </label>
-                        <input
-                          type="text"
-                          value={measurementsData[dim] || ''}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setMeasurementsData((prev) => ({ ...prev, [dim]: val }));
-                          setMeasurementsModified(true);
-                            setIsDirty(true);
-                          }}
-                          placeholder={dimPlaceholder}
-                          className="w-full px-2.5 py-1.5 rounded-lg border border-[#1e2a1c]/20 bg-white text-xs font-mono font-medium focus:outline-none focus:ring-1 focus:ring-[#1e2a1c]"
-                        />
+                <div className="space-y-4 bg-[#faf7ee] p-3.5 rounded-2xl border border-[#1e2a1c]/10">
+                  {activeConfig?.groups && activeConfig.groups.length > 0 ? (
+                    activeConfig.groups.map((group) => (
+                      <div key={group.id} className="space-y-2">
+                        <p className="text-[0.68rem] font-bold uppercase tracking-wider text-[#8b5a3e]">
+                          {group.label}
+                        </p>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+                          {group.keys.map((dim) => {
+                            const fieldMeta = MEASUREMENT_FIELDS[dim];
+                            const unit = fieldMeta?.defaultUnit ?? 'in';
+                            return (
+                              <div key={dim} className="space-y-1">
+                                <label className="block text-[0.68rem] font-bold uppercase tracking-wider text-[#1e2a1c]/80">
+                                  {fieldMeta?.label ?? dim} ({unit})
+                                </label>
+                                <input
+                                  type="text"
+                                  value={measurementsData[dim] || ''}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setMeasurementsData((prev) => ({ ...prev, [dim]: val }));
+                                    setMeasurementsModified(true);
+                                    setIsDirty(true);
+                                  }}
+                                  placeholder={`e.g. ${unit === 'm' ? '5.5' : '34'}`}
+                                  className="w-full px-2.5 py-1.5 rounded-lg border border-[#1e2a1c]/20 bg-white text-xs font-mono font-medium focus:outline-none focus:ring-1 focus:ring-[#1e2a1c]"
+                                />
+                              </div>
+                            );
+                          })}
+                        </div>
                       </div>
-                    );
-                  })}
+                    ))
+                  ) : (
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                      {activeMeasurementDimensions.map((dim) => {
+                        const fieldMeta = MEASUREMENT_FIELDS[dim];
+                        const unit = sizeCategory === 'item-dimensions' ? 'in/cm' : (fieldMeta?.defaultUnit ?? 'in');
+                        const dimPlaceholder =
+                          dim === 'Insole Length' ? 'e.g. 9.5' :
+                          dim === 'Ball Width' ? 'e.g. 3.5' :
+                          dim === 'Heel Height' ? 'e.g. 1.5' :
+                          dim === 'Shaft Height' ? 'e.g. 5' :
+                          sizeCategory === 'item-dimensions' ? 'e.g. 12' :
+                          unit === 'm' ? 'e.g. 5.5' : 'e.g. 34';
+                        return (
+                          <div key={dim} className="space-y-1">
+                            <label className="block text-[0.68rem] font-bold uppercase tracking-wider text-[#1e2a1c]/80">
+                              {fieldMeta?.label ?? dim} ({unit})
+                            </label>
+                            <input
+                              type="text"
+                              value={measurementsData[dim] || ''}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setMeasurementsData((prev) => ({ ...prev, [dim]: val }));
+                                setMeasurementsModified(true);
+                                setIsDirty(true);
+                              }}
+                              placeholder={dimPlaceholder}
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-[#1e2a1c]/20 bg-white text-xs font-mono font-medium focus:outline-none focus:ring-1 focus:ring-[#1e2a1c]"
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {extraEnteredMeasurementKeys.length > 0 && (
+                    <div className="space-y-2 pt-2 border-t border-[#1e2a1c]/10">
+                      <p className="text-[0.65rem] font-bold uppercase tracking-wider text-[#1e2a1c]/65">
+                        Additional Saved Measurements
+                      </p>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                        {extraEnteredMeasurementKeys.map((dim) => (
+                          <div key={dim} className="space-y-1">
+                            <label className="block text-[0.68rem] font-bold uppercase tracking-wider text-[#1e2a1c]/80">
+                              {dim}
+                            </label>
+                            <input
+                              type="text"
+                              value={measurementsData[dim] || ''}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setMeasurementsData((prev) => ({ ...prev, [dim]: val }));
+                                setMeasurementsModified(true);
+                                setIsDirty(true);
+                              }}
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-[#1e2a1c]/20 bg-white text-xs font-mono font-medium focus:outline-none focus:ring-1 focus:ring-[#1e2a1c]"
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -1711,7 +1809,7 @@ export function ProductFormPage({ creationKind, dropFlow }: {
                 if (isDirty && !window.confirm('You have unsaved changes. Leave anyway?')) return;
                 handleDiscardDraft();
                 if (dropFlow) dropFlow.onBack();
-                else navigate('/admin/products');
+                else navigateToListing();
               }}
               className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold"
             >
