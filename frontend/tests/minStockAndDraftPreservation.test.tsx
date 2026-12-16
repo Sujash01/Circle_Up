@@ -91,7 +91,7 @@ describe('Flexible product stock, Product Draft Preservation & Session Warning',
     ['EX', 'One Size', 'L', 0],
     ['FW', 'UK 7', 'UK 8', 7],
     ['EX', 'One Size', 'L', 7],
-  ] as const)('keeps %s preset %s and additional size %s synchronized with %i units', async (code, preset, extra, quantity) => {
+  ] as const)('keeps %s size %s and additional size %s synchronized with %i units', async (code, preset, extra, quantity) => {
     const form = await openForm();
     try {
       const total = [...form.container.querySelectorAll('label')]
@@ -102,6 +102,11 @@ describe('Flexible product stock, Product Draft Preservation & Session Warning',
       act(() => setField(total, String(quantity)));
       act(() => setField(codeSelect, code));
       expect(total.value).toBe(String(quantity));
+      if (code === 'EX') {
+        // EX never auto-selects One Size; selecting it manually allocates Total Stock cleanly.
+        expect(button(`${preset} ✓`)).toBeUndefined();
+        act(() => button(preset).click());
+      }
       expect(button(`${preset} ✓`)).toBeDefined();
       act(() => button(extra).click());
       const quantities = () => [...form.container.querySelectorAll('label')]

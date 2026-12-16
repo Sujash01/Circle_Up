@@ -633,10 +633,7 @@ export function ProductFormPage({ creationKind, dropFlow }: {
         if (nextSizeCat === 'footwear') {
           setSelectedSizes(['UK 7']);
           setSizeStocks({ 'UK 7': currentQty });
-        } else if (newCode === 'EX') {
-          setSelectedSizes(['One Size']);
-          setSizeStocks({ 'One Size': currentQty });
-        } else if (['SH', 'BB', 'TCE', 'JW', 'J', 'CJ', 'SB'].includes(newCode)) {
+        } else if (['EX', 'SH', 'BB', 'TCE', 'JW', 'J', 'CJ', 'SB'].includes(newCode)) {
           setSelectedSizes([]);
           setSizeStocks({});
         }
