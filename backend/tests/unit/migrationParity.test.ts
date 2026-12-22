@@ -21,12 +21,14 @@ function collectTsFiles(dir: string): string[] {
 }
 
 describe('Supabase migrations & backend schema parity', () => {
-  it('defines every RPC called by backend services in migrations or the targeted Drop Management patch', () => {
+  it('defines every RPC called by backend services in migrations or targeted Drop Management and Razorpay patches', () => {
     const migrationFiles = fs.readdirSync(migrationsDir).filter((f) => f.endsWith('.sql')).sort();
     const allMigrationSql = migrationFiles
       .map((f) => fs.readFileSync(path.join(migrationsDir, f), 'utf8'))
       .join('\n');
     const dropPatchSql = fs.readFileSync(path.join(rootDir, 'supabase', 'patches', 'production_drop_management.sql'), 'utf8');
+    const paymentSql = fs.readFileSync(path.join(rootDir, 'supabase', 'patches', 'razorpay_standard_checkout.sql'), 'utf8');
+    const paymentRpcs = new Set(['checkout_flag_razorpay_review', 'process_storefront_checkout', 'checkout_release_denied_creation', 'checkout_bind_razorpay', 'checkout_record_razorpay']);
     const dropPatchRpcs = new Set(['change_drop', 'drop_scheduler_available', 'read_active_drop', 'release_drop_product']);
 
     const rpcNames = new Set<string>();
@@ -41,7 +43,7 @@ describe('Supabase migrations & backend schema parity', () => {
     const missingRpcs: string[] = [];
     for (const rpcName of [...rpcNames].sort()) {
       const defPattern = new RegExp(`create\\s+(?:or\\s+replace\\s+)?function\\s+(?:public\\.)?${rpcName}\\b`, 'i');
-      const schemaSql = dropPatchRpcs.has(rpcName) ? dropPatchSql : allMigrationSql;
+      const schemaSql = paymentRpcs.has(rpcName) ? paymentSql : dropPatchRpcs.has(rpcName) ? dropPatchSql : allMigrationSql;
       if (!defPattern.test(schemaSql)) {
         missingRpcs.push(rpcName);
       }

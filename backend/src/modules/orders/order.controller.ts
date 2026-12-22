@@ -25,7 +25,7 @@ export const orderController = {
         ...cleanBody,
         customerId,
       });
-      return sendCreated(res, order, 'Order confirmed successfully');
+      return sendCreated(res, order, 'Order reserved successfully');
     } catch (error) {
       next(error);
     }

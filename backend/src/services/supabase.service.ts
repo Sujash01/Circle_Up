@@ -145,6 +145,7 @@ export function resetSupabaseClientForTesting(): void {
 }
 
 export interface StorefrontCheckoutRpcParams {
+  p_mode?: 'test' | 'live';
   p_key_hash: string;
   p_fingerprint: string;
   p_customer_id: string | null;
@@ -176,6 +177,9 @@ export interface StorefrontCheckoutRpcParams {
 }
 
 const storefrontCheckoutRpcResponseSchema = z.object({
+  initiateProvider: z.boolean().optional(),
+  creationToken: z.string().uuid().optional(),
+  providerOrderId: z.string().regex(/^order_[A-Za-z0-9_]+$/).nullish(),
   id: z.string().min(1),
   orderNumber: z.string().min(1),
   customerId: z.string().nullable().optional(),

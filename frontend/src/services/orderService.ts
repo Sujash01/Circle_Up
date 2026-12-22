@@ -211,7 +211,14 @@ export const orderService = {
       attempt = { fingerprint, key };
       sessionStorage.setItem(storageKey, JSON.stringify(attempt));
     }
-    const res = await apiClient.post<{ data: BackendOrderResponse }>('/orders', payload, { headers: { 'Idempotency-Key': attempt.key } });
+    const res = await apiClient.post<{ data: BackendOrderResponse }>('/orders', payload, {
+      headers: { 'Idempotency-Key': attempt.key },
+    }).catch((error: unknown) => {
+      if (error instanceof ApiClientError && error.code === 'PROVIDER_CREATION_DENIED') {
+        sessionStorage.removeItem(storageKey);
+      }
+      throw error;
+    });
     const serverOrder = res.data?.data;
     if (
       !serverOrder?.orderNumber ||
@@ -229,7 +236,11 @@ export const orderService = {
     const fullAddress = `${input.shippingAddress.addressLine}, ${input.shippingAddress.city}, ${input.shippingAddress.state} ${input.shippingAddress.postalCode}`;
 
     const guestAccessToken = serverOrder?.guestAccessToken;
-    sessionStorage.removeItem(storageKey);
+    if (serverOrder.razorpay) {
+      sessionStorage.setItem(storageKey, JSON.stringify({ ...attempt, orderNumber: serverOrder.orderNumber }));
+    } else {
+      sessionStorage.removeItem(storageKey);
+    }
 
     const orderRecord: OrderRecord = {
       id: serverOrder.orderNumber,
@@ -307,7 +318,15 @@ export const orderService = {
     );
 
     const data = res.data?.data;
-    const rawOrder = data?.order || {};
+    if (data?.paymentStatus !== 'PAID' || !data.order || !Array.isArray(data.items)
+      || (data.order.order_number ?? data.order.orderNumber) !== input.orderNumber) {
+      throw new Error('Payment confirmation is still pending.');
+    }
+    const storageKey = 'circleup_checkout_idempotency_v1';
+    if (JSON.parse(sessionStorage.getItem(storageKey) || 'null')?.orderNumber === input.orderNumber) {
+      sessionStorage.removeItem(storageKey);
+    }
+    const rawOrder = data.order;
     const now = new Date();
     const customer = (rawOrder.customer || {}) as { name?: string; email?: string; phone?: string };
 
@@ -356,7 +375,7 @@ export const orderService = {
   },
 
   /**
-   * Releases stock reservation on backend when customer closes checkout modal.
+   * Acknowledges dismissal without releasing a reservation.
    */
   async cancelPendingReservation(input: {
     orderNumber: string;

@@ -45,6 +45,7 @@ export const corsOptions: CorsOptions = {
     'Authorization',
     'X-Requested-With',
     'X-Guest-Cart-Id',
+    'Idempotency-Key',
     'X-Request-Id',
     'x-guest-order-token',
     'X-Guest-Order-Token',

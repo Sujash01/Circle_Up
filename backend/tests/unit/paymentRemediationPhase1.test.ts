@@ -9,7 +9,7 @@ import {
   createRazorpayOrder,
   fetchRazorpayPayment,
   reconcileRazorpayOrder,
-  markOrderPaidViaRazorpay,
+  recordGatewayEvidence,
   isRefundCountedAgainstCeiling,
   type RazorpayPaymentEvidence,
   type RazorpayOrder,
@@ -468,42 +468,42 @@ describe('Phase 1 Critical Payment & Checkout Remediation Unit Test Suite', () =
   // ----------------------------------------------------------------------------
   it('16. Mandates positive integer verified amount in paise and rejects NULL or unverified values', async () => {
     await expect(
-      markOrderPaidViaRazorpay({
+      recordGatewayEvidence({
         orderNumber: 'ORD-TEST-16',
-        razorpayOrderId: 'order_rzp_16',
-        razorpayPaymentId: 'pay_rzp_16',
-        razorpaySignature: 'valid_sig_16',
-        verifiedAmountPaise: null as unknown as number,
+        providerOrderId: 'order_rzp_16',
+        paymentId: 'pay_rzp_16',
+        eventType: 'payment.captured',
+        amount: null as unknown as number,
       }),
     ).rejects.toThrow(BadRequestError);
 
     await expect(
-      markOrderPaidViaRazorpay({
+      recordGatewayEvidence({
         orderNumber: 'ORD-TEST-16',
-        razorpayOrderId: 'order_rzp_16',
-        razorpayPaymentId: 'pay_rzp_16',
-        razorpaySignature: 'valid_sig_16',
-        verifiedAmountPaise: undefined as unknown as number,
+        providerOrderId: 'order_rzp_16',
+        paymentId: 'pay_rzp_16',
+        eventType: 'payment.captured',
+        amount: undefined as unknown as number,
       }),
     ).rejects.toThrow(BadRequestError);
 
     await expect(
-      markOrderPaidViaRazorpay({
+      recordGatewayEvidence({
         orderNumber: 'ORD-TEST-16',
-        razorpayOrderId: 'order_rzp_16',
-        razorpayPaymentId: 'pay_rzp_16',
-        razorpaySignature: 'valid_sig_16',
-        verifiedAmountPaise: 0,
+        providerOrderId: 'order_rzp_16',
+        paymentId: 'pay_rzp_16',
+        eventType: 'payment.captured',
+        amount: 0,
       }),
     ).rejects.toThrow(BadRequestError);
 
     await expect(
-      markOrderPaidViaRazorpay({
+      recordGatewayEvidence({
         orderNumber: 'ORD-TEST-16',
-        razorpayOrderId: 'order_rzp_16',
-        razorpayPaymentId: 'pay_rzp_16',
-        razorpaySignature: 'valid_sig_16',
-        verifiedAmountPaise: -5000,
+        providerOrderId: 'order_rzp_16',
+        paymentId: 'pay_rzp_16',
+        eventType: 'payment.captured',
+        amount: -5000,
       }),
     ).rejects.toThrow(BadRequestError);
   });

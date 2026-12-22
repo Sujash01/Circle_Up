@@ -4,19 +4,21 @@ import {
   BadRequestError,
   NotFoundError,
   ServiceUnavailableError,
-  UnprocessableEntityError,
 } from '../../errors/AppError.js';
 import { buildPaginationMeta, parsePagination } from '../../utils/pagination.js';
 import type { CreateOrderPayload } from '@circleup/shared';
 import { env } from '../../config/env.js';
-import { emailService } from '../../services/email.service.js';
 import { getConfiguredWhatsappNumber, settingsRepository } from '../../repositories/settings.repository.js';
 import {
   createRazorpayOrder,
+  flagGatewayReview,
+  fetchRazorpayOrderByReceipt,
   getRazorpayCredentials,
   attachRazorpayOrderIdToOrder,
   reconcileRazorpayOrder,
-  markOrderPaidViaRazorpay,
+  recordGatewayEvidence,
+  isCapturedPaymentForOrder,
+  providerReceipt,
 } from '../../services/razorpay.service.js';
 import {
   isSupabaseCheckoutConfigured,
@@ -63,6 +65,7 @@ function mapSupabaseOrder(row: SupabaseOrderRow): Record<string, unknown> {
     totalAmount: Number(row.total_amount || 0),
     status: row.status,
     paymentMethod: row.payment_method,
+    razorpayOrderId: row.razorpay_order_id,
     paymentStatus: row.payment_status,
     trackingNumber: row.tracking_number || '',
     courier: row.courier || '',
@@ -96,20 +99,6 @@ export function generateOrderNumber(date: Date = new Date()): string {
   // Complete unhyphenated UUID v4 (32 hex characters) providing 122 bits of cryptographic entropy
   const cryptoSuffix = crypto.randomUUID().replace(/-/g, '').toUpperCase();
   return `ORD-${dateStr}-${cryptoSuffix}`;
-}
-
-const ephemeralGuestTokens = new Map<string, { token: string; createdAt: number }>();
-
-function cacheEphemeralGuestToken(keyHash: string, token: string) {
-  const now = Date.now();
-  if (ephemeralGuestTokens.size > 1000) {
-    for (const [key, val] of ephemeralGuestTokens.entries()) {
-      if (now - val.createdAt > 24 * 60 * 60 * 1000) {
-        ephemeralGuestTokens.delete(key);
-      }
-    }
-  }
-  ephemeralGuestTokens.set(keyHash, { token, createdAt: now });
 }
 
 function getGuestTokenSecret(): string {
@@ -268,7 +257,7 @@ export const orderService = {
     const effectivePaymentMethod = paymentMethod || 'RAZORPAY';
     const isOnlinePayment = effectivePaymentMethod === 'RAZORPAY' || effectivePaymentMethod === 'ONLINE_UPI';
     const razorpayCredentials = isOnlinePayment ? getRazorpayCredentials() : undefined;
-    if (isOnlinePayment && !razorpayCredentials) {
+    if (isOnlinePayment && (!razorpayCredentials || effectivePaymentMethod !== 'RAZORPAY')) {
       throw new ServiceUnavailableError(
         'Razorpay online payment is unavailable.',
         'PAYMENT_PROVIDER_UNAVAILABLE',
@@ -276,11 +265,15 @@ export const orderService = {
     }
 
     // 1. Fail closed if monetary gate is unverified in production
-    if (env.NODE_ENV === 'production' && !env.MONETARY_RECONCILIATION_VERIFIED) {
+    if ((isOnlinePayment || env.NODE_ENV === 'production') && !env.MONETARY_RECONCILIATION_VERIFIED) {
       throw new ServiceUnavailableError(
         'Storefront checkout via Supabase is blocked in production: product catalog monetary units (paise vs rupees) have not been verified. Set MONETARY_RECONCILIATION_VERIFIED=true only after verifying database prices.',
         'MONETARY_RECONCILIATION_REQUIRED',
       );
+    }
+
+    if (isOnlinePayment && !env.STOREFRONT_CHECKOUT_ENABLED) {
+      throw new ServiceUnavailableError('Online checkout is disabled.', 'PAYMENT_PROVIDER_UNAVAILABLE');
     }
 
     // 2. Fail closed if privileged Supabase credentials are missing or unconfigured
@@ -295,16 +288,15 @@ export const orderService = {
     const fingerprint = createHash('sha256').update(JSON.stringify({ customer, shippingAddress, items, promoCode, paymentMethod, notes, customerId })).digest('hex');
 
     const orderNumber = generateOrderNumber();
-    let rawGuestToken: string | undefined;
-    if (!customerId) {
-      const cached = ephemeralGuestTokens.get(keyHash);
-      if (cached) {
-        rawGuestToken = cached.token;
-      } else {
-        rawGuestToken = issueGuestAccessToken(orderNumber);
-        cacheEphemeralGuestToken(keyHash, rawGuestToken);
-      }
-    }
+    // Reconstruct the same signed guest credential on replay, including on another worker.
+    const tokenFor = (number: string) => {
+      if (customerId) return undefined;
+      const secret = getGuestTokenSecret();
+      const nonce = crypto.createHmac('sha256', secret).update('checkout:' + keyHash + ':' + fingerprint).digest('hex');
+      const payload = number + ':' + nonce;
+      return payload + '.' + crypto.createHmac('sha256', secret).update('circleup:guest-token:' + payload).digest('hex');
+    };
+    const rawGuestToken = tokenFor(orderNumber);
     const guestAccessTokenHash = rawGuestToken ? hashGuestToken(rawGuestToken) : null;
     const guestAccessExpiresAt = customerId
       ? null
@@ -313,6 +305,7 @@ export const orderService = {
     // 3. Authoritative Supabase atomic RPC execution path
     // Zero catch-and-fallback to legacy databases: all RPC errors or database failures throw directly
     const rpcResult = await executeStorefrontCheckoutRpc({
+      ...(isOnlinePayment ? { p_mode: env.RAZORPAY_MODE } : {}),
       p_key_hash: keyHash,
       p_fingerprint: fingerprint,
       p_customer_id: customerId || null,
@@ -336,167 +329,49 @@ export const orderService = {
       p_order_number: orderNumber,
     });
 
-    // Create Razorpay order server-side with integer paise amount
-    let razorpayOrder: { id: string; amount: number; currency: string } | undefined;
+    const { initiateProvider, providerOrderId, creationToken, ...order } = rpcResult;
+    let providerId = providerOrderId;
     if (razorpayCredentials) {
-      try {
-        const rzp = await createRazorpayOrder({
-          amountPaise: rpcResult.totalAmount,
-          internalOrderNumber: rpcResult.orderNumber,
+      if (initiateProvider) {
+        const created = await createRazorpayOrder({
+          amountPaise: order.totalAmount, internalOrderNumber: order.orderNumber,
+        }).catch(async (error: unknown) => {
+          if (creationToken && error instanceof ServiceUnavailableError && error.code === 'PROVIDER_CREATION_DENIED') {
+            const receipt = providerReceipt(order.orderNumber);
+            // Only a successful, well-formed empty collection qualifies. Failed lookups are uncertain.
+            const existing = await fetchRazorpayOrderByReceipt(receipt).catch(() => undefined);
+            if (existing === null) {
+              const released = await getSupabaseAdminClient().rpc('checkout_release_denied_creation', {
+                p_order_number: order.orderNumber, p_mode: env.RAZORPAY_MODE, p_creation_token: creationToken,
+                p_receipt: receipt, p_rejection: 'AUTHENTICATION_FAILED', p_matching_orders: 0,
+              });
+              if (!released.error && released.data === true) throw error;
+            }
+          }
+          await flagGatewayReview(order.orderNumber, 'UNCERTAIN');
+          throw new ServiceUnavailableError('Payment creation requires review for ' + order.orderNumber, 'CHECKOUT_IN_PROGRESS');
         });
-
-        // Bind provider order ID to internal database order
-        await attachRazorpayOrderIdToOrder(rpcResult.orderNumber, rzp.id);
-
-        razorpayOrder = {
-          id: rzp.id,
-          amount: rzp.amount,
-          currency: rzp.currency,
-        };
-      } catch (err: unknown) {
-        // Safeguard 1: On gateway creation rejection, preserve reservation under hold
-        if (err instanceof UnprocessableEntityError || err instanceof BadRequestError) {
-          try {
-            if (isSupabaseConfigured()) {
-              const client = getSupabaseAdminClient();
-              await client
-                .from('orders')
-                .update({ notes: '[RESERVATION_HOLD: GATEWAY_REJECTED_PARAMS]' })
-                .eq('order_number', rpcResult.orderNumber);
-            }
-          } catch {
-            // Non-blocking
-          }
-          throw err;
+        providerId = created.id;
+      } else {
+        // A lost response or concurrent retry may only recover an existing provider order.
+        const recovery = await reconcileRazorpayOrder(order.orderNumber, providerOrderId ?? undefined);
+        const found = recovery.order;
+        if (recovery.status !== 'ORDER_EXISTS' || !found || found.receipt !== providerReceipt(order.orderNumber)
+            || (providerOrderId && found.id !== providerOrderId) || found.amount !== order.totalAmount
+            || found.currency !== 'INR' || !['created', 'attempted'].includes(found.status)) {
+          throw new ServiceUnavailableError('Payment is being reconciled for ' + order.orderNumber + '. If debited, do not pay again.', 'CHECKOUT_IN_PROGRESS');
         }
-
-        // Ambiguous gateway errors: timeouts (AbortError), connection reset (ECONNRESET), 5xx.
-        // Safely reconcile against provider API by receipt before deciding on reservation status.
-        const recon = await reconcileRazorpayOrder(rpcResult.orderNumber);
-
-        if (recon.status === 'CONFIRMED_ABSENT') {
-          // Provider confirms no order exists for this receipt.
-          // In accordance with Phase 1 Razorpay reservation safety, preserve reservation under hold
-          // rather than releasing stock automatically.
-          try {
-            if (isSupabaseConfigured()) {
-              const client = getSupabaseAdminClient();
-              await client
-                .from('orders')
-                .update({ notes: '[RESERVATION_HOLD: PROVIDER_CONFIRMED_ABSENT]' })
-                .eq('order_number', rpcResult.orderNumber);
-            }
-          } catch {
-            // Non-blocking
-          }
-          throw new ServiceUnavailableError(
-            'Payment gateway initialization failed. Stock reservation is held pending review. Please try again.',
-            'PAYMENT_PROVIDER_ERROR',
-          );
-        }
-
-        if (recon.status === 'ORDER_EXISTS' && recon.order) {
-          // Provider order was actually created! Bind provider order ID to order to preserve it.
-          try {
-            await attachRazorpayOrderIdToOrder(rpcResult.orderNumber, recon.order.id);
-          } catch {
-            // Non-blocking
-          }
-          // Do NOT cancel the reservation. Stock reservation is preserved.
-          razorpayOrder = {
-            id: recon.order.id,
-            amount: recon.order.amount,
-            currency: recon.order.currency,
-          };
-        } else if (recon.status === 'CAPTURED_PAYMENT_EXISTS' && recon.order) {
-          // A payment was captured! Do NOT cancel!
-          try {
-            await attachRazorpayOrderIdToOrder(rpcResult.orderNumber, recon.order.id);
-          } catch {
-            // Non-blocking
-          }
-          razorpayOrder = {
-            id: recon.order.id,
-            amount: recon.order.amount,
-            currency: recon.order.currency,
-          };
-        } else {
-          // recon.status === 'UNCERTAIN'
-          // Provider state could NOT be determined (e.g. gateway network timeout/down).
-          // SAFEGUARD 1: NEVER release stock or cancel based on an uncertain provider response!
-          // Preserve the stock reservation. The order remains PENDING with [RESERVATION_HOLD].
-          try {
-            if (isSupabaseConfigured()) {
-              const client = getSupabaseAdminClient();
-              await client
-                .from('orders')
-                .update({
-                  notes: '[RESERVATION_HOLD: AMBIGUOUS_GATEWAY_RESPONSE]',
-                })
-                .eq('order_number', rpcResult.orderNumber);
-            }
-          } catch {
-            // Non-blocking
-          }
-
-          throw new ServiceUnavailableError(
-            'Payment provider request timed out. Stock reservation preserved. Please check order status before retrying.',
-            'PAYMENT_PROVIDER_TIMEOUT',
-          );
-        }
+        providerId = found.id;
       }
+      if (!providerOrderId) await attachRazorpayOrderIdToOrder(order.orderNumber, providerId);
     }
-
-    // Ephemeral guest token attached strictly in memory (never stored in response_payload or DB)
     const finalResponse = {
-      ...rpcResult,
-      guestAccessToken: rpcResult.customerId ? undefined : (ephemeralGuestTokens.get(keyHash)?.token || rawGuestToken),
-      razorpay: razorpayOrder && razorpayCredentials
-        ? {
-          orderId: razorpayOrder.id,
-          keyId: razorpayCredentials.keyId,
-          amount: razorpayOrder.amount,
-          currency: razorpayOrder.currency,
-        }
-        : undefined,
+      ...order,
+      guestAccessToken: tokenFor(order.orderNumber),
+      razorpay: razorpayCredentials && providerId ? {
+        orderId: providerId, keyId: razorpayCredentials.keyId, amount: order.totalAmount, currency: 'INR',
+      } : undefined,
     };
-
-    // For offline methods (e.g. WHATSAPP_UPI), trigger initial confirmation emails
-    if (effectivePaymentMethod === 'WHATSAPP_UPI') {
-      void emailService.sendOrderConfirmation(
-        {
-          orderNumber: rpcResult.orderNumber,
-          customerEmail: customer.email,
-          customerName: customer.name,
-          totalInPaise: rpcResult.totalAmount,
-          subtotalInPaise: rpcResult.subtotal,
-          deliveryFeeInPaise: rpcResult.deliveryFee,
-          discountInPaise: rpcResult.discount,
-          shippingAddress,
-        },
-        (rpcResult.items || []).map((it) => ({
-          title: it.name || 'Vintage Find',
-          size: it.size,
-          priceInPaise: it.price || 0,
-          quantity: it.quantity || 1,
-        }))
-      ).catch(() => { });
-
-      void emailService.sendOwnerOrderAlert(
-        {
-          orderNumber: rpcResult.orderNumber,
-          customerName: customer.name,
-          customerEmail: customer.email,
-          customerPhone: customer.phone,
-          paymentMethod: effectivePaymentMethod,
-          totalInPaise: rpcResult.totalAmount,
-        },
-        (rpcResult.items || []).map((it) => ({
-          title: it.name || 'Vintage Find',
-          quantity: it.quantity || 1,
-        }))
-      ).catch(() => { });
-    }
 
     return finalResponse;
   },
@@ -570,62 +445,47 @@ export const orderService = {
   },
 
   async expireStaleReservations(expiryHours: number = env.RESERVATION_EXPIRY_HOURS) {
-    if (isSupabaseConfigured()) {
-      const client = getSupabaseAdminClient();
-
-      // Safeguard 1: Reconcile pending online orders before releasing reservations
-      // We must not blindly release stock for an order that may have been paid on the provider
-      try {
-        const cutoff = new Date(Date.now() - Math.max(expiryHours, 1) * 3600 * 1000).toISOString();
-        const { data: pendingOrders } = await client
-          .from('orders')
-          .select('id, order_number, razorpay_order_id, payment_method, total_amount')
-          .eq('status', 'PENDING')
-          .eq('payment_status', 'PENDING')
-          .in('payment_method', ['RAZORPAY', 'ONLINE_UPI'])
-          .lt('created_at', cutoff);
-
-        if (pendingOrders && pendingOrders.length > 0) {
-          for (const ord of pendingOrders) {
-            try {
-              const recon = await reconcileRazorpayOrder(ord.order_number as string);
-              if (recon.status === 'CAPTURED_PAYMENT_EXISTS' && recon.capturedPayment) {
-                // Payment was captured! Reconcile order to PAID so reservation is not cancelled
-                await markOrderPaidViaRazorpay({
-                  orderNumber: ord.order_number as string,
-                  razorpayOrderId: recon.order?.id || (ord.razorpay_order_id as string) || '',
-                  razorpayPaymentId: recon.capturedPayment.id,
-                  razorpaySignature: 'reconciled_via_cron_expiry',
-                  verifiedAmountPaise: recon.capturedPayment.amount,
-                });
-              }
-            } catch {
-              // Ignore reconciliation failure for single order to allow cron to proceed
-            }
+    // The inventory patch revoked the generic expiry RPC. Only reconcile online holds here.
+    let reconciled = 0;
+    let review = 0;
+    if (isSupabaseConfigured() && getRazorpayCredentials()) {
+      const cutoff = new Date(Date.now() - expiryHours * 3600 * 1000).toISOString();
+      const { data, error } = await getSupabaseAdminClient().from('orders')
+        .select('order_number, razorpay_order_id, total_amount')
+        .eq('status', 'PENDING').eq('payment_status', 'PENDING')
+        .eq('payment_method', 'RAZORPAY').eq('razorpay_mode', env.RAZORPAY_MODE).lt('created_at', cutoff);
+      if (error) throw new ServiceUnavailableError('Could not load payment holds.', 'DATABASE_UNAVAILABLE');
+      for (const ord of data ?? []) {
+        try {
+          const recon = await reconcileRazorpayOrder(ord.order_number, ord.razorpay_order_id ?? undefined);
+          const payment = recon.capturedPayment;
+          const provider = recon.order;
+          if (!payment || !provider || provider.receipt !== providerReceipt(ord.order_number)
+            || provider.amount !== ord.total_amount || provider.currency !== 'INR'
+            || (ord.razorpay_order_id && provider.id !== ord.razorpay_order_id)
+            || !isCapturedPaymentForOrder(payment, {
+              providerOrderId: provider.id, internalOrderNumber: ord.order_number, amountPaise: ord.total_amount,
+            })) {
+            await flagGatewayReview(ord.order_number, recon.status === 'ORDER_EXISTS' ? 'ABANDONED' : 'UNCERTAIN');
+            review++;
+            continue;
           }
+          if (!ord.razorpay_order_id) await attachRazorpayOrderIdToOrder(ord.order_number, provider.id);
+          await recordGatewayEvidence({
+            orderNumber: ord.order_number, providerOrderId: provider.id, paymentId: payment.id,
+            amount: payment.amount, eventType: 'payment.captured',
+          });
+          reconciled++;
+        } catch {
+          await flagGatewayReview(ord.order_number, 'UNCERTAIN');
+          review++;
         }
-      } catch {
-        // Non-blocking pre-check failure
       }
-
-      const { data, error } = await client.rpc('admin_release_expired_reservations', {
-        p_expiry_hours: expiryHours,
-      });
-      if (error) {
-        throw new ServiceUnavailableError(
-          `Failed to release expired reservations: ${error.message}`,
-          'DATABASE_UNAVAILABLE',
-        );
-      }
-      return data as {
-        expiredOrdersCount: number;
-        restoredItemsCount: number;
-        inventoryReviewCount?: number;
-        expiryHours: number;
-      };
     }
 
     return {
+      reconciled,
+      inventoryReviewCount: review,
       expiredOrdersCount: 0,
       restoredItemsCount: 0,
       expiryHours,

@@ -22,6 +22,7 @@ export interface RazorpayPaymentEvidence {
   amount: number;
   currency: string;
   status: string;
+  captured?: boolean;
   notes?: Record<string, string>;
 }
 
@@ -66,6 +67,9 @@ export interface IRazorpayGatewayClient {
   fetchPaymentRefunds(paymentId: string): Promise<RazorpayRefundEvidence[]>;
 }
 
+// Keep the random suffix intact within the provider’s 40-character receipt limit.
+export const providerReceipt = (number: string) => number.length > 40 ? number.slice(-40) : number;
+
 class DefaultRazorpayGatewayClient implements IRazorpayGatewayClient {
   constructor(private readonly credentials: RazorpayCredentials) {}
 
@@ -84,7 +88,7 @@ class DefaultRazorpayGatewayClient implements IRazorpayGatewayClient {
       body: JSON.stringify({
         amount: params.amountPaise,
         currency: 'INR',
-        receipt: params.internalOrderNumber,
+        receipt: providerReceipt(params.internalOrderNumber),
         notes: {
           internalOrderNumber: params.internalOrderNumber,
           ...params.notes,
@@ -92,6 +96,13 @@ class DefaultRazorpayGatewayClient implements IRazorpayGatewayClient {
       }),
     });
 
+    if (response.status === 401) {
+      const denial = await response.json().catch(() => null) as { error?: { code?: string; description?: string } } | null;
+      if (denial?.error?.code !== 'BAD_REQUEST_ERROR' || !/^authentication failed[.]?$/i.test(denial.error.description ?? '')) {
+        throw new ServiceUnavailableError('Provider rejection is unconfirmed.', 'PAYMENT_PROVIDER_UNAVAILABLE');
+      }
+      throw new ServiceUnavailableError('Payment provider authentication failed.', 'PROVIDER_CREATION_DENIED');
+    }
     if (!response.ok) {
       throw new ServiceUnavailableError(
         'Razorpay order could not be created.',
@@ -105,7 +116,7 @@ class DefaultRazorpayGatewayClient implements IRazorpayGatewayClient {
       !result.id.startsWith('order_') ||
       result.amount !== params.amountPaise ||
       result.currency !== 'INR' ||
-      result.receipt !== params.internalOrderNumber ||
+      result.receipt !== providerReceipt(params.internalOrderNumber) ||
       result.status !== 'created'
     ) {
       throw new ServiceUnavailableError(
@@ -181,7 +192,7 @@ class DefaultRazorpayGatewayClient implements IRazorpayGatewayClient {
   }
 
   async fetchOrderByReceipt(receipt: string): Promise<RazorpayOrder | null> {
-    const response = await fetch(`${RAZORPAY_ORDERS_URL}?receipt=${encodeURIComponent(receipt)}&count=1`, {
+    const response = await fetch(`${RAZORPAY_ORDERS_URL}?receipt=${encodeURIComponent(receipt)}&count=2`, {
       method: 'GET',
       signal: AbortSignal.timeout(10_000),
       headers: {
@@ -190,20 +201,15 @@ class DefaultRazorpayGatewayClient implements IRazorpayGatewayClient {
       },
     });
 
-    if (response.status === 404) {
-      return null;
-    }
-
     if (!response.ok) {
-      throw new ServiceUnavailableError(
-        `Failed to query order by receipt from Razorpay: HTTP ${response.status}`,
-        'PAYMENT_PROVIDER_UNAVAILABLE',
-      );
+      throw new ServiceUnavailableError('Receipt lookup unavailable.', 'PAYMENT_PROVIDER_UNAVAILABLE');
     }
-
-    const data = (await response.json()) as { items?: Partial<RazorpayOrder>[] };
-    const found = (data.items || []).find((item) => item.receipt === receipt);
-    return (found as RazorpayOrder) || null;
+    const data = await response.json() as { entity?: string; count?: number; items?: RazorpayOrder[] };
+    if (data?.entity !== 'collection' || !Array.isArray(data.items) || data.count !== data.items.length
+      || data.count > 1 || data.items.some(item => item.receipt !== receipt || !/^order_[a-zA-Z0-9_]+$/.test(item.id))) {
+      throw new ServiceUnavailableError('Receipt lookup is ambiguous.', 'PAYMENT_PROVIDER_INVALID_RESPONSE');
+    }
+    return data.items[0] ?? null;
   }
 
   async fetchOrderPayments(orderId: string): Promise<RazorpayPaymentEvidence[]> {
@@ -216,10 +222,6 @@ class DefaultRazorpayGatewayClient implements IRazorpayGatewayClient {
       },
     });
 
-    if (response.status === 404) {
-      return [];
-    }
-
     if (!response.ok) {
       throw new ServiceUnavailableError(
         `Failed to query order payments from Razorpay: HTTP ${response.status}`,
@@ -228,7 +230,10 @@ class DefaultRazorpayGatewayClient implements IRazorpayGatewayClient {
     }
 
     const data = (await response.json()) as { items?: Partial<RazorpayPaymentEvidence>[] };
-    return (data.items || []) as RazorpayPaymentEvidence[];
+    if (!Array.isArray(data.items)) {
+      throw new ServiceUnavailableError('Incomplete provider response.', 'PAYMENT_PROVIDER_INVALID_RESPONSE');
+    }
+    return data.items as RazorpayPaymentEvidence[];
   }
 
   async createRefund(params: {
@@ -313,6 +318,10 @@ export function getRazorpayGatewayClient(): IRazorpayGatewayClient {
 
 export function getRazorpayCredentials(): RazorpayCredentials | undefined {
   if (!env.RAZORPAY_ENABLED) return undefined;
+  if (env.RAZORPAY_MODE === 'live') {
+    if (env.NODE_ENV !== 'production' || env.VERCEL_ENV !== 'production'
+      || !env.STOREFRONT_CHECKOUT_ENABLED || !env.MONETARY_RECONCILIATION_VERIFIED) return undefined;
+  } else if (env.VERCEL_ENV === 'production') return undefined;
 
   const keyId = env.RAZORPAY_KEY_ID?.trim();
   const keySecret = env.RAZORPAY_KEY_SECRET?.trim();
@@ -323,7 +332,7 @@ export function getRazorpayCredentials(): RazorpayCredentials | undefined {
   if (
     !keyId?.startsWith(keyPrefix) ||
     keyId.length === keyPrefix.length ||
-    !keySecret ||
+    !keySecret || !webhookSecret || keySecret === webhookSecret || isPlaceholder.test(webhookSecret) ||
     isPlaceholder.test(keyId.slice(keyPrefix.length)) ||
     isPlaceholder.test(keySecret)
   ) {
@@ -333,7 +342,7 @@ export function getRazorpayCredentials(): RazorpayCredentials | undefined {
   return {
     keyId,
     keySecret,
-    webhookSecret: webhookSecret && !isPlaceholder.test(webhookSecret) ? webhookSecret : undefined,
+    webhookSecret,
   };
 }
 
@@ -341,7 +350,8 @@ export function isRazorpayConfigurationAvailable(): boolean {
   return Boolean(getRazorpayCredentials());
 }
 
-export const isRazorpayTestConfigurationAvailable = isRazorpayConfigurationAvailable;
+export const isRazorpayTestConfigurationAvailable = () =>
+  env.RAZORPAY_MODE === 'test' && isRazorpayConfigurationAvailable();
 
 /**
  * Creates an authoritative Razorpay order server-side with integer paise amount.
@@ -365,7 +375,12 @@ export async function createRazorpayOrder(input: {
   return getRazorpayGatewayClient().createOrder(input);
 }
 
-export const createRazorpayTestOrder = createRazorpayOrder;
+export async function createRazorpayTestOrder(input: Parameters<typeof createRazorpayOrder>[0]) {
+  if (env.RAZORPAY_MODE !== 'test') {
+    throw new ServiceUnavailableError('Test Mode is required.', 'PAYMENT_PROVIDER_UNAVAILABLE');
+  }
+  return createRazorpayOrder(input);
+}
 
 export async function fetchRazorpayPayment(paymentId: string): Promise<RazorpayPaymentEvidence | null> {
   if (!paymentId || !paymentId.trim()) return null;
@@ -415,7 +430,7 @@ export function validateCapturedPaymentForOrder(
   if (!evidence.id || !evidence.id.startsWith('pay_')) {
     return { valid: false, reason: 'Invalid payment identifier format.' };
   }
-  if (evidence.status !== 'captured') {
+  if (evidence.status !== 'captured' || evidence.captured === false) {
     return { valid: false, reason: `Payment status is "${evidence.status}"; must be "captured".` };
   }
   if (evidence.order_id !== expected.providerOrderId) {
@@ -464,7 +479,8 @@ export async function attachRazorpayOrderIdToOrder(
   }
 
   const client = getSupabaseAdminClient();
-  const { data, error } = await client.rpc('storefront_attach_razorpay_order_id', {
+  const { data, error } = await client.rpc('checkout_bind_razorpay', {
+    p_mode: env.RAZORPAY_MODE,
     p_order_number: orderNumber.trim().toUpperCase(),
     p_razorpay_order_id: razorpayOrderId.trim(),
   });
@@ -476,109 +492,47 @@ export async function attachRazorpayOrderIdToOrder(
     );
   }
 
-  return Boolean(data);
+  if (data !== true) throw new ServiceUnavailableError('Provider binding not confirmed.', 'DATABASE_UNAVAILABLE');
+  return true;
 }
 
-/**
- * Transitions order payment status to PAID and status to CONFIRMED via Supabase RPC.
- * Mandates server-verified payment amount and enables atomic webhook event ledger finalization.
- */
-export async function markOrderPaidViaRazorpay(input: {
-  orderNumber: string;
-  razorpayOrderId: string;
-  razorpayPaymentId: string;
-  razorpaySignature: string;
-  verifiedAmountPaise: number;
-  webhookEventId?: string;
-}): Promise<Record<string, unknown>> {
-  if (
-    input.verifiedAmountPaise === undefined ||
-    input.verifiedAmountPaise === null ||
-    !Number.isInteger(input.verifiedAmountPaise) ||
-    input.verifiedAmountPaise <= 0
-  ) {
-    throw new BadRequestError(
-      'Payment verification requires a valid positive integer verified amount in paise.',
-      'PAYMENT_AMOUNT_VERIFICATION_REQUIRED',
-    );
-  }
-
-  if (!isSupabaseConfigured()) {
-    throw new ServiceUnavailableError('Database is unavailable.', 'DATABASE_UNAVAILABLE');
-  }
-
-  const client = getSupabaseAdminClient();
-  const { data, error } = await client.rpc('storefront_verify_razorpay_payment', {
-    p_order_number: input.orderNumber.trim().toUpperCase(),
-    p_razorpay_order_id: input.razorpayOrderId.trim(),
-    p_razorpay_payment_id: input.razorpayPaymentId.trim(),
-    p_razorpay_signature: input.razorpaySignature.trim(),
-    p_verified_amount_paise: input.verifiedAmountPaise,
-    p_webhook_event_id: input.webhookEventId || null,
+export async function flagGatewayReview(orderNumber: string, reason: 'ABANDONED' | 'UNCERTAIN') {
+  const { error } = await getSupabaseAdminClient().rpc('checkout_flag_razorpay_review', {
+    p_order_number: orderNumber, p_mode: env.RAZORPAY_MODE, p_reason: reason,
   });
-
-  if (error) {
-    throw new BadRequestError(
-      `Payment confirmation failed: ${error.message}`,
-      'PAYMENT_VERIFICATION_FAILED',
-    );
-  }
-
-  return (data || {}) as Record<string, unknown>;
+  if (error) throw new ServiceUnavailableError('Unable to register payment review.', 'DATABASE_UNAVAILABLE');
 }
 
-/**
- * Claims a webhook event with a recoverable lease to guarantee transactional idempotency and crash recovery.
- */
-export async function claimRazorpayWebhookEvent(input: {
-  eventId: string;
-  eventType: string;
+export async function recordGatewayEvidence(input: {
   orderNumber?: string;
-  paymentId?: string;
-  payload?: Record<string, unknown>;
-  leaseSeconds?: number;
-}): Promise<'CLAIMED' | 'ALREADY_PROCESSED' | 'CONCURRENTLY_PROCESSING'> {
-  if (!isSupabaseConfigured()) {
-    throw new ServiceUnavailableError('Database is unavailable.', 'DATABASE_UNAVAILABLE');
+  providerOrderId?: string;
+  paymentId: string;
+  amount: number;
+  eventType: string;
+  eventId?: string;
+  refundId?: string;
+}): Promise<Record<string, unknown>> {
+  if (!Number.isSafeInteger(input.amount) || input.amount <= 0) {
+    throw new BadRequestError('Invalid verified amount.', 'PAYMENT_AMOUNT_VERIFICATION_REQUIRED');
   }
-
-  const client = getSupabaseAdminClient();
-  const { data, error } = await client.rpc('razorpay_claim_webhook_event', {
-    p_event_id: input.eventId,
+  const { data, error } = await getSupabaseAdminClient().rpc('checkout_record_razorpay', {
+    p_mode: env.RAZORPAY_MODE,
+    p_provider_order_id: input.providerOrderId ?? null,
+    p_payment_id: input.paymentId,
+    p_amount: input.amount,
     p_event_type: input.eventType,
-    p_order_number: input.orderNumber || null,
-    p_payment_id: input.paymentId || null,
-    p_payload: input.payload || null,
-    p_lease_seconds: input.leaseSeconds || 120,
+    p_event_id: input.eventId ?? null,
+    p_order_number: input.orderNumber ?? null,
+    p_refund_id: input.refundId ?? null,
   });
-
-  if (error) {
-    throw new ServiceUnavailableError(`Failed to claim webhook event: ${error.message}`, 'DATABASE_UNAVAILABLE');
+  if (error || !data) {
+    throw new ServiceUnavailableError('Payment requires reconciliation.', 'PAYMENT_VERIFICATION_FAILED');
   }
-
-  return (data as 'CLAIMED' | 'ALREADY_PROCESSED' | 'CONCURRENTLY_PROCESSING') || 'CLAIMED';
-}
-
-/**
- * Finalizes webhook event processing status.
- */
-export async function finalizeRazorpayWebhookEvent(
-  eventId: string,
-  status: 'PROCESSED' | 'FAILED' | 'UNMATCHED_ANOMALY',
-  errorMessage?: string,
-): Promise<void> {
-  if (!isSupabaseConfigured()) return;
-
-  const client = getSupabaseAdminClient();
-  await client.rpc('razorpay_finalize_webhook_event', {
-    p_event_id: eventId,
-    p_status: status,
-    p_error_message: errorMessage || null,
-  });
+  return data as Record<string, unknown>;
 }
 
 export interface RazorpayReconciliationResult {
-  status: 'CONFIRMED_ABSENT' | 'ORDER_EXISTS' | 'CAPTURED_PAYMENT_EXISTS' | 'UNCERTAIN';
+  status: 'ORDER_EXISTS' | 'CAPTURED_PAYMENT_EXISTS' | 'UNCERTAIN';
   order?: RazorpayOrder;
   capturedPayment?: RazorpayPaymentEvidence;
   error?: Error;
@@ -589,9 +543,13 @@ export interface RazorpayReconciliationResult {
  */
 export async function reconcileRazorpayOrder(
   orderNumber: string,
+  providerOrderId?: string,
 ): Promise<RazorpayReconciliationResult> {
   try {
-    const existingOrder = await getRazorpayGatewayClient().fetchOrderByReceipt(orderNumber);
+    const gateway = getRazorpayGatewayClient();
+    const existingOrder = providerOrderId
+      ? await gateway.fetchOrder(providerOrderId)
+      : await gateway.fetchOrderByReceipt(providerReceipt(orderNumber));
     if (!existingOrder) {
       // SAFEGUARD: An empty lookup does NOT prove payment cannot succeed or order is absent.
       // Under Issue 6 requirements, inconclusive or empty lookups must preserve reservation.
@@ -609,6 +567,9 @@ export async function reconcileRazorpayOrder(
       };
     }
 
+    if (payments.some(payment => payment.status !== 'failed' || payment.order_id !== existingOrder.id)) {
+      return { status: 'UNCERTAIN' };
+    }
     return {
       status: 'ORDER_EXISTS',
       order: existingOrder,
@@ -632,36 +593,6 @@ export async function initiateRazorpayRefund(params: {
 
 export async function fetchRazorpayPaymentRefunds(paymentId: string): Promise<RazorpayRefundEvidence[]> {
   return getRazorpayGatewayClient().fetchPaymentRefunds(paymentId);
-}
-
-export async function finalizeOrderRefundInDatabase(input: {
-  refundId: string;
-  providerStatus: string;
-  razorpayRefundId?: string;
-  errorMessage?: string;
-  webhookEventId?: string;
-}): Promise<Record<string, unknown>> {
-  if (!isSupabaseConfigured()) {
-    throw new ServiceUnavailableError('Database is unavailable.', 'DATABASE_UNAVAILABLE');
-  }
-
-  const client = getSupabaseAdminClient();
-  const { data, error } = await client.rpc('storefront_finalize_order_refund', {
-    p_refund_id: input.refundId,
-    p_provider_status: input.providerStatus,
-    p_razorpay_refund_id: input.razorpayRefundId || null,
-    p_error_message: input.errorMessage || null,
-    p_webhook_event_id: input.webhookEventId || null,
-  });
-
-  if (error) {
-    throw new BadRequestError(
-      `Refund finalization failed: ${error.message}`,
-      'REFUND_FINALIZATION_FAILED',
-    );
-  }
-
-  return (data || {}) as Record<string, unknown>;
 }
 
 /**
@@ -697,31 +628,4 @@ export async function fetchRazorpayOrderByReceipt(receipt: string): Promise<Razo
 
 export async function fetchRazorpayOrderPayments(orderId: string): Promise<RazorpayPaymentEvidence[]> {
   return getRazorpayGatewayClient().fetchOrderPayments(orderId);
-}
-
-/**
- * Cancels a pending reservation and releases reserved item stock back to catalog.
- */
-export async function cancelPendingRazorpayReservation(
-  orderNumber: string,
-  reason: string = 'Checkout dismissed or payment failed',
-): Promise<boolean> {
-  if (!isSupabaseConfigured()) {
-    return false;
-  }
-
-  const client = getSupabaseAdminClient();
-  const { data, error } = await client.rpc('storefront_cancel_pending_order', {
-    p_order_number: orderNumber.trim().toUpperCase(),
-    p_reason: reason.trim(),
-  });
-
-  if (error) {
-    throw new ServiceUnavailableError(
-      `Failed to release reservation: ${error.message}`,
-      'DATABASE_UNAVAILABLE',
-    );
-  }
-
-  return Boolean(data);
 }

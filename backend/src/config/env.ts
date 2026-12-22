@@ -79,6 +79,7 @@ const envSchema = z.object({
   FRONTEND_URL: z.string().url().default('https://circleuponline.com'),
   EMAIL_API_KEY: z.string().optional(),
   EMAIL_FROM: z.string().email().default('noreply@circleup.in'),
+  VERCEL_ENV: z.enum(['production', 'preview', 'development']).optional(),
   RAZORPAY_ENABLED: strictBooleanEnvSchema,
   RAZORPAY_MODE: z.enum(['test', 'live']).default('test'),
   RAZORPAY_KEY_ID: z.string().optional(),

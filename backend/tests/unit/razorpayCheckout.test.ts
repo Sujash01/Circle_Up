@@ -8,6 +8,9 @@ import { adminAuthService } from '../../src/services/adminAuth.service.js';
 import * as supabaseService from '../../src/services/supabase.service.js';
 import {
   createRazorpayOrder,
+  createRazorpayTestOrder,
+  getRazorpayCredentials,
+  isRazorpayTestConfigurationAvailable,
   verifyRazorpayPaymentSignature,
   verifyRazorpayWebhookSignature,
   setRazorpayGatewayClientForTesting,
@@ -19,10 +22,42 @@ describe('Razorpay Direct Checkout & Verification Lifecycle', () => {
 
   afterEach(() => {
     Object.assign(env, originalEnv);
+    env.VERCEL_ENV = originalEnv.VERCEL_ENV;
+    env.RAZORPAY_KEY_ID = originalEnv.RAZORPAY_KEY_ID;
+    env.RAZORPAY_KEY_SECRET = originalEnv.RAZORPAY_KEY_SECRET;
+    env.RAZORPAY_WEBHOOK_SECRET = originalEnv.RAZORPAY_WEBHOOK_SECRET;
     supabaseService.resetSupabaseClientForTesting();
     setRazorpayGatewayClientForTesting(null);
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  it('isolates Test Mode and requires production context and all gates for live keys', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    Object.assign(env, {
+      NODE_ENV: 'production', VERCEL_ENV: 'production', RAZORPAY_MODE: 'live',
+      RAZORPAY_KEY_ID: 'rzp_live_synthetic_fixture', RAZORPAY_KEY_SECRET: 'fixture-key',
+      RAZORPAY_WEBHOOK_SECRET: 'fixture-webhook', RAZORPAY_ENABLED: true,
+      STOREFRONT_CHECKOUT_ENABLED: true, MONETARY_RECONCILIATION_VERIFIED: true,
+    });
+    expect(getRazorpayCredentials()?.keyId).toBe('rzp_live_synthetic_fixture');
+    expect(isRazorpayTestConfigurationAvailable()).toBe(false);
+    await expect(createRazorpayTestOrder({ amountPaise: 100, internalOrderNumber: 'ORD-TEST-123' })).rejects.toThrow();
+    for (const gate of ['RAZORPAY_ENABLED','STOREFRONT_CHECKOUT_ENABLED','MONETARY_RECONCILIATION_VERIFIED'] as const) {
+      env[gate] = false;
+      expect(getRazorpayCredentials()).toBeUndefined();
+      env[gate] = true;
+    }
+    env.VERCEL_ENV = 'preview';
+    expect(getRazorpayCredentials()).toBeUndefined();
+    env.RAZORPAY_MODE = 'test';
+    expect(getRazorpayCredentials()).toBeUndefined();
+    env.RAZORPAY_KEY_ID = 'rzp_test_synthetic_fixture';
+    expect(isRazorpayTestConfigurationAvailable()).toBe(true);
+    env.VERCEL_ENV = 'production';
+    expect(getRazorpayCredentials()).toBeUndefined();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('rejects new Cash on Delivery orders at checkout with PAYMENT_METHOD_DISALLOWED', async () => {
@@ -174,6 +209,7 @@ describe('Razorpay Direct Checkout & Verification Lifecycle', () => {
 
   it('reports uncached availability without disclosing credentials', async () => {
     env.NODE_ENV = 'production';
+    env.VERCEL_ENV = 'preview';
     env.SUPABASE_URL = 'https://circleup-qa.invalid';
     env.SUPABASE_SERVICE_ROLE_KEY = 'synthetic-service-role-for-unit-tests';
     env.RAZORPAY_MODE = 'test';
@@ -191,6 +227,7 @@ describe('Razorpay Direct Checkout & Verification Lifecycle', () => {
     expect(unavailable.headers['cache-control']).toContain('no-store');
 
     env.RAZORPAY_KEY_SECRET = 'synthetic-test-secret-fixture-only';
+    env.RAZORPAY_WEBHOOK_SECRET = 'synthetic-webhook-fixture-only';
     expect((await request(app).get(path)).body.data).toEqual({ available: false });
     env.STOREFRONT_CHECKOUT_ENABLED = true;
     expect((await request(app).get(path)).body.data).toEqual({ available: true });

@@ -434,11 +434,18 @@ export function CartPage() {
       }
 
       const openRazorpayModal = () => {
+        const dialog = checkoutDialogRef.current;
+        const resume = () => {
+          if (dialog?.isConnected && !dialog.open) dialog.showModal();
+          setIsSubmittingOrder(false);
+        };
+        let verifying = false;
         const options = {
           key: keyId,
           amount,
           currency,
           name: 'CircleUp',
+          image: new URL('/circle-up-logo.png', window.location.origin).href,
           description: `Order ${placed.orderNumber}`,
           order_id: razorpayOrderId,
           prefill: {
@@ -447,7 +454,7 @@ export function CartPage() {
             contact: formData.phone,
           },
           theme: {
-            color: '#2C3E2D',
+            color: getComputedStyle(document.documentElement).getPropertyValue('--forest').trim(),
           },
           handler: async function (response: {
             razorpay_payment_id: string;
@@ -456,6 +463,7 @@ export function CartPage() {
           }) {
             try {
               setIsSubmittingOrder(true);
+              verifying = true;
               const verified = await orderService.verifyRazorpayPayment({
                 orderNumber: placed.orderNumber,
                 razorpay_order_id: response.razorpay_order_id,
@@ -495,45 +503,32 @@ export function CartPage() {
 
               clearCart();
               setIsCheckoutModalOpen(false);
-            } catch (err: unknown) {
-              setOrderError(getCheckoutErrorMessage(err));
-            } finally {
-              setIsSubmittingOrder(false);
+            } catch {
+              setOrderError('Payment confirmation is pending for ' + placed.orderNumber + '. If debited, do not pay again.');
+              resume();
             }
           },
           modal: {
-            ondismiss: async function () {
-              try {
-                await orderService.cancelPendingReservation({
-                  orderNumber: placed.orderNumber,
-                  reason: 'Checkout dismissed by customer',
-                  guestAccessToken: placed.guestAccessToken,
-                });
-              } catch {
-                // Ignore background cancellation errors on dismissal
-              }
-              setOrderError('Payment was not completed. Your shopping bag has been kept safe.');
-              setIsSubmittingOrder(false);
+            ondismiss() {
+              if (verifying) return;
+              setOrderError('Checkout closed. You can resume this order from your bag.');
+              resume();
             },
           },
         };
 
         const rzp = new Razorpay(options);
-        rzp.on('payment.failed', async function (errRes: unknown) {
-          const description = (errRes as { error?: { description?: string } })?.error?.description || 'Payment failed';
-          try {
-            await orderService.cancelPendingReservation({
-              orderNumber: placed.orderNumber,
-              reason: description,
-              guestAccessToken: placed.guestAccessToken,
-            });
-          } catch {
-            // Ignore background cancellation errors on failure
-          }
-          setOrderError(`${description}. Please try again.`);
-          setIsSubmittingOrder(false);
+        rzp.on('payment.failed', () => {
+          setOrderError('Payment attempt failed. You can retry the same order.');
         });
-        rzp.open();
+        // A native modal makes the provider iframe inert while it stays in the top layer.
+        dialog?.close();
+        try {
+          rzp.open();
+        } catch (error) {
+          resume();
+          throw error;
+        }
       };
 
       openRazorpayModal();

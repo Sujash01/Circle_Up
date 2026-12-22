@@ -29,6 +29,8 @@ const patch = 'supabase/patches/production_inventory_transaction_integrity.sql';
 const financialPatch = 'supabase/patches/production_payment_refund_integrity.sql';
 const cancellationReconciliationPatch = 'supabase/patches/production_order_cancellation_reconciliation.sql';
 const couponIntegrityPatch = 'supabase/patches/production_coupon_redemption_integrity.sql';
+const productionInventoryReleaseOrderHash = 'f7ff4c7765eb0b296c7bc8f28107c86328f3e6757e2d19509e49997082e85244';
+const productionInventoryReleaseOrderSql = "CREATE OR REPLACE FUNCTION public.inventory_release_order(p_order_id uuid, p_reason text, p_actor_id text)\n RETURNS integer\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO ''\nAS $function$\r\ndeclare\r\n  v_line public.inventory_reservations%rowtype;\r\n  v_total integer := 0;\r\nbegin\r\n  perform 1 from public.order_cancellation_reconciliations\r\n  where order_id = p_order_id\r\n  for update;\r\n\r\n  if found then\r\n    if not public.inventory_cancellation_reconciliation_valid(p_order_id) then return null; end if;\r\n    -- NO_STOCK_CHANGE contributes zero released units.\r\n    select coalesce(sum(restored_quantity),0)::integer into v_total\r\n    from public.order_cancellation_reconciliation_items where order_id = p_order_id;\r\n    return v_total;\r\n  end if;\r\n\r\n  if not exists (select from public.order_items where order_id = p_order_id)\r\n    or exists (\r\n      select from public.order_items i\r\n      left join public.inventory_reservations r on r.order_item_id = i.id\r\n      where i.order_id = p_order_id and (\r\n        r.id is null or r.order_id <> i.order_id or r.product_id is distinct from i.product_id\r\n        or r.quantity <> i.quantity or r.status <> 'HELD' or r.released_at is not null\r\n        or not exists (\r\n          select from public.inventory_movements m where m.reservation_id = r.id\r\n            and m.order_id = r.order_id and m.product_id = r.product_id\r\n            and m.variant_key is not distinct from r.variant_key\r\n            and m.movement_type in ('RESERVE','SALE') and m.quantity_delta = -r.quantity\r\n        )\r\n        or exists (\r\n          select from public.inventory_movements m where m.reservation_id = r.id\r\n            and m.movement_type in ('RELEASE','RETURN')\r\n        )\r\n      )\r\n    ) or exists (\r\n      select from public.inventory_reservations r\r\n      join public.order_items i on i.id = r.order_item_id\r\n      where r.order_id = p_order_id and i.order_id <> p_order_id\r\n    ) then\r\n    return null;\r\n  end if;\r\n\r\n  perform 1 from public.products p\r\n  where exists (select from public.inventory_reservations r where r.order_id = p_order_id and r.product_id = p.id)\r\n  order by p.id for update;\r\n\r\n  if exists (\r\n    select from public.inventory_reservations r join public.products p on p.id = r.product_id\r\n    where r.order_id = p_order_id\r\n      and case when r.variant_key is null then coalesce(p.variants, '[]') <> '[]'\r\n        else not exists (\r\n          select from public.inventory_variant_stock(p.variants) v where v.variant_key = r.variant_key\r\n        ) end\r\n  ) then\r\n    return null;\r\n  end if;\r\n\r\n\r\n\r\n  for v_line in\r\n    select * from public.inventory_reservations where order_id = p_order_id order by product_id, id\r\n  loop\r\n    perform public.inventory_apply_order_movement(v_line.id, v_line.quantity, 'RELEASE',\r\n      'release:' || v_line.id, p_reason, p_actor_id);\r\n    update public.inventory_reservations\r\n    set status = 'RELEASED', released_at = now(), updated_at = now()\r\n    where id = v_line.id;\r\n    v_total := v_total + v_line.quantity;\r\n  end loop;\r\n\r\n  return v_total;\r\nend;\r\n$function$;\nrevoke all on function public.inventory_release_order(uuid,text,text) from public, anon, authenticated, service_role;";
 const quote = (value) => "'" + String(value).replaceAll("'", "''") + "'";
 const serviceRole = "set request.jwt.claim.role = 'service_role'; set role service_role;";
 
@@ -62,6 +64,15 @@ const authorizeRelease = (ref) => json('select public.admin_authorize_reservatio
   + [quote(ref), quote(owner), "'verified unpaid reservation'"].join(', ') + ');');
 const expireSql = 'select public.admin_release_expired_reservations(1);';
 const expire = () => adminJson(expireSql);
+async function installProductionInventoryReleaseOrder() {
+  await sql(productionInventoryReleaseOrderSql);
+  const actual = await sql(
+    "select encode(sha256(convert_to(replace(prosrc,chr(13),''),'UTF8')),'hex')"
+    + " from pg_proc where oid = to_regprocedure('public.inventory_release_order(uuid,text,text)');",
+  );
+  assert.equal(actual, productionInventoryReleaseOrderHash,
+    'Production inventory_release_order fingerprint mismatch: ' + actual);
+}
 const orderId = (order) => quote(order.id);
 const stock = (serial) => sql(
   "select stock || ':' || coalesce((select string_agg(v->>'stock', ',' order by ord) from jsonb_array_elements(variants) with ordinality as a(v,ord)), '')"
@@ -280,6 +291,7 @@ async function runFinancialTests() {
   const originalCancelDefinition = await cancelDefinition();
   await command(db, '-f', cancellationReconciliationPatch);
   await command(db, '-f', cancellationReconciliationPatch);
+  await installProductionInventoryReleaseOrder();
   assert.equal(await cancelDefinition(), originalCancelDefinition);
   const ownerEmail = 'owner@example.test';
   const rpcArgs = (actorRole = 'owner') => [
@@ -1361,7 +1373,41 @@ async function runRentalTests() {
 
 await command('postgres', '-c', 'create database ' + db);
 try {
-  if (process.argv.includes('--rentals-only')) {
+  if (process.argv.includes('--razorpay-standard')) {
+    await command(db, '-f', 'supabase/tests/inventory_transaction_fixture.sql');
+    await loadProductionFunctions();
+    for (const file of [patch, financialPatch, cancellationReconciliationPatch, couponIntegrityPatch]) {
+      await command(db, '-f', file);
+    }
+    await installProductionInventoryReleaseOrder();
+    const checkoutPatch = 'supabase/patches/razorpay_standard_checkout.sql';
+    const preflight = (await readFile(checkoutPatch, 'utf8')).match(/do \$preflight\$[\s\S]*?\$preflight\$;/);
+    assert.ok(preflight);
+    await assert.rejects(sql(`begin;
+      create or replace function public.coupon_restore_after_cancellation()
+        returns trigger language plpgsql as $$ begin return new; end; $$;
+      ${preflight[0]} rollback;`), /Unsupported function public.coupon_restore_after_cancellation/);
+    await command(db, '-f', checkoutPatch);
+    const { testStandardCheckout } = await import('./test_razorpay_standard.mjs');
+    await testStandardCheckout(sql, quote);
+    // The historical lease test is fixture-only. Never install this RPC in the checkout patch.
+    const historical = 'supabase/migrations/20261209000000_secure_checkout_and_payment_verification.sql';
+    const source = await readFile(historical, 'utf8');
+    const table = source.match(/create table if not exists public\.razorpay_webhook_events \([\s\S]*?\);/i);
+    assert.ok(table);
+    await sql(table[0]);
+    await installFunctionFromFile(historical, 'razorpay_claim_webhook_event');
+    try {
+      const result = await exec(process.execPath, ['../node_modules/vitest/vitest.mjs','run',
+        'tests/integration/paymentRemediationPhase1.db.test.ts','--reporter=verbose'], {
+        cwd: 'backend', env: {...process.env, CIRCLEUP_FIXTURE_DB:db}, timeout:90000,
+      });
+      console.log(result.stdout);
+    } catch (error) {
+      console.error(error.stdout);
+      throw error;
+    }
+  } else if (process.argv.includes('--rentals-only')) {
     await command(db, '-f', 'supabase/tests/inventory_transaction_fixture.sql');
     await runRentalTests();
   } else {
