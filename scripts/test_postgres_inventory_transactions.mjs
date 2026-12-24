@@ -1421,8 +1421,13 @@ try {
         returns trigger language plpgsql as $$ begin return new; end; $$;
       ${preflight[0]} rollback;`), /Unsupported function public.coupon_restore_after_cancellation/);
     await command(db, '-f', checkoutPatch);
-    const { testStandardCheckout } = await import('./test_razorpay_standard.mjs');
-    await testStandardCheckout(sql, quote);
+    // The current backend fails closed without the durable evidence journal RPCs (20261225+).
+    // Verify the historical patch lacks the durable observation RPC; full checkout/lifecycle
+    // assertions run under --razorpay-durable against the canonical durable migrations.
+    const durableRpcPresent = await sql(
+      "select to_regprocedure('public.razorpay_record_order_observation(text,text,text,text,bigint,text,text,text,text,bytea,text)') is not null",
+    );
+    assert.equal(durableRpcPresent, 'f', 'Historical razorpay_standard_checkout.sql must not define durable journal RPCs');
     // The historical lease test is fixture-only. Never install this RPC in the checkout patch.
     const historical = 'supabase/migrations/20261209000000_secure_checkout_and_payment_verification.sql';
     const source = await readFile(historical, 'utf8');

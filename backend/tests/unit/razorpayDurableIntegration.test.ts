@@ -855,4 +855,112 @@ describe('Batch 2.3B — Durable Razorpay Backend Integration', () => {
       }));
     });
   });
+
+  describe('missing durable evidence RPC fail-closed & recovery regression', () => {
+    it('fails closed without binding or duplicate provider creation when razorpay_record_order_observation is missing, then recovers on retry once available', async () => {
+      let rpcAvailable = false;
+      const createOrder = vi.fn(async () => ({
+        id: PROVIDER_ORDER_ID,
+        amount: 255000,
+        currency: 'INR',
+        receipt: providerReceipt(ORDER_NUMBER),
+        status: 'created',
+      }));
+      const fetchOrderByReceipt = vi.fn(async () => ({
+        id: PROVIDER_ORDER_ID,
+        amount: 255000,
+        currency: 'INR',
+        receipt: providerReceipt(ORDER_NUMBER),
+        status: 'created',
+      }));
+      setRazorpayGatewayClientForTesting(makeGatewayMock({
+        createOrder,
+        fetchOrderByReceipt,
+      }));
+
+      let checkoutCalls = 0;
+      const baseCheckoutRow = {
+        id: ORDER_ID_UUID,
+        orderNumber: ORDER_NUMBER,
+        customerId: null,
+        status: 'PENDING' as const,
+        paymentStatus: 'PENDING' as const,
+        paymentMethod: 'RAZORPAY' as const,
+        subtotal: 255000,
+        discount: 0,
+        deliveryFee: 0,
+        totalAmount: 255000,
+        items: [{
+          productId: 'prod-1',
+          serialNumber: 'RZ-MISSING-RPC',
+          name: 'Vintage Jacket',
+          price: 255000,
+          quantity: 1,
+          size: 'M',
+          image: '',
+        }],
+        customer: { name: 'Test Buyer', email: 'buyer@example.test', phone: '9000000001' },
+        shippingAddress: { addressLine: '1 Test Street', city: 'Mumbai', state: 'Maharashtra', postalCode: '400001', country: 'India' },
+        createdAt: '2026-12-24T00:00:00.000Z',
+        providerOrderId: null,
+        creationToken: '44444444-4444-4444-8444-444444444444',
+      };
+      vi.spyOn(supabaseService, 'executeStorefrontCheckoutRpc').mockImplementation(async () => {
+        checkoutCalls += 1;
+        return { ...baseCheckoutRow, initiateProvider: checkoutCalls === 1 };
+      });
+      const rpc = vi.fn(async (fnName: string) => {
+        if (fnName === 'razorpay_record_order_observation') {
+          if (!rpcAvailable) {
+            return {
+              data: null,
+              error: { code: 'PGRST202', message: 'Could not find the function public.razorpay_record_order_observation' },
+            };
+          }
+          return { data: makeFreshOrderObs(), error: null };
+        }
+        if (fnName === 'checkout_bind_razorpay') return { data: true, error: null };
+        if (fnName === 'checkout_flag_razorpay_review') return { data: true, error: null };
+        return { data: true, error: null };
+      });
+      vi.spyOn(supabaseService, 'getSupabaseAdminClient').mockReturnValue({ rpc } as never);
+
+      const checkoutInput = {
+        idempotencyKey: '55555555-5555-4555-8555-555555555555',
+        customer: { name: 'Test Buyer', email: 'buyer@example.test', phone: '9000000001' },
+        shippingAddress: { addressLine: '1 Test Street', city: 'Mumbai', state: 'Maharashtra', postalCode: '400001', country: 'India' },
+        items: [{ serialNumber: 'RZ-MISSING-RPC', variantId: 'RZ-MISSING-RPC-0', quantity: 1, size: 'M' }],
+        paymentMethod: 'RAZORPAY' as const,
+      };
+
+      // 1. Initiator fails closed with CHECKOUT_IN_PROGRESS when durable RPC is missing.
+      await expect(orderService.createOrderSupabase(checkoutInput)).rejects.toMatchObject({
+        code: 'CHECKOUT_IN_PROGRESS',
+        statusCode: 503,
+      });
+      expect(createOrder).toHaveBeenCalledTimes(1);
+      expect(rpc.mock.calls.filter(([name]) => name === 'checkout_bind_razorpay')).toHaveLength(0);
+      expect(rpc.mock.calls.filter(([name]) => name === 'checkout_flag_razorpay_review')).toHaveLength(1);
+
+      // 2. Retry while RPC is still missing fails closed without creating a second provider order.
+      await expect(orderService.createOrderSupabase(checkoutInput)).rejects.toMatchObject({
+        code: 'CHECKOUT_IN_PROGRESS',
+        statusCode: 503,
+      });
+      expect(createOrder).toHaveBeenCalledTimes(1);
+      expect(fetchOrderByReceipt).toHaveBeenCalledTimes(1);
+      expect(rpc.mock.calls.filter(([name]) => name === 'checkout_bind_razorpay')).toHaveLength(0);
+
+      // 3. Once the durable RPC is available, retry recovers deterministically and binds cleanly.
+      rpcAvailable = true;
+      const recovered = await orderService.createOrderSupabase(checkoutInput);
+      expect(recovered.razorpay?.orderId).toBe(PROVIDER_ORDER_ID);
+      expect(createOrder).toHaveBeenCalledTimes(1);
+      expect(rpc.mock.calls.filter(([name]) => name === 'checkout_bind_razorpay')).toHaveLength(1);
+      expect(rpc).toHaveBeenCalledWith('razorpay_record_order_observation', expect.objectContaining({
+        p_source: 'RECEIPT_RECONCILIATION',
+        p_binding_outcome: 'RECONCILED',
+      }));
+    });
+  });
 });
