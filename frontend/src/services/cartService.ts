@@ -14,9 +14,10 @@ export function buildBusinessWhatsappUrl(businessNumber: string | undefined, mes
 }
 
 export function getCartItemSerialNumber(item: CartItem): string {
+  const currentProduct = productService.getProductById(item.productId) || productService.getProductBySlug(item.slug);
   return formatDisplaySerial(
-    item.serialNumber || productService.getProductById(item.productId)?.serialNumber || productService.getProductBySlug(item.slug)?.serialNumber,
-    item.productId
+    currentProduct?.serialNumber || item.serialNumber,
+    currentProduct?.id || item.productId
   );
 }
 
