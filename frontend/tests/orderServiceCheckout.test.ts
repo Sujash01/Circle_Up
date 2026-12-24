@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { apiClient, ApiClientError } from '../src/services/apiClient';
-import { getCheckoutErrorMessage, getCheckoutPaymentLabel, orderService, ORDERS_STORAGE_KEY, type CreateOrderInput } from '../src/services/orderService';
+import { getCheckoutErrorMessage, getCheckoutPaymentLabel, getOrderAmountLabel, getOrderDeliveryLabel, getOrderTrackingStep, orderService, ORDERS_STORAGE_KEY, type CreateOrderInput } from '../src/services/orderService';
 
 const input: CreateOrderInput = {
   customer: { name: 'Test Shopper', email: 'shopper@example.com', phone: '+919876543210' },
@@ -22,6 +22,55 @@ afterEach(() => {
 });
 
 describe('orderService checkout confirmation', () => {
+  it('keeps pending Razorpay and online UPI orders out of paid and confirmed delivery states', () => {
+    for (const method of ['RAZORPAY', 'ONLINE_UPI']) {
+      expect(getOrderAmountLabel('PENDING', method)).toBe('Total Payable');
+      expect(getOrderDeliveryLabel('PENDING', 'PENDING', method, 'Dec 30')).toBe('Awaiting payment confirmation');
+      expect(getOrderTrackingStep('CONFIRMED', 'PENDING', method)).toBe(0);
+    }
+  });
+
+  it('preserves COD fulfillment progress and labels payment due on delivery', () => {
+    expect(getOrderAmountLabel('PENDING', 'CASH_ON_DELIVERY')).toBe('Due on Delivery');
+    expect(getOrderDeliveryLabel('CONFIRMED', 'PENDING', 'CASH_ON_DELIVERY', 'Dec 30'))
+      .toBe('Expected by Dec 30');
+    expect(getOrderTrackingStep('CONFIRMED', 'PENDING', 'CASH_ON_DELIVERY')).toBe(1);
+    expect(getOrderTrackingStep('SHIPPED', 'PENDING', 'CASH_ON_DELIVERY')).toBe(3);
+  });
+
+  it('keeps pending WhatsApp UPI in verification messaging and does not advance fulfillment', () => {
+    expect(getOrderAmountLabel('PENDING', 'WHATSAPP_UPI')).toBe('Total Payable');
+    expect(getOrderDeliveryLabel('CONFIRMED', 'PENDING', 'WHATSAPP_UPI', 'Dec 30'))
+      .toBe('Awaiting payment verification');
+    expect(getOrderTrackingStep('CONFIRMED', 'PENDING', 'WHATSAPP_UPI')).toBe(0);
+    expect(getCheckoutPaymentLabel('WHATSAPP_UPI', 'PENDING')).toContain('pending verification');
+  });
+
+  it('preserves paid amount and fulfillment progress', () => {
+    expect(getOrderAmountLabel('PAID', 'RAZORPAY')).toBe('Total Paid');
+    expect(getOrderDeliveryLabel('CONFIRMED', 'PAID', 'RAZORPAY', 'Dec 30')).toBe('Expected by Dec 30');
+    expect(getOrderTrackingStep('CONFIRMED', 'PAID', 'RAZORPAY')).toBe(1);
+  });
+
+  it('preserves fulfillment fallbacks for unknown or missing pending payment methods', () => {
+    for (const method of ['CARD', undefined]) {
+      expect(getOrderTrackingStep('SHIPPED', 'PENDING', method)).toBe(3);
+      expect(getOrderDeliveryLabel('CONFIRMED', 'PENDING', method, 'Dec 30')).toBe('Expected by Dec 30');
+    }
+  });
+
+  it('does not treat a pending Razorpay order as an acquired purchase', () => {
+    const pendingOrder = {
+      id: 'ORD-PENDING-1', orderNumber: 'ORD-PENDING-1', date: 'Dec 24, 2026',
+      estimatedDelivery: '', courier: '', trackingNumber: '', status: 'PENDING', step: 0,
+      shippingAddress: '', totalAmount: 34000, subtotal: 25000, discount: 0, shippingFee: 9000,
+      items: [{ name: 'Test', size: 'M', color: '', image: '', price: 25000, qty: 1 }],
+      customerEmail: '', customerName: '', paymentMethod: 'RAZORPAY', paymentStatus: 'PENDING',
+      createdAt: '2026-12-24T00:00:00.000Z',
+    } as const;
+    expect(orderService.getPurchases([pendingOrder as never])).toEqual([]);
+  });
+
   it('labels COD and WhatsApp payments as pending and verified payments as paid', () => {
     expect(getCheckoutPaymentLabel('CASH_ON_DELIVERY', 'PENDING')).toContain('Payment due on delivery');
     expect(getCheckoutPaymentLabel('WHATSAPP_UPI', 'PENDING')).toContain('pending verification');

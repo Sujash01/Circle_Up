@@ -11,13 +11,11 @@ import { cartService, getCartItemSerialNumber } from '@/services/cartService';
 import { useStorefrontSettings } from '@/services/storefrontSettingsService';
 import { getCheckoutErrorMessage, getCheckoutPaymentLabel, orderService } from '@/services/orderService';
 import { storefrontApi } from '@/services/storefrontApi';
+import { launchRazorpayCheckout, type RazorpayCheckoutConstructor } from '@/services/razorpayCheckout';
 
 import { CHECKOUT_SHIPPING, checkoutDeliverySchema, formatPrice, type CouponValidatePayload, type RazorpayVerificationOutcome } from '@circleup/shared';
 
-type RazorpayCheckout = new (options: unknown) => {
-  open(): void;
-  on(event: string, handler: (response: unknown) => void): void;
-};
+type RazorpayCheckout = RazorpayCheckoutConstructor;
 
 async function loadRazorpayCheckout(): Promise<RazorpayCheckout> {
   const paymentWindow = window as Window & { Razorpay?: RazorpayCheckout };
@@ -543,14 +541,14 @@ export function CartPage() {
           },
         };
 
-        const rzp = new Razorpay(options);
-        rzp.on('payment.failed', () => {
-          setOrderError('Payment attempt failed. You can retry the same order.');
-        });
         // A native modal makes the provider iframe inert while it stays in the top layer.
         dialog?.close();
         try {
-          rzp.open();
+          launchRazorpayCheckout(Razorpay, options, (rzp) => {
+            rzp.on('payment.failed', () => {
+              setOrderError('Payment attempt failed. You can retry the same order.');
+            });
+          });
         } catch (error) {
           resume();
           throw error;

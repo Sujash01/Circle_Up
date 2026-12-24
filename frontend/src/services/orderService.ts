@@ -7,8 +7,18 @@ import {
 } from '@circleup/shared';
 
 export const ORDERS_STORAGE_KEY = 'circleup_customer_orders_v1';
+const ONLINE_PAYMENT_METHODS = new Set(['RAZORPAY', 'ONLINE_UPI', 'WHATSAPP_UPI']);
 
-export function getOrderTrackingStep(status: string): number {
+function isOnlinePaymentMethod(paymentMethod?: string): boolean {
+  return paymentMethod !== undefined && ONLINE_PAYMENT_METHODS.has(paymentMethod);
+}
+
+export function getOrderTrackingStep(
+  status: string,
+  paymentStatus?: 'PENDING' | 'PAID',
+  paymentMethod?: string,
+): number {
+  if (paymentStatus === 'PENDING' && isOnlinePaymentMethod(paymentMethod)) return 0;
   switch (status) {
     case 'PENDING':
     case 'CONFIRMED':
@@ -24,6 +34,23 @@ export function getOrderTrackingStep(status: string): number {
     default:
       return 1;
   }
+}
+
+export function getOrderAmountLabel(paymentStatus: 'PENDING' | 'PAID', paymentMethod?: string): string {
+  if (paymentStatus === 'PAID') return 'Total Paid';
+  return paymentMethod === 'CASH_ON_DELIVERY' ? 'Due on Delivery' : 'Total Payable';
+}
+
+export function getOrderDeliveryLabel(
+  status: string,
+  paymentStatus: 'PENDING' | 'PAID',
+  paymentMethod: string | undefined,
+  estimatedDelivery: string,
+): string {
+  if (paymentStatus === 'PENDING' && isOnlinePaymentMethod(paymentMethod)) {
+    return paymentMethod === 'WHATSAPP_UPI' ? 'Awaiting payment verification' : 'Awaiting payment confirmation';
+  }
+  return status === 'DELIVERED' ? 'Delivered safely' : `Expected by ${estimatedDelivery}`;
 }
 
 export function getCheckoutPaymentLabel(
@@ -280,7 +307,7 @@ export const orderService = {
       courier: '',
       trackingNumber: '',
       status: (serverOrder.status as OrderStatus) || 'CONFIRMED',
-      step: getOrderTrackingStep(serverOrder.status || 'CONFIRMED'),
+      step: getOrderTrackingStep(serverOrder.status || 'CONFIRMED', serverOrder.paymentStatus === 'PAID' ? 'PAID' : 'PENDING', serverOrder.paymentMethod),
       shippingAddress: fullAddress,
       totalAmount: serverOrder.totalAmount,
       subtotal: serverOrder.subtotal,
@@ -376,7 +403,7 @@ export const orderService = {
       courier: '',
       trackingNumber: '',
       status: (rawOrder.status as OrderStatus) || 'CONFIRMED',
-      step: getOrderTrackingStep(rawOrder.status || 'CONFIRMED'),
+      step: getOrderTrackingStep(rawOrder.status || 'CONFIRMED', rawOrder.paymentStatus === 'PAID' ? 'PAID' : 'PENDING', rawOrder.paymentMethod),
       shippingAddress: typeof rawOrder.shippingAddress === 'string'
         ? rawOrder.shippingAddress
         : typeof rawOrder.shipping_address === 'object' && rawOrder.shipping_address
@@ -462,7 +489,7 @@ export const orderService = {
         courier: row.courier || '',
         trackingNumber: row.trackingNumber || '',
         status: (row.status as OrderStatus) || 'CONFIRMED',
-        step: getOrderTrackingStep(row.status || 'CONFIRMED'),
+        step: getOrderTrackingStep(row.status || 'CONFIRMED', row.paymentStatus === 'PAID' ? 'PAID' : 'PENDING', row.paymentMethod),
         shippingAddress: address,
         totalAmount: Number(row.totalAmount || 0),
         subtotal: Number(row.subtotal || 0),
@@ -494,6 +521,7 @@ export const orderService = {
   getPurchases(orders: OrderRecord[]): PurchaseRecord[] {
     const list: PurchaseRecord[] = [];
     orders.forEach((ord) => {
+      if (ord.paymentStatus !== 'PAID') return;
       ord.items.forEach((item, idx) => {
         list.push({
           id: `pur-${ord.id}-${idx}`,
@@ -536,7 +564,7 @@ export const orderService = {
       courier: row.courier || '',
       trackingNumber: row.trackingNumber || '',
       status: (row.status as OrderStatus) || 'CONFIRMED',
-      step: getOrderTrackingStep(row.status || 'CONFIRMED'),
+      step: getOrderTrackingStep(row.status || 'CONFIRMED', row.paymentStatus === 'PAID' ? 'PAID' : 'PENDING', row.paymentMethod),
       shippingAddress: address,
       totalAmount: Number(row.totalAmount || 0),
       subtotal: Number(row.subtotal || 0),

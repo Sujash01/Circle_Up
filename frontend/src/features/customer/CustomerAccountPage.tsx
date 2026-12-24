@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import type { RootState } from '@/app/store';
 import { authService } from '@/services/authService';
-import { orderService, type OrderRecord, type PurchaseRecord } from '@/services/orderService';
+import { getOrderAmountLabel, getOrderDeliveryLabel, orderService, type OrderRecord, type PurchaseRecord } from '@/services/orderService';
 import { formatPrice } from '@circleup/shared';
 
 type TabType = 'orders' | 'purchases' | 'addresses' | 'payments';
@@ -624,7 +624,7 @@ export function CustomerAccountPage() {
 
                   <div className="text-left sm:text-right">
                     <p className="text-[0.68rem] uppercase font-bold tracking-wider text-terracotta">
-                      Total Paid
+                      {getOrderAmountLabel(ord.paymentStatus, ord.paymentMethod)}
                     </p>
                     <p className="font-bold text-crimson text-lg tabular-nums">
                       {formatPrice(ord.totalAmount)}
@@ -637,7 +637,7 @@ export function CustomerAccountPage() {
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-semibold text-cocoa flex items-center gap-1.5">
                       <Truck className="size-4 text-primary" />
-                      <span>Delivery Status: {ord.status === 'DELIVERED' ? 'Delivered safely' : `Expected by ${ord.estimatedDelivery}`}</span>
+                      <span>{ord.paymentStatus === 'PENDING' && ord.paymentMethod !== 'CASH_ON_DELIVERY' ? '' : 'Delivery Status: '}{getOrderDeliveryLabel(ord.status, ord.paymentStatus, ord.paymentMethod, ord.estimatedDelivery)}</span>
                     </span>
                     <span className="text-muted-foreground text-[0.7rem] font-mono">
                       AWB: {ord.trackingNumber}

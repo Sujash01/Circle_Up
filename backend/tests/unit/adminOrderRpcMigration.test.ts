@@ -1,16 +1,19 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
-const migration = readFileSync(resolve(process.cwd(), '../supabase/migrations/20261130_admin_order_operations.sql'), 'utf8');
-const statusPreservationMigration = readFileSync(resolve(process.cwd(), '../supabase/migrations/20261201000000_preserve_catalog_status_on_order_cancel.sql'), 'utf8');
-const productionInventoryPatch = readFileSync(resolve(process.cwd(), '../supabase/patches/production_inventory_transaction_integrity.sql'), 'utf8');
-const cancellationRpcPatch = readFileSync(resolve(process.cwd(), '../supabase/patches/production_order_cancellation_rpc_resolution.sql'), 'utf8');
-const cancellationReconciliationPatch = readFileSync(resolve(process.cwd(), '../supabase/patches/production_order_cancellation_reconciliation.sql'), 'utf8');
-const adminOrderService = readFileSync(resolve(process.cwd(), 'src/services/adminOrder.service.ts'), 'utf8');
-const adminOrderController = readFileSync(resolve(process.cwd(), 'src/controllers/admin/adminOrder.controller.ts'), 'utf8');
-const adminRoutes = readFileSync(resolve(process.cwd(), 'src/routes/admin/admin.routes.ts'), 'utf8');
-const orderService = readFileSync(resolve(process.cwd(), 'src/modules/orders/order.service.ts'), 'utf8');
+const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
+const migration = readFileSync(resolve(repoRoot, 'supabase/migrations/20261130_admin_order_operations.sql'), 'utf8');
+const statusPreservationMigration = readFileSync(resolve(repoRoot, 'supabase/migrations/20261201000000_preserve_catalog_status_on_order_cancel.sql'), 'utf8');
+const productionInventoryPatch = readFileSync(resolve(repoRoot, 'supabase/patches/production_inventory_transaction_integrity.sql'), 'utf8');
+const cancellationRpcPatch = readFileSync(resolve(repoRoot, 'supabase/patches/production_order_cancellation_rpc_resolution.sql'), 'utf8');
+const cancellationReconciliationPatch = readFileSync(resolve(repoRoot, 'supabase/patches/production_order_cancellation_reconciliation.sql'), 'utf8');
+const adminOrderService = readFileSync(resolve(repoRoot, 'backend/src/services/adminOrder.service.ts'), 'utf8');
+const adminOrderController = readFileSync(resolve(repoRoot, 'backend/src/controllers/admin/adminOrder.controller.ts'), 'utf8');
+const adminRoutes = readFileSync(resolve(repoRoot, 'backend/src/routes/admin/admin.routes.ts'), 'utf8');
+const orderService = readFileSync(resolve(repoRoot, 'backend/src/modules/orders/order.service.ts'), 'utf8');
+const razorpayJournalMigration = readFileSync(resolve(repoRoot, 'supabase/migrations/20261225000000_razorpay_durable_evidence_journal.sql'), 'utf8');
 
 describe('Supabase admin order operation migration', () => {
   it('restricts admin mutation RPCs to the server service role', () => {
@@ -66,6 +69,18 @@ describe('Supabase admin order operation migration', () => {
     expect(paymentRpc).toMatch(/update public\.orders[\s\S]*?insert into public\.activity_audit_logs[\s\S]*?return jsonb_build_object/i);
     expect(paymentRpc).toContain("p_actor_role <> 'owner'");
     expect(paymentRpc).toContain("v_order.payment_method = 'ONLINE_UPI'");
+  });
+
+  it('blocks fulfillment unless payment is fully verified and no Razorpay review hold remains', () => {
+    const paymentGuard = razorpayJournalMigration.slice(
+      razorpayJournalMigration.indexOf('create or replace function public.inventory_fulfillment_payment_verified'),
+      razorpayJournalMigration.indexOf('-- Batch 2.2T.3', razorpayJournalMigration.indexOf('create or replace function public.inventory_fulfillment_payment_verified')),
+    );
+    expect(paymentGuard).toContain("o.payment_status is distinct from 'PAID'");
+    expect(paymentGuard).toContain('o.amount_paid_paise is distinct from o.total_amount');
+    expect(paymentGuard).toContain('o.is_payment_unresolved');
+    expect(paymentGuard).toContain('public.razorpay_has_open_review(o.id)');
+    expect(paymentGuard).toContain('public.razorpay_has_active_hold(o.id)');
   });
 
   it('contains no legacy ORM order persistence or fallback in active order services', () => {
