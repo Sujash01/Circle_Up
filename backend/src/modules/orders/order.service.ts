@@ -14,6 +14,7 @@ import {
   type RazorpayProviderPaymentStatus,
 } from '@circleup/shared';
 import { env } from '../../config/env.js';
+import { logger } from '../../config/logger.js';
 import { getConfiguredWhatsappNumber, settingsRepository } from '../../repositories/settings.repository.js';
 import {
   bindRazorpayOrder,
@@ -351,7 +352,9 @@ export const orderService = {
         await flagGatewayReview(order.orderNumber, reason).catch(() => undefined);
       };
 
-      const throwCheckoutReview = (): never => {
+      const throwCheckoutReview = (stage: string, details: Record<string, string | boolean | undefined> = {}): never => {
+        // Keep diagnostics useful without logging customer data, provider secrets, or raw provider payloads.
+        logger.warn({ orderNumber: order.orderNumber, stage, ...details }, 'Razorpay checkout requires reconciliation');
         throw new ServiceUnavailableError(
           'Payment is being reconciled for ' + order.orderNumber + '. If debited, do not pay again.',
           'CHECKOUT_IN_PROGRESS',
@@ -374,13 +377,18 @@ export const orderService = {
             }
           }
           await safeFlagReview('UNCERTAIN');
+          logger.warn({
+            orderNumber: order.orderNumber,
+            stage: 'provider_creation_uncertain',
+            providerErrorCode: error instanceof ServiceUnavailableError ? error.code : undefined,
+          }, 'Razorpay checkout requires reconciliation');
           throw new ServiceUnavailableError('Payment creation requires review for ' + order.orderNumber, 'CHECKOUT_IN_PROGRESS');
         });
 
         const parsedCreated = razorpayProviderOrderSchema.safeParse(created);
         if (!parsedCreated.success) {
           await safeFlagReview('UNCERTAIN');
-          throwCheckoutReview();
+          throwCheckoutReview('provider_response_invalid');
         }
         const validatedCreated = parsedCreated.data!;
         const obsStatus: RazorpayProviderOrderStatus = validatedCreated.status;
@@ -403,7 +411,11 @@ export const orderService = {
 
         if (!createdConsistent || isBlockingObservation(createObs)) {
           await safeFlagReview('UNCERTAIN');
-          throwCheckoutReview();
+          throwCheckoutReview('provider_observation_blocked', {
+            observationOk: createObs.ok,
+            reviewRequired: createObs.ok ? createObs.result.reviewRequired : undefined,
+            associationState: createObs.ok ? createObs.result.associationState : undefined,
+          });
         }
 
         const bindResult = await bindRazorpayOrder(order.orderNumber, validatedCreated.id);
@@ -421,7 +433,7 @@ export const orderService = {
             bindingOutcome: failureOutcome,
           }).catch(() => undefined);
           await safeFlagReview('UNCERTAIN');
-          throwCheckoutReview();
+          throwCheckoutReview('provider_order_bind_failed', { bindStatus: bindResult.status });
         }
         providerId = validatedCreated.id;
       } else {
@@ -456,7 +468,11 @@ export const orderService = {
 
             if (!foundConsistent || isBlockingObservation(recObs)) {
               await safeFlagReview('UNCERTAIN');
-              throwCheckoutReview();
+              throwCheckoutReview('reconciliation_observation_blocked', {
+                observationOk: recObs.ok,
+                reviewRequired: recObs.ok ? recObs.result.reviewRequired : undefined,
+                associationState: recObs.ok ? recObs.result.associationState : undefined,
+              });
             }
 
             if (!providerOrderId) {
@@ -474,16 +490,16 @@ export const orderService = {
                   bindingOutcome: bindResult.status === 'BIND_FAILED' ? 'BIND_FAILED' : 'BIND_AMBIGUOUS',
                 }).catch(() => undefined);
                 await safeFlagReview('UNCERTAIN');
-                throwCheckoutReview();
+                throwCheckoutReview('reconciliation_bind_failed', { bindStatus: bindResult.status });
               }
             }
             providerId = obsFound.id;
           } else {
             await safeFlagReview('UNCERTAIN');
-            throwCheckoutReview();
+            throwCheckoutReview('reconciliation_provider_response_invalid');
           }
         } else {
-          throwCheckoutReview();
+          throwCheckoutReview('reconciliation_provider_order_missing', { recoveryStatus: recovery.status });
         }
       }
     }
