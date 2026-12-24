@@ -1,5 +1,10 @@
 import { apiClient, ApiClientError } from '@/services/apiClient';
-import { razorpayAvailabilitySchema, type OrderStatus, type RazorpayAvailability } from '@circleup/shared';
+import {
+  razorpayAvailabilitySchema,
+  type OrderStatus,
+  type RazorpayAvailability,
+  type RazorpayVerificationOutcome,
+} from '@circleup/shared';
 
 export const ORDERS_STORAGE_KEY = 'circleup_customer_orders_v1';
 
@@ -21,7 +26,11 @@ export function getOrderTrackingStep(status: string): number {
   }
 }
 
-export function getCheckoutPaymentLabel(paymentMethod: string, paymentStatus: 'PENDING' | 'PAID'): string {
+export function getCheckoutPaymentLabel(
+  paymentMethod: string,
+  paymentStatus: 'PENDING' | 'PAID',
+  options?: { requiresReview?: boolean },
+): string {
   const methodLabel = paymentMethod === 'CASH_ON_DELIVERY'
     ? 'Cash on delivery'
     : paymentMethod === 'WHATSAPP_UPI'
@@ -29,6 +38,9 @@ export function getCheckoutPaymentLabel(paymentMethod: string, paymentStatus: 'P
       : paymentMethod === 'RAZORPAY' || paymentMethod === 'ONLINE_UPI'
         ? 'Razorpay online payment'
         : 'Payment';
+  if (paymentStatus === 'PAID' && options?.requiresReview) {
+    return `${methodLabel} · Payment received and awaiting verification`;
+  }
   return paymentStatus === 'PAID'
     ? `${methodLabel} · Payment received and verified`
     : paymentMethod === 'CASH_ON_DELIVERY'
@@ -39,19 +51,35 @@ export function getCheckoutPaymentLabel(paymentMethod: string, paymentStatus: 'P
 }
 
 export function getCheckoutErrorMessage(error: unknown): string {
-  if (error instanceof ApiClientError && error.code === 'PAYMENT_METHOD_DISALLOWED') {
-    return 'Cash on Delivery is no longer available. Please complete checkout securely with Razorpay.';
+  if (error instanceof ApiClientError) {
+    switch (error.code) {
+      case 'PAYMENT_METHOD_DISALLOWED':
+        return 'Cash on Delivery is no longer available. Please complete checkout securely with Razorpay.';
+      case 'PAYMENT_PROVIDER_UNAVAILABLE':
+        return 'Razorpay online payment is temporarily unavailable. No payment was taken. Please try again in a few moments.';
+      case 'PAYMENT_METHOD_UNAVAILABLE':
+        return 'The selected payment method is unavailable. Please try again with Razorpay.';
+      case 'PAYMENT_SIGNATURE_INVALID':
+        return 'Payment verification failed. If your account was debited, please contact customer support with your payment reference.';
+      case 'CHECKOUT_IN_PROGRESS':
+        return 'Your payment is being verified. Please do not pay again — refresh your order status shortly.';
+      case 'PAYMENT_RECONCILIATION_RETRY_REQUIRED':
+        return 'Payment verification is temporarily busy. Please wait a moment and refresh your order status. Do not pay again.';
+      case 'CAPTURE_IDENTITY_UNRESOLVED':
+      case 'CONFLICTING_IDENTITY':
+      case 'UNBOUND_CAPTURE_EXCEPTION':
+      case 'CAPTURED_UNDER_REVIEW':
+        return 'Your payment reference was received and is awaiting manual verification. Please do not pay again.';
+      case 'UNRESOLVED_PAYMENT':
+      case 'PAYMENT_VALIDATION_FAILED':
+        return 'Payment could not be confirmed yet. If debited, please do not pay again and contact CircleUp with your order number.';
+      default:
+        break;
+    }
   }
-  if (error instanceof ApiClientError && error.code === 'PAYMENT_PROVIDER_UNAVAILABLE') {
-    return 'Razorpay online payment is temporarily unavailable. No payment was taken. Please try again in a few moments.';
-  }
-  if (error instanceof ApiClientError && error.code === 'PAYMENT_METHOD_UNAVAILABLE') {
-    return 'The selected payment method is unavailable. Please try again with Razorpay.';
-  }
-  if (error instanceof ApiClientError && error.code === 'PAYMENT_SIGNATURE_INVALID') {
-    return 'Payment verification failed. If your account was debited, please contact customer support with your payment reference.';
-  }
-  return error instanceof Error ? error.message : 'Failed to place order. Please check item availability.';
+  return error instanceof Error && !/SQLSTATE|relation |constraint |pg_|40001|42501|22023|P0001/i.test(error.message)
+    ? error.message
+    : 'We could not confirm your order status right now. Please check your orders before trying again.';
 }
 
 export interface OrderItemRecord {
@@ -85,6 +113,8 @@ export interface OrderRecord {
   customerPhone?: string;
   paymentMethod: string;
   paymentStatus: 'PENDING' | 'PAID';
+  verificationOutcome?: RazorpayVerificationOutcome;
+  requiresReview?: boolean;
   guestAccessToken?: string;
   razorpay?: {
     orderId?: string;
@@ -305,6 +335,8 @@ export const orderService = {
         items: Array<Record<string, unknown>>;
         paymentStatus: 'PAID';
         status: OrderStatus;
+        outcome?: RazorpayVerificationOutcome;
+        requiresReview?: boolean;
       };
     }>(
       '/payments/razorpay/verify',
@@ -322,8 +354,14 @@ export const orderService = {
       || (data.order.order_number ?? data.order.orderNumber) !== input.orderNumber) {
       throw new Error('Payment confirmation is still pending.');
     }
+    const requiresReview = Boolean(
+      data.requiresReview
+      || data.outcome === 'CAPTURED_UNDER_REVIEW'
+      || data.outcome === 'CONFLICTING_IDENTITY'
+      || data.outcome === 'UNBOUND_CAPTURE_EXCEPTION',
+    );
     const storageKey = 'circleup_checkout_idempotency_v1';
-    if (JSON.parse(sessionStorage.getItem(storageKey) || 'null')?.orderNumber === input.orderNumber) {
+    if (!requiresReview && JSON.parse(sessionStorage.getItem(storageKey) || 'null')?.orderNumber === input.orderNumber) {
       sessionStorage.removeItem(storageKey);
     }
     const rawOrder = data.order;
@@ -363,6 +401,8 @@ export const orderService = {
       customerPhone: String(customer.phone || rawOrder.customer_phone || ''),
       paymentMethod: 'RAZORPAY',
       paymentStatus: 'PAID',
+      verificationOutcome: data.outcome,
+      requiresReview,
       guestAccessToken: input.guestAccessToken,
       createdAt: String(rawOrder.createdAt || rawOrder.created_at || now.toISOString()),
     };

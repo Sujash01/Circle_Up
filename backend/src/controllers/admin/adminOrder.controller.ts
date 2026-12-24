@@ -6,6 +6,8 @@ import { z } from 'zod';
 import {
   adminCancelOrderSchema,
   adminCancellationReconciliationSchema,
+  adminClearRazorpayFulfillmentSchema,
+  adminResolveRazorpayReviewSchema,
   orderStatusSchema,
 } from '@circleup/shared';
 import { adminAuthService } from '../../services/adminAuth.service.js';
@@ -398,6 +400,67 @@ export const adminOrderController = {
       const days = typeof req.query.days === 'string' ? parseInt(req.query.days, 10) : 30;
       const data = await adminOrderService.getDailyReconciliation(Number.isFinite(days) ? days : 30);
       return sendSuccess(res, data);
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  async getRazorpayReview(req: Request, res: Response, next: NextFunction) {
+    try {
+      const parsedRef = orderReferenceSchema.safeParse(String(req.params.id || ''));
+      if (!parsedRef.success) throw new BadRequestError('Order reference is invalid.', 'VALIDATION_ERROR');
+      return sendSuccess(res, await adminOrderService.getRazorpayReviewSnapshot(parsedRef.data));
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  async resolveRazorpayReview(req: Request, res: Response, next: NextFunction) {
+    try {
+      const parsedRef = orderReferenceSchema.safeParse(String(req.params.id || ''));
+      const parsedCaseId = z.string().uuid().safeParse(String(req.params.caseId || ''));
+      const parsedBody = adminResolveRazorpayReviewSchema.safeParse(req.body);
+      if (!parsedRef.success) throw new BadRequestError('Order reference is invalid.', 'VALIDATION_ERROR');
+      if (!parsedCaseId.success) throw new BadRequestError('Review case ID is invalid.', 'VALIDATION_ERROR');
+      if (!parsedBody.success) {
+        throw new BadRequestError(parsedBody.error.issues[0]?.message || 'Review resolution request is invalid.', 'VALIDATION_ERROR');
+      }
+      const actor = req.adminUser;
+      if (!actor) throw new BadRequestError('Owner authentication is required.', 'UNAUTHORIZED');
+      await adminAuthService.reauthenticateOwner(actor, parsedBody.data.password);
+      const { password: _password, ...decisionInput } = parsedBody.data;
+      void _password;
+      const result = await adminOrderService.resolveRazorpayReviewCase(
+        parsedRef.data,
+        parsedCaseId.data,
+        decisionInput,
+        actor,
+      );
+      return sendSuccess(res, result, { message: `Review case ${decisionInput.decision.toLowerCase()}d.` });
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  async clearRazorpayFulfillment(req: Request, res: Response, next: NextFunction) {
+    try {
+      const parsedRef = orderReferenceSchema.safeParse(String(req.params.id || ''));
+      const parsedBody = adminClearRazorpayFulfillmentSchema.safeParse(req.body);
+      if (!parsedRef.success) throw new BadRequestError('Order reference is invalid.', 'VALIDATION_ERROR');
+      if (!parsedBody.success) {
+        throw new BadRequestError(parsedBody.error.issues[0]?.message || 'Fulfillment clearance request is invalid.', 'VALIDATION_ERROR');
+      }
+      const actor = req.adminUser;
+      if (!actor) throw new BadRequestError('Owner authentication is required.', 'UNAUTHORIZED');
+      await adminAuthService.reauthenticateOwner(actor, parsedBody.data.password);
+      const { password: _password, ...clearanceInput } = parsedBody.data;
+      void _password;
+      const result = await adminOrderService.clearRazorpayFulfillment(
+        parsedRef.data,
+        clearanceInput,
+        actor,
+      );
+      return sendSuccess(res, result, { message: 'Fulfillment holds cleared for verified order.' });
     } catch (error) {
       next(error);
     }

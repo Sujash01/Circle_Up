@@ -207,3 +207,344 @@ export const createOrderPayloadSchema = z.object({
   notes: z.string().max(1000).optional(),
 }).strict();
 export type CreateOrderPayload = z.infer<typeof createOrderPayloadSchema>;
+
+// Durable Razorpay Evidence Journal & Gateway Contracts (Batch 2.3B)
+export const razorpayModeSchema = z.enum(['test', 'live']);
+export type RazorpayMode = z.infer<typeof razorpayModeSchema>;
+
+export const razorpayOrderNumberSchema = z.string().regex(/^ORD-[A-Z0-9-]{6,64}$/);
+export const razorpayProviderOrderIdSchema = z.string().regex(/^order_[A-Za-z0-9_]+$/);
+export const razorpayPaymentIdSchema = z.string().regex(/^pay_[A-Za-z0-9_]+$/);
+export const razorpayRefundIdSchema = z.string().regex(/^rfnd_[A-Za-z0-9_]+$/);
+export const razorpayCurrencySchema = z.string().regex(/^[A-Z]{3}$/);
+export const razorpayObservationKeySchema = z.string().min(1).max(200).regex(/\S/);
+export const razorpayEvidenceFingerprintHexSchema = z.string().regex(/^[0-9a-f]{64}$/);
+
+export const razorpayProviderOrderStatusSchema = z.enum(['created', 'attempted', 'paid']);
+export type RazorpayProviderOrderStatus = z.infer<typeof razorpayProviderOrderStatusSchema>;
+
+export const razorpayProviderPaymentStatusSchema = z.enum([
+  'created',
+  'authorized',
+  'captured',
+  'refunded',
+  'failed',
+]);
+export type RazorpayProviderPaymentStatus = z.infer<typeof razorpayProviderPaymentStatusSchema>;
+
+export const razorpayOrderObservationSourceSchema = z.enum([
+  'CREATE_RESPONSE',
+  'RECEIPT_RECONCILIATION',
+  'ORDER_ID_RECONCILIATION',
+]);
+export type RazorpayOrderObservationSource = z.infer<typeof razorpayOrderObservationSourceSchema>;
+
+export const razorpayPaymentObservationSourceSchema = z.enum([
+  'CAPTURE_RECONCILIATION',
+  'BROWSER_VERIFICATION',
+  'SIGNED_WEBHOOK',
+]);
+export type RazorpayPaymentObservationSource = z.infer<typeof razorpayPaymentObservationSourceSchema>;
+
+export const razorpayBindingOutcomeSchema = z.enum([
+  'CREATED_UNBOUND',
+  'BIND_FAILED',
+  'BIND_AMBIGUOUS',
+  'RECONCILED',
+]);
+export type RazorpayBindingOutcome = z.infer<typeof razorpayBindingOutcomeSchema>;
+
+export const razorpayAssociationStateSchema = z.enum([
+  'CLAIMED',
+  'CONSISTENT_CLAIM',
+  'CONFLICT',
+  'UNRESOLVED',
+]);
+export type RazorpayAssociationState = z.infer<typeof razorpayAssociationStateSchema>;
+
+export const razorpayReviewCaseStatusSchema = z.enum([
+  'OPEN',
+  'RESOLVED',
+  'REJECTED',
+  'MISSING_ASSOCIATION',
+]);
+export type RazorpayReviewCaseStatus = z.infer<typeof razorpayReviewCaseStatusSchema>;
+
+export const razorpayProviderOrderSchema = z.object({
+  id: razorpayProviderOrderIdSchema,
+  amount: z.number().int().positive().safe(),
+  currency: razorpayCurrencySchema,
+  receipt: z.string().min(1).max(64),
+  status: razorpayProviderOrderStatusSchema,
+});
+export type RazorpayProviderOrder = z.infer<typeof razorpayProviderOrderSchema>;
+
+export const razorpayProviderPaymentSchema = z.object({
+  id: razorpayPaymentIdSchema,
+  order_id: razorpayProviderOrderIdSchema,
+  amount: z.number().int().positive().safe(),
+  currency: razorpayCurrencySchema,
+  status: razorpayProviderPaymentStatusSchema,
+  captured: z.boolean().optional(),
+  notes: z.record(z.string()).optional(),
+});
+export type RazorpayProviderPayment = z.infer<typeof razorpayProviderPaymentSchema>;
+
+const razorpayObservationFreshBaseSchema = z.object({
+  recorded: z.literal(true),
+  duplicate: z.literal(false),
+  associationState: razorpayAssociationStateSchema,
+  reviewRequired: z.boolean(),
+  reviewRevision: z.number().int().nonnegative().nullable(),
+  caseId: z.string().uuid().nullable(),
+});
+
+const razorpayObservationDuplicateBaseSchema = z.object({
+  recorded: z.literal(false),
+  duplicate: z.literal(true),
+  observationState: razorpayAssociationStateSchema,
+  associationState: razorpayAssociationStateSchema,
+  currentAssociationMissing: z.boolean(),
+  reviewRequired: z.boolean(),
+  caseId: z.string().uuid().nullable(),
+  reviewCaseId: z.string().uuid().nullable(),
+  reviewRevision: z.number().int().nonnegative().nullable(),
+  reviewCaseStatus: razorpayReviewCaseStatusSchema.nullable(),
+});
+
+export const razorpayOrderObservationResultSchema = z.union([
+  razorpayObservationFreshBaseSchema.extend({
+    evidenceId: z.string().uuid(),
+  }).strict(),
+  razorpayObservationDuplicateBaseSchema.extend({
+    evidenceId: z.string().uuid(),
+  }).strict(),
+]);
+export type RazorpayOrderObservationResult = z.infer<typeof razorpayOrderObservationResultSchema>;
+
+export const razorpayPaymentObservationResultSchema = z.union([
+  razorpayObservationFreshBaseSchema.extend({
+    observationId: z.string().uuid(),
+  }).strict(),
+  razorpayObservationDuplicateBaseSchema.extend({
+    observationId: z.string().uuid(),
+  }).strict(),
+]);
+export type RazorpayPaymentObservationResult = z.infer<typeof razorpayPaymentObservationResultSchema>;
+
+export const razorpayUnboundCaptureExceptionResultSchema = z.object({
+  fresh: z.literal(false),
+  duplicate: z.boolean(),
+  requiresReview: z.literal(true),
+  reconciliationRequired: z.literal(true),
+  reason: z.literal('CAPTURE_IDENTITY_UNRESOLVED'),
+}).strict();
+export type RazorpayUnboundCaptureExceptionResult = z.infer<typeof razorpayUnboundCaptureExceptionResultSchema>;
+
+export const razorpayGatewayDuplicateResultSchema = z.object({
+  duplicate: z.literal(true),
+}).strict();
+export type RazorpayGatewayDuplicateResult = z.infer<typeof razorpayGatewayDuplicateResultSchema>;
+
+export const razorpayGatewayRecordedResultSchema = z.object({
+  recorded: z.literal(true),
+}).strict();
+export type RazorpayGatewayRecordedResult = z.infer<typeof razorpayGatewayRecordedResultSchema>;
+
+export const razorpayGatewayRefundProcessedResultSchema = z.object({
+  processed: z.literal(true),
+}).strict();
+export type RazorpayGatewayRefundProcessedResult = z.infer<typeof razorpayGatewayRefundProcessedResultSchema>;
+
+export const razorpayCaptureOrderSnapshotSchema = z.object({
+  order_number: z.string().min(1),
+  customer_name: z.string().nullable().optional(),
+  customer_email: z.string().nullable().optional(),
+  customer_phone: z.string().nullable().optional(),
+  shipping_address: z.record(z.unknown()).nullable().optional(),
+  created_at: z.string().nullable().optional(),
+  subtotal: moneyPaiseSchema.optional(),
+  discount_amount: moneyPaiseSchema.optional(),
+  shipping_amount: moneyPaiseSchema.optional(),
+  total_amount: moneyPaiseSchema,
+  status: orderStatusSchema,
+  payment_status: paymentStatusSchema,
+});
+export type RazorpayCaptureOrderSnapshot = z.infer<typeof razorpayCaptureOrderSnapshotSchema>;
+
+export const razorpayGatewayCaptureResultSchema = z.object({
+  fresh: z.boolean(),
+  requiresReview: z.boolean().optional(),
+  order: razorpayCaptureOrderSnapshotSchema,
+  items: z.array(z.record(z.unknown())).nullable().optional(),
+}).strict();
+export type RazorpayGatewayCaptureResult = z.infer<typeof razorpayGatewayCaptureResultSchema>;
+
+export const razorpayGatewayRecordResultSchema = z.union([
+  razorpayUnboundCaptureExceptionResultSchema,
+  razorpayGatewayDuplicateResultSchema,
+  razorpayGatewayRecordedResultSchema,
+  razorpayGatewayRefundProcessedResultSchema,
+  razorpayGatewayCaptureResultSchema,
+]);
+export type RazorpayGatewayRecordResult = z.infer<typeof razorpayGatewayRecordResultSchema>;
+
+export const razorpayBindStatusSchema = z.enum([
+  'BOUND',
+  'BIND_FAILED',
+  'BIND_AMBIGUOUS',
+  'RETRY_EXHAUSTED',
+]);
+export type RazorpayBindStatus = z.infer<typeof razorpayBindStatusSchema>;
+
+export const razorpayBindingResultSchema = z.object({
+  bound: z.boolean(),
+  status: razorpayBindStatusSchema,
+  providerOrderId: razorpayProviderOrderIdSchema,
+  errorCode: z.string().optional(),
+}).strict();
+export type RazorpayBindingResult = z.infer<typeof razorpayBindingResultSchema>;
+
+export const razorpayVerificationOutcomeSchema = z.enum([
+  'CLEAN_CAPTURED',
+  'DUPLICATE_CAPTURED',
+  'CAPTURED_UNDER_REVIEW',
+  'UNRESOLVED_PAYMENT',
+  'CONFLICTING_IDENTITY',
+  'UNBOUND_CAPTURE_EXCEPTION',
+]);
+export type RazorpayVerificationOutcome = z.infer<typeof razorpayVerificationOutcomeSchema>;
+
+export const razorpayReconciliationSummarySchema = z.object({
+  reconciled: z.number().int().nonnegative(),
+  review: z.number().int().nonnegative(),
+  unbound: z.number().int().nonnegative(),
+  conflicts: z.number().int().nonnegative(),
+  multipleCaptures: z.number().int().nonnegative(),
+  retryExhausted: z.number().int().nonnegative(),
+}).strict();
+export type RazorpayReconciliationSummary = z.infer<typeof razorpayReconciliationSummarySchema>;
+
+// Batch 2.3D: CRM Razorpay Review & Owner Control Contracts
+export const razorpayReviewResolutionCodeSchema = z.enum(['ACKNOWLEDGE', 'REJECT']);
+export type RazorpayReviewResolutionCode = z.infer<typeof razorpayReviewResolutionCodeSchema>;
+
+export const adminResolveRazorpayReviewSchema = z.object({
+  decision: razorpayReviewResolutionCodeSchema,
+  reason: z.string().trim().min(10, 'Provide a justification of at least 10 characters.').max(1000),
+  reviewedRevision: z.number().int().min(1),
+  idempotencyKey: z.string().trim().min(8).max(200).regex(/\S/),
+  password: z.string().min(1, 'Enter your administrator password.').max(256),
+}).strict();
+export type AdminResolveRazorpayReviewInput = z.infer<typeof adminResolveRazorpayReviewSchema>;
+
+export const adminClearRazorpayFulfillmentSchema = z.object({
+  holdIds: z.array(z.string().uuid()).min(1, 'At least one active hold ID is required.'),
+  reviewedRevision: z.number().int().min(1),
+  reason: z.string().trim().min(10, 'Provide a justification of at least 10 characters.').max(1000),
+  idempotencyKey: z.string().trim().min(8).max(200).regex(/\S/),
+  password: z.string().min(1, 'Enter your administrator password.').max(256),
+}).strict();
+export type AdminClearRazorpayFulfillmentInput = z.infer<typeof adminClearRazorpayFulfillmentSchema>;
+
+export const razorpayReviewCaseItemSchema = z.object({
+  id: z.string().uuid(),
+  mode: razorpayModeSchema,
+  status: z.enum(['OPEN', 'RESOLVED', 'REJECTED']),
+  revision: z.number().int().nonnegative(),
+  openedAt: z.string(),
+  resolvedAt: z.string().nullable(),
+  resolvedBy: z.string().uuid().nullable(),
+  resolutionCode: razorpayReviewResolutionCodeSchema.nullable(),
+  resolutionReason: z.string().nullable(),
+  events: z.array(z.object({
+    id: z.string().uuid(),
+    reason: z.string(),
+    evidenceObservationId: z.string().uuid(),
+    createdAt: z.string(),
+  })),
+});
+export type RazorpayReviewCaseItem = z.infer<typeof razorpayReviewCaseItemSchema>;
+
+export const razorpayHoldItemSchema = z.object({
+  id: z.string().uuid(),
+  mode: razorpayModeSchema,
+  holdCategory: z.string(),
+  sourceOperation: z.string(),
+  originalReason: z.string(),
+  openedAt: z.string(),
+  latestEventType: z.string(),
+  latestEventSeq: z.number().int().nonnegative(),
+  active: z.boolean(),
+});
+export type RazorpayHoldItem = z.infer<typeof razorpayHoldItemSchema>;
+
+export const razorpayEvidenceItemSchema = z.object({
+  id: z.string().uuid(),
+  source: z.string(),
+  observationKind: z.string(),
+  bindingOutcome: z.string().nullable(),
+  observedProviderOrderId: z.string().nullable(),
+  observedPaymentId: z.string().nullable(),
+  observedPaymentOrderId: z.string().nullable(),
+  observedAmountPaise: z.number().int().positive().nullable(),
+  observedCurrency: z.string().nullable(),
+  observedProviderStatus: z.string().nullable(),
+  observedCaptured: z.boolean().nullable(),
+  associationState: razorpayAssociationStateSchema,
+  associationReason: z.string().nullable(),
+  observedAt: z.string(),
+});
+export type RazorpayEvidenceItem = z.infer<typeof razorpayEvidenceItemSchema>;
+
+export const razorpayCaptureExceptionItemSchema = z.object({
+  id: z.string().uuid(),
+  providerOrderId: z.string(),
+  paymentId: z.string(),
+  eventId: z.string().nullable(),
+  eventType: z.string(),
+  claimedNumber: z.string().nullable(),
+  amountPaise: z.number().int().positive(),
+  receivedAt: z.string(),
+});
+export type RazorpayCaptureExceptionItem = z.infer<typeof razorpayCaptureExceptionItemSchema>;
+
+export const razorpayReviewSnapshotSchema = z.object({
+  orderId: z.string().uuid(),
+  orderNumber: z.string(),
+  paymentMethod: z.string(),
+  razorpayMode: razorpayModeSchema.nullable(),
+  orderStatus: z.string(),
+  paymentStatus: z.string(),
+  totalAmountPaise: moneyPaiseSchema,
+  amountPaidPaise: moneyPaiseSchema,
+  razorpayOrderId: z.string().nullable(),
+  razorpayPaymentId: z.string().nullable(),
+  gatewayReviewReason: z.string().nullable(),
+  isPaymentUnresolved: z.boolean(),
+  isReservationHeld: z.boolean(),
+  reservationHeldReason: z.string().nullable(),
+  openReviewCaseCount: z.number().int().nonnegative(),
+  activeHoldCount: z.number().int().nonnegative(),
+  activeHoldIds: z.array(z.string().uuid()),
+  holdRevision: z.number().int().nonnegative(),
+  hasActiveHold: z.boolean(),
+  hasOpenJournalReview: z.boolean(),
+  hasBlockingAssociation: z.boolean(),
+  hasCaptureException: z.boolean(),
+  fulfillmentBlocked: z.boolean(),
+  manualReconciliationRequired: z.boolean(),
+  eligibleForFulfillmentClearance: z.boolean(),
+  reviewCases: z.array(razorpayReviewCaseItemSchema),
+  holds: z.array(razorpayHoldItemSchema),
+  observations: z.array(razorpayEvidenceItemSchema),
+  associations: z.array(z.object({
+    id: z.string().uuid(),
+    associationState: razorpayAssociationStateSchema,
+    source: z.string(),
+    createdAt: z.string(),
+    consistentAt: z.string().nullable(),
+  })),
+  captureExceptions: z.array(razorpayCaptureExceptionItemSchema),
+});
+export type RazorpayReviewSnapshot = z.infer<typeof razorpayReviewSnapshotSchema>;

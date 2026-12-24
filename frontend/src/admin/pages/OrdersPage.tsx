@@ -20,6 +20,7 @@ import { useAdminToast } from '../context/AdminToastContext';
 import { useAdminAuth } from '../context/AdminAuthContext';
 import { AdminTableSkeleton } from '../components/AdminSkeleton';
 import { PackingSlipModal } from '../components/PackingSlipModal';
+import { RazorpayReviewPanel } from '../components/RazorpayReviewPanel';
 import { WheelSafeNumberInput } from '../components/WheelSafeNumberInput';
 import type { AdminFinancialOrder } from '../services/adminApi';
 import type { AdminCancellationInventoryReview, Order, OrderStatus } from '@circleup/shared';
@@ -809,6 +810,20 @@ export default function OrdersPage() {
                 </>
               )}
             </section>
+
+            {selectedOrder.id && selectedOrder.paymentMethod === 'RAZORPAY' && (
+              <RazorpayReviewPanel
+                orderId={selectedOrder.id}
+                isOwner={isOwner}
+                onUpdated={() => {
+                  if (selectedOrder.id) {
+                    void adminApi.getOrderFinancialHistory(selectedOrder.id)
+                      .then(setFinancialHistory)
+                      .catch(() => undefined);
+                  }
+                }}
+              />
+            )}
 
             {/* Customer & Shipping Information */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

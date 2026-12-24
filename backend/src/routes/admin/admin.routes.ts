@@ -102,6 +102,21 @@ adminRouter.delete(
 // === ORDERS (LIST & STATUS TRANSITIONS) ===
 adminRouter.get('/financials', requireAdminAuth('owner'), adminOrderController.listFinancialOrders);
 adminRouter.get('/orders/:id/financial-history', requireAdminAuth('owner'), adminOrderController.getFinancialHistory);
+adminRouter.get('/orders/:id/razorpay-review', requireAdminAuth('owner'), adminOrderController.getRazorpayReview);
+adminRouter.post(
+  '/orders/:id/razorpay-review/:caseId/resolve',
+  requireAdminAuth('owner'),
+  verifyAdminCsrf,
+  adminOrderReauthenticationLimiter,
+  adminOrderController.resolveRazorpayReview,
+);
+adminRouter.post(
+  '/orders/:id/razorpay-fulfillment/clear',
+  requireAdminAuth('owner'),
+  verifyAdminCsrf,
+  adminOrderReauthenticationLimiter,
+  adminOrderController.clearRazorpayFulfillment,
+);
 adminRouter.get('/orders/reconciliation', requireAdminAuth('owner'), adminOrderController.getReconciliation);
 adminRouter.get('/orders', requireAdminAuth('orders:view'), adminOrderController.list);
 adminRouter.post('/orders/:id/cancel', requireAdminAuth('owner'), verifyAdminCsrf,

@@ -6,17 +6,25 @@ import {
   ServiceUnavailableError,
 } from '../../errors/AppError.js';
 import { buildPaginationMeta, parsePagination } from '../../utils/pagination.js';
-import type { CreateOrderPayload } from '@circleup/shared';
+import {
+  razorpayProviderOrderSchema,
+  type CreateOrderPayload,
+  type RazorpayOrderObservationSource,
+  type RazorpayProviderOrderStatus,
+  type RazorpayProviderPaymentStatus,
+} from '@circleup/shared';
 import { env } from '../../config/env.js';
 import { getConfiguredWhatsappNumber, settingsRepository } from '../../repositories/settings.repository.js';
 import {
+  bindRazorpayOrder,
   createRazorpayOrder,
   flagGatewayReview,
   fetchRazorpayOrderByReceipt,
   getRazorpayCredentials,
-  attachRazorpayOrderIdToOrder,
   reconcileRazorpayOrder,
   recordGatewayEvidence,
+  recordOrderObservation,
+  recordPaymentObservation,
   isCapturedPaymentForOrder,
   providerReceipt,
 } from '../../services/razorpay.service.js';
@@ -332,38 +340,152 @@ export const orderService = {
     const { initiateProvider, providerOrderId, creationToken, ...order } = rpcResult;
     let providerId = providerOrderId;
     if (razorpayCredentials) {
+      const expectedReceipt = providerReceipt(order.orderNumber);
+      const isBlockingObservation = (obs: Awaited<ReturnType<typeof recordOrderObservation>>) =>
+        !obs.ok
+        || obs.result.reviewRequired
+        || obs.result.associationState === 'CONFLICT'
+        || obs.result.associationState === 'UNRESOLVED';
+
+      const safeFlagReview = async (reason: 'UNCERTAIN' | 'ABANDONED') => {
+        await flagGatewayReview(order.orderNumber, reason).catch(() => undefined);
+      };
+
+      const throwCheckoutReview = (): never => {
+        throw new ServiceUnavailableError(
+          'Payment is being reconciled for ' + order.orderNumber + '. If debited, do not pay again.',
+          'CHECKOUT_IN_PROGRESS',
+        );
+      };
+
       if (initiateProvider) {
         const created = await createRazorpayOrder({
           amountPaise: order.totalAmount, internalOrderNumber: order.orderNumber,
         }).catch(async (error: unknown) => {
           if (creationToken && error instanceof ServiceUnavailableError && error.code === 'PROVIDER_CREATION_DENIED') {
-            const receipt = providerReceipt(order.orderNumber);
             // Only a successful, well-formed empty collection qualifies. Failed lookups are uncertain.
-            const existing = await fetchRazorpayOrderByReceipt(receipt).catch(() => undefined);
+            const existing = await fetchRazorpayOrderByReceipt(expectedReceipt).catch(() => undefined);
             if (existing === null) {
               const released = await getSupabaseAdminClient().rpc('checkout_release_denied_creation', {
                 p_order_number: order.orderNumber, p_mode: env.RAZORPAY_MODE, p_creation_token: creationToken,
-                p_receipt: receipt, p_rejection: 'AUTHENTICATION_FAILED', p_matching_orders: 0,
+                p_receipt: expectedReceipt, p_rejection: 'AUTHENTICATION_FAILED', p_matching_orders: 0,
               });
               if (!released.error && released.data === true) throw error;
             }
           }
-          await flagGatewayReview(order.orderNumber, 'UNCERTAIN');
+          await safeFlagReview('UNCERTAIN');
           throw new ServiceUnavailableError('Payment creation requires review for ' + order.orderNumber, 'CHECKOUT_IN_PROGRESS');
         });
-        providerId = created.id;
+
+        const parsedCreated = razorpayProviderOrderSchema.safeParse(created);
+        if (!parsedCreated.success) {
+          await safeFlagReview('UNCERTAIN');
+          throwCheckoutReview();
+        }
+        const validatedCreated = parsedCreated.data!;
+        const obsStatus: RazorpayProviderOrderStatus = validatedCreated.status;
+        const createdConsistent = validatedCreated.receipt === expectedReceipt
+          && validatedCreated.amount === order.totalAmount
+          && validatedCreated.currency === 'INR'
+          && validatedCreated.status === 'created';
+
+        const createObs = await recordOrderObservation({
+          mode: env.RAZORPAY_MODE,
+          orderNumber: order.orderNumber,
+          providerOrderId: validatedCreated.id,
+          receipt: validatedCreated.receipt,
+          amountPaise: validatedCreated.amount,
+          currency: validatedCreated.currency,
+          providerStatus: obsStatus,
+          source: 'CREATE_RESPONSE',
+          bindingOutcome: 'CREATED_UNBOUND',
+        });
+
+        if (!createdConsistent || isBlockingObservation(createObs)) {
+          await safeFlagReview('UNCERTAIN');
+          throwCheckoutReview();
+        }
+
+        const bindResult = await bindRazorpayOrder(order.orderNumber, validatedCreated.id);
+        if (!bindResult.bound) {
+          const failureOutcome = bindResult.status === 'BIND_FAILED' ? 'BIND_FAILED' : 'BIND_AMBIGUOUS';
+          await recordOrderObservation({
+            mode: env.RAZORPAY_MODE,
+            orderNumber: order.orderNumber,
+            providerOrderId: validatedCreated.id,
+            receipt: validatedCreated.receipt,
+            amountPaise: validatedCreated.amount,
+            currency: validatedCreated.currency,
+            providerStatus: obsStatus,
+            source: 'CREATE_RESPONSE',
+            bindingOutcome: failureOutcome,
+          }).catch(() => undefined);
+          await safeFlagReview('UNCERTAIN');
+          throwCheckoutReview();
+        }
+        providerId = validatedCreated.id;
       } else {
         // A lost response or concurrent retry may only recover an existing provider order.
+        const source: RazorpayOrderObservationSource = providerOrderId
+          ? 'ORDER_ID_RECONCILIATION'
+          : 'RECEIPT_RECONCILIATION';
         const recovery = await reconcileRazorpayOrder(order.orderNumber, providerOrderId ?? undefined);
         const found = recovery.order;
-        if (recovery.status !== 'ORDER_EXISTS' || !found || found.receipt !== providerReceipt(order.orderNumber)
-            || (providerOrderId && found.id !== providerOrderId) || found.amount !== order.totalAmount
-            || found.currency !== 'INR' || !['created', 'attempted'].includes(found.status)) {
-          throw new ServiceUnavailableError('Payment is being reconciled for ' + order.orderNumber + '. If debited, do not pay again.', 'CHECKOUT_IN_PROGRESS');
+        if (found) {
+          const parsedFound = razorpayProviderOrderSchema.safeParse(found);
+          if (parsedFound.success) {
+            const obsFound = parsedFound.data;
+            const foundConsistent = recovery.status === 'ORDER_EXISTS'
+              && obsFound.receipt === expectedReceipt
+              && (!providerOrderId || obsFound.id === providerOrderId)
+              && obsFound.amount === order.totalAmount
+              && obsFound.currency === 'INR'
+              && ['created', 'attempted'].includes(obsFound.status);
+
+            const recObs = await recordOrderObservation({
+              mode: env.RAZORPAY_MODE,
+              orderNumber: order.orderNumber,
+              providerOrderId: obsFound.id,
+              receipt: obsFound.receipt,
+              amountPaise: obsFound.amount,
+              currency: obsFound.currency,
+              providerStatus: obsFound.status,
+              source,
+              bindingOutcome: foundConsistent ? 'RECONCILED' : 'BIND_AMBIGUOUS',
+            });
+
+            if (!foundConsistent || isBlockingObservation(recObs)) {
+              await safeFlagReview('UNCERTAIN');
+              throwCheckoutReview();
+            }
+
+            if (!providerOrderId) {
+              const bindResult = await bindRazorpayOrder(order.orderNumber, obsFound.id);
+              if (!bindResult.bound) {
+                await recordOrderObservation({
+                  mode: env.RAZORPAY_MODE,
+                  orderNumber: order.orderNumber,
+                  providerOrderId: obsFound.id,
+                  receipt: obsFound.receipt,
+                  amountPaise: obsFound.amount,
+                  currency: obsFound.currency,
+                  providerStatus: obsFound.status,
+                  source,
+                  bindingOutcome: bindResult.status === 'BIND_FAILED' ? 'BIND_FAILED' : 'BIND_AMBIGUOUS',
+                }).catch(() => undefined);
+                await safeFlagReview('UNCERTAIN');
+                throwCheckoutReview();
+              }
+            }
+            providerId = obsFound.id;
+          } else {
+            await safeFlagReview('UNCERTAIN');
+            throwCheckoutReview();
+          }
+        } else {
+          throwCheckoutReview();
         }
-        providerId = found.id;
       }
-      if (!providerOrderId) await attachRazorpayOrderIdToOrder(order.orderNumber, providerId);
     }
     const finalResponse = {
       ...order,
@@ -448,6 +570,11 @@ export const orderService = {
     // The inventory patch revoked the generic expiry RPC. Only reconcile online holds here.
     let reconciled = 0;
     let review = 0;
+    let unbound = 0;
+    let conflicts = 0;
+    let multipleCaptures = 0;
+    let retryExhausted = 0;
+
     if (isSupabaseConfigured() && getRazorpayCredentials()) {
       const cutoff = new Date(Date.now() - expiryHours * 3600 * 1000).toISOString();
       const { data, error } = await getSupabaseAdminClient().from('orders')
@@ -455,29 +582,197 @@ export const orderService = {
         .eq('status', 'PENDING').eq('payment_status', 'PENDING')
         .eq('payment_method', 'RAZORPAY').eq('razorpay_mode', env.RAZORPAY_MODE).lt('created_at', cutoff);
       if (error) throw new ServiceUnavailableError('Could not load payment holds.', 'DATABASE_UNAVAILABLE');
+
       for (const ord of data ?? []) {
         try {
+          const expectedReceipt = providerReceipt(ord.order_number);
           const recon = await reconcileRazorpayOrder(ord.order_number, ord.razorpay_order_id ?? undefined);
-          const payment = recon.capturedPayment;
           const provider = recon.order;
-          if (!payment || !provider || provider.receipt !== providerReceipt(ord.order_number)
-            || provider.amount !== ord.total_amount || provider.currency !== 'INR'
-            || (ord.razorpay_order_id && provider.id !== ord.razorpay_order_id)
-            || !isCapturedPaymentForOrder(payment, {
-              providerOrderId: provider.id, internalOrderNumber: ord.order_number, amountPaise: ord.total_amount,
-            })) {
-            await flagGatewayReview(ord.order_number, recon.status === 'ORDER_EXISTS' ? 'ABANDONED' : 'UNCERTAIN');
+          const orderObsSource: RazorpayOrderObservationSource = ord.razorpay_order_id
+            ? 'ORDER_ID_RECONCILIATION'
+            : 'RECEIPT_RECONCILIATION';
+
+          if (!provider) {
+            await flagGatewayReview(ord.order_number, 'UNCERTAIN').catch(() => undefined);
             review++;
             continue;
           }
-          if (!ord.razorpay_order_id) await attachRazorpayOrderIdToOrder(ord.order_number, provider.id);
-          await recordGatewayEvidence({
-            orderNumber: ord.order_number, providerOrderId: provider.id, paymentId: payment.id,
-            amount: payment.amount, eventType: 'payment.captured',
+
+          const providerConsistent = provider.receipt === expectedReceipt
+            && provider.amount === ord.total_amount
+            && provider.currency === 'INR'
+            && (!ord.razorpay_order_id || provider.id === ord.razorpay_order_id);
+
+          const validOrderStatus: RazorpayProviderOrderStatus =
+            provider.status === 'created' || provider.status === 'attempted' || provider.status === 'paid'
+              ? provider.status
+              : 'created';
+
+          let orderHasConflict = !providerConsistent;
+          let orderRetryExhausted = false;
+
+          const orderObs = await recordOrderObservation({
+            mode: env.RAZORPAY_MODE,
+            orderNumber: ord.order_number,
+            providerOrderId: provider.id,
+            receipt: provider.receipt,
+            amountPaise: provider.amount,
+            currency: provider.currency,
+            providerStatus: validOrderStatus,
+            source: orderObsSource,
+            bindingOutcome: providerConsistent ? 'RECONCILED' : 'BIND_AMBIGUOUS',
           });
-          reconciled++;
-        } catch {
-          await flagGatewayReview(ord.order_number, 'UNCERTAIN');
+          if (!orderObs.ok) {
+            if (orderObs.retryExhausted) orderRetryExhausted = true;
+          } else if (orderObs.result.associationState === 'CONFLICT') {
+            orderHasConflict = true;
+          }
+
+          // Record ALL validated payment attempts returned by provider reconciliation.
+          let hasPaymentConflict = false;
+          let hasAuthorized = false;
+          let hasMismatchedPayment = recon.mismatchedPayments.length > 0;
+          const allPayments = Array.isArray(recon.payments) ? recon.payments : [];
+          const capturedPayments = Array.isArray(recon.capturedPayments)
+            ? recon.capturedPayments
+            : (recon.capturedPayment ? [recon.capturedPayment] : []);
+
+          for (const attempt of allPayments) {
+            const pStatus: RazorpayProviderPaymentStatus =
+              attempt.status === 'created'
+                || attempt.status === 'authorized'
+                || attempt.status === 'captured'
+                || attempt.status === 'refunded'
+                || attempt.status === 'failed'
+                ? attempt.status
+                : 'created';
+            if (pStatus === 'authorized') hasAuthorized = true;
+            if (attempt.order_id !== provider.id) hasMismatchedPayment = true;
+
+            const payObs = await recordPaymentObservation({
+              mode: env.RAZORPAY_MODE,
+              orderNumber: ord.order_number,
+              providerOrderId: provider.id,
+              paymentId: attempt.id,
+              paymentOrderId: attempt.order_id,
+              amountPaise: attempt.amount,
+              currency: attempt.currency,
+              providerStatus: pStatus,
+              captured: attempt.captured ?? pStatus === 'captured',
+              source: 'CAPTURE_RECONCILIATION',
+            });
+            if (!payObs.ok) {
+              if (payObs.retryExhausted) orderRetryExhausted = true;
+            } else if (payObs.result.associationState === 'CONFLICT') {
+              hasPaymentConflict = true;
+            }
+          }
+
+          if (capturedPayments.length > 1) {
+            multipleCaptures++;
+            conflicts++;
+            await flagGatewayReview(ord.order_number, 'UNCERTAIN').catch(() => undefined);
+            review++;
+            if (orderRetryExhausted) retryExhausted++;
+            continue;
+          }
+
+          const singleCapture = capturedPayments.length === 1 ? capturedPayments[0] : undefined;
+          const captureValid = Boolean(
+            singleCapture
+            && providerConsistent
+            && !hasMismatchedPayment
+            && !orderHasConflict
+            && !hasPaymentConflict
+            && isCapturedPaymentForOrder(singleCapture, {
+              providerOrderId: provider.id,
+              internalOrderNumber: ord.order_number,
+              amountPaise: ord.total_amount,
+            }),
+          );
+
+          if (!singleCapture || !captureValid) {
+            if (orderHasConflict || hasPaymentConflict || hasMismatchedPayment) {
+              conflicts++;
+            }
+            if (singleCapture && !captureValid) {
+              // Ensure independently verified capture evidence is not silently lost even when order cannot bind.
+              await recordGatewayEvidence({
+                orderNumber: ord.order_number,
+                providerOrderId: singleCapture.order_id,
+                paymentId: singleCapture.id,
+                amount: singleCapture.amount,
+                eventType: 'payment.captured',
+              }).then((ledgerRes) => {
+                if ('reason' in ledgerRes && ledgerRes.reason === 'CAPTURE_IDENTITY_UNRESOLVED') {
+                  unbound++;
+                }
+              }).catch(() => undefined);
+            }
+            const reason = !singleCapture && !hasAuthorized && !orderHasConflict && !hasPaymentConflict && !hasMismatchedPayment && recon.status === 'ORDER_EXISTS'
+              ? 'ABANDONED'
+              : 'UNCERTAIN';
+            await flagGatewayReview(ord.order_number, reason).catch(() => undefined);
+            review++;
+            if (orderRetryExhausted) retryExhausted++;
+            continue;
+          }
+
+          // Bind if unbound, but NEVER silently discard capture evidence if binding fails.
+          if (!ord.razorpay_order_id) {
+            const bindResult = await bindRazorpayOrder(ord.order_number, provider.id);
+            if (!bindResult.bound) {
+              await recordOrderObservation({
+                mode: env.RAZORPAY_MODE,
+                orderNumber: ord.order_number,
+                providerOrderId: provider.id,
+                receipt: provider.receipt,
+                amountPaise: provider.amount,
+                currency: provider.currency,
+                providerStatus: validOrderStatus,
+                source: orderObsSource,
+                bindingOutcome: bindResult.status === 'BIND_FAILED' ? 'BIND_FAILED' : 'BIND_AMBIGUOUS',
+              }).catch(() => undefined);
+
+              const ledgerResult = await recordGatewayEvidence({
+                orderNumber: ord.order_number,
+                providerOrderId: provider.id,
+                paymentId: singleCapture.id,
+                amount: singleCapture.amount,
+                eventType: 'payment.captured',
+              }).catch(() => null);
+              if (ledgerResult && 'reason' in ledgerResult && ledgerResult.reason === 'CAPTURE_IDENTITY_UNRESOLVED') {
+                unbound++;
+              }
+              if (bindResult.status === 'RETRY_EXHAUSTED' || orderRetryExhausted) retryExhausted++;
+              await flagGatewayReview(ord.order_number, 'UNCERTAIN').catch(() => undefined);
+              review++;
+              continue;
+            }
+          }
+
+          const ledgerResult = await recordGatewayEvidence({
+            orderNumber: ord.order_number,
+            providerOrderId: provider.id,
+            paymentId: singleCapture.id,
+            amount: singleCapture.amount,
+            eventType: 'payment.captured',
+          });
+          if ('reason' in ledgerResult && ledgerResult.reason === 'CAPTURE_IDENTITY_UNRESOLVED') {
+            unbound++;
+            await flagGatewayReview(ord.order_number, 'UNCERTAIN').catch(() => undefined);
+            review++;
+          } else if ('requiresReview' in ledgerResult && ledgerResult.requiresReview) {
+            review++;
+          } else {
+            reconciled++;
+          }
+          if (orderRetryExhausted) retryExhausted++;
+        } catch (err: unknown) {
+          if (err instanceof ServiceUnavailableError && err.code === 'PAYMENT_RECONCILIATION_RETRY_REQUIRED') {
+            retryExhausted++;
+          }
+          await flagGatewayReview(ord.order_number, 'UNCERTAIN').catch(() => undefined);
           review++;
         }
       }
@@ -486,6 +781,10 @@ export const orderService = {
     return {
       reconciled,
       inventoryReviewCount: review,
+      unbound,
+      conflicts,
+      multipleCaptures,
+      retryExhausted,
       expiredOrdersCount: 0,
       restoredItemsCount: 0,
       expiryHours,

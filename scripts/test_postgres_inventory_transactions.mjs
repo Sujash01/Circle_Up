@@ -1373,7 +1373,40 @@ async function runRentalTests() {
 
 await command('postgres', '-c', 'create database ' + db);
 try {
-  if (process.argv.includes('--razorpay-standard')) {
+  if (process.argv.includes('--razorpay-durable')) {
+    await command(db, '-f', 'supabase/tests/inventory_transaction_fixture.sql');
+    await loadProductionFunctions();
+    for (const file of [patch, financialPatch, cancellationReconciliationPatch, couponIntegrityPatch]) {
+      await command(db, '-f', file);
+    }
+    await installProductionInventoryReleaseOrder();
+    await installFunctionFromFile('supabase/migrations/20261205000000_p2_hardening_and_features.sql', 'admin_create_order_fulfillment');
+    await command(db, '-f', 'supabase/migrations/20261223000000_inventory_release_order_lock_order.sql');
+    await command(db, '-f', 'supabase/migrations/20261224000000_standard_razorpay_checkout_contract.sql');
+    // Align legacy fixture constraints with committed production schema expected by 20261225000000 preflight.
+    await sql(`
+      alter table public.admin_users drop constraint if exists admin_users_role_check;
+      alter table public.admin_users add constraint admin_users_role_check check (role in ('owner','staff'));
+      alter table public.activity_audit_logs drop constraint if exists activity_audit_logs_actor_role_check;
+      alter table public.activity_audit_logs add constraint activity_audit_logs_actor_role_check check (actor_role in ('owner','admin','staff','system'));
+      alter table public.activity_audit_logs drop constraint if exists activity_audit_logs_action_check;
+      alter table public.activity_audit_logs add constraint activity_audit_logs_action_check check (action in (
+        'INSERT','UPDATE','DELETE','STATUS_CHANGE','ORDER_FULFILLED','ORDER_REFUNDED','ORDER_PAYMENT_VERIFIED',
+        'ORDER_STATUS_UPDATE','ADMIN_LOGIN','ADMIN_LOGOUT','CHANGE_PASSWORD','LOGIN','LOGOUT','ADMIN_USER_CREATE',
+        'ADMIN_USER_UPDATE','ADMIN_USER_DELETE','USER_CREATE','USER_UPDATE','USER_DELETE','PRODUCT_CREATE',
+        'PRODUCT_UPDATE','PRODUCT_DUPLICATE','PRODUCT_SOFT_DELETE','PRODUCT_RESTORE','PRODUCT_PERMANENT_DELETE',
+        'PRODUCT_BULK_PUBLISH','PRODUCT_BULK_UNPUBLISH','PRODUCT_BULK_ARCHIVE','PRODUCT_BULK_CHANGECATEGORY',
+        'PRODUCT_BULK_DELETE','COUPON_CREATE','COUPON_UPDATE','COUPON_DELETE','EVENT_CREATE','EVENT_UPDATE',
+        'EVENT_DELETE','RENTAL_CREATE','RENTAL_UPDATE','RENTAL_DELETE','RENTAL_BOOKING_UPDATE','SETTINGS_UPDATE',
+        'MEDIA_UPLOAD','MEDIA_DELETE'));
+      create or replace function public.storefront_attach_razorpay_order_id(text,text)
+        returns void language plpgsql as $$ begin return; end; $$;
+    `);
+    await command(db, '-f', 'supabase/migrations/20261225000000_razorpay_durable_evidence_journal.sql');
+    await command(db, '-f', 'supabase/migrations/20261226000000_razorpay_admin_review_snapshot_rpc.sql');
+    const { testStandardCheckout } = await import('./test_razorpay_standard.mjs');
+    await testStandardCheckout(sql, quote, { durable: true, psql, port, user, db });
+  } else if (process.argv.includes('--razorpay-standard')) {
     await command(db, '-f', 'supabase/tests/inventory_transaction_fixture.sql');
     await loadProductionFunctions();
     for (const file of [patch, financialPatch, cancellationReconciliationPatch, couponIntegrityPatch]) {
@@ -1388,8 +1421,13 @@ try {
         returns trigger language plpgsql as $$ begin return new; end; $$;
       ${preflight[0]} rollback;`), /Unsupported function public.coupon_restore_after_cancellation/);
     await command(db, '-f', checkoutPatch);
-    const { testStandardCheckout } = await import('./test_razorpay_standard.mjs');
-    await testStandardCheckout(sql, quote);
+    // The current backend fails closed without the durable evidence journal RPCs (20261225+).
+    // Verify the historical patch lacks the durable observation RPC; full checkout/lifecycle
+    // assertions run under --razorpay-durable against the canonical durable migrations.
+    const durableRpcPresent = await sql(
+      "select to_regprocedure('public.razorpay_record_order_observation(text,text,text,text,bigint,text,text,text,text,bytea,text)') is not null",
+    );
+    assert.equal(durableRpcPresent, 'f', 'Historical razorpay_standard_checkout.sql must not define durable journal RPCs');
     // The historical lease test is fixture-only. Never install this RPC in the checkout patch.
     const historical = 'supabase/migrations/20261209000000_secure_checkout_and_payment_verification.sql';
     const source = await readFile(historical, 'utf8');

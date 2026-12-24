@@ -215,7 +215,9 @@ export function mapRawProductToStorefront(row: Record<string, unknown>): Product
     explicitVariants.length > 0
       ? explicitVariants
       : cleanSizes.map((sz, idx) => ({
-          id: `${displaySerial || 'var'}-${idx}-${sz.toLowerCase().replace(/[^a-z0-9]/g, '-')}`,
+          // Keep this in lockstep with storefront_checkout_atomic's fallback
+          // variant ownership check, which uses the persisted serial number.
+          id: `${(rawSerial || displaySerial || 'var').toUpperCase()}-${idx}-${sz.toLowerCase().replace(/[^a-z0-9]/g, '-')}`,
           label: sz,
           size: sz,
           stock: Math.floor(stock / cleanSizes.length) + (idx < stock % cleanSizes.length ? 1 : 0),

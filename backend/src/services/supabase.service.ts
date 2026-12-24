@@ -257,11 +257,103 @@ export async function executeStorefrontCheckoutRpc(
   return parsedResponse.data;
 }
 
-interface PostgresRpcError {
+export interface PostgresRpcError {
   code?: string;
   message?: string;
   details?: string;
   hint?: string;
+}
+
+export interface RpcRetryOptions {
+  maxAttempts?: number;
+  baseDelayMs?: number;
+  maxDelayMs?: number;
+  sleep?: (ms: number) => Promise<void>;
+  random?: () => number;
+}
+
+export interface RpcRetryResult<T> {
+  data: T | null;
+  error: PostgresRpcError | null;
+  attempts: number;
+  retryExhausted: boolean;
+}
+
+const MAX_DB_SERIALIZATION_ATTEMPTS = 3;
+
+export function isRetryableSerializationError(
+  error: PostgresRpcError | null | undefined,
+): boolean {
+  if (!error || error.code !== '40001') return false;
+  const msg = String(error.message || '');
+  if (/REVIEW_REFRESH_REQUIRED|conflicting|invalid|insufficient|unauthorized|forbidden/i.test(msg)) {
+    return false;
+  }
+  return true;
+}
+
+function defaultSleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Executes a single database RPC operation with bounded retries strictly for
+ * PostgreSQL serialization failures (SQLSTATE 40001).
+ *
+ * Each retry invokes `operation()` anew so PostgREST executes a fresh transaction.
+ * Invalid inputs, authorization errors, conflicting decisions, and
+ * REVIEW_REFRESH_REQUIRED are never retried.
+ */
+export async function executeRpcWithSerializationRetry<T>(
+  operation: () => PromiseLike<{ data: T | null; error: PostgresRpcError | null }>,
+  options: RpcRetryOptions = {},
+): Promise<RpcRetryResult<T>> {
+  const maxAttempts = Math.min(
+    Math.max(1, Math.trunc(options.maxAttempts ?? MAX_DB_SERIALIZATION_ATTEMPTS)),
+    MAX_DB_SERIALIZATION_ATTEMPTS,
+  );
+  const baseDelayMs = Math.max(0, options.baseDelayMs ?? 25);
+  const maxDelayMs = Math.max(baseDelayMs, options.maxDelayMs ?? 250);
+  const sleep = options.sleep ?? defaultSleep;
+  const random = options.random ?? Math.random;
+
+  let lastError: PostgresRpcError | null = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const response = await operation();
+    if (!response.error) {
+      return {
+        data: response.data,
+        error: null,
+        attempts: attempt,
+        retryExhausted: false,
+      };
+    }
+
+    lastError = response.error;
+    if (!isRetryableSerializationError(response.error)) {
+      return {
+        data: null,
+        error: lastError,
+        attempts: attempt,
+        retryExhausted: false,
+      };
+    }
+
+    if (attempt < maxAttempts) {
+      const expDelay = Math.min(maxDelayMs, baseDelayMs * Math.pow(2, attempt - 1));
+      const jitteredDelay = Math.round(expDelay * (0.5 + 0.5 * random()));
+      if (jitteredDelay > 0) {
+        await sleep(jitteredDelay);
+      }
+    }
+  }
+
+  return {
+    data: null,
+    error: lastError,
+    attempts: maxAttempts,
+    retryExhausted: true,
+  };
 }
 
 export function handlePostgresCheckoutError(error: PostgresRpcError): never {

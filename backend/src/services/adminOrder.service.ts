@@ -8,9 +8,13 @@ import {
   adminCancellationInventoryReviewSchema,
   adminCancellationOutcomeSchema,
   ORDER_STATUS_TRANSITIONS,
+  razorpayReviewSnapshotSchema,
   type AdminCancellationInventoryReview,
   type AdminCancellationReconciliationInput,
+  type AdminClearRazorpayFulfillmentInput,
+  type AdminResolveRazorpayReviewInput,
   type OrderStatus,
+  type RazorpayReviewSnapshot,
 } from '@circleup/shared';
 
 type OrderRow = Record<string, unknown>;
@@ -591,11 +595,12 @@ export const adminOrderService = {
       cancellationProof?: Record<string, unknown>;
     },
     actor: AdminSessionData,
-    auditContext: { ipAddress?: string; userAgent?: string },
+    _auditContext: { ipAddress?: string; userAgent?: string },
   ) {
     if (!actor || actor.role !== 'owner') {
       throw new ForbiddenError('Only active administrative owners can authorize manual reservation release.', 'FORBIDDEN');
     }
+    void _auditContext;
 
     if (!params.reason || params.reason.trim().length < 10) {
       throw new BadRequestError('A detailed release authorization reason (>= 10 chars) is required.', 'VALIDATION_ERROR');
@@ -603,12 +608,179 @@ export const adminOrderService = {
 
     const result = await callOrderRpc('admin_authorize_reservation_release', {
       p_order_ref: normalizeOrderRef(orderRef),
+      p_actor_id: actor.userId,
       p_reason: params.reason.trim(),
       p_cancellation_proof: params.cancellationProof || null,
-      ...auditArgs(actor, auditContext),
     });
 
     return result;
+  },
+
+  async getRazorpayReviewSnapshot(orderRef: string): Promise<RazorpayReviewSnapshot> {
+    if (!isSupabaseConfigured()) throw unavailable('Supabase order storage is not configured.');
+    const normalized = normalizeOrderRef(orderRef);
+    const { data, error } = await getSupabaseAdminClient().rpc('razorpay_admin_get_review_snapshot', {
+      p_order_ref: normalized,
+    });
+    if (error) {
+      if (error.code === '42501') {
+        throw new ForbiddenError('Service role authorization is required to read review snapshots.', 'FORBIDDEN');
+      }
+      if (error.code === '22023') {
+        throw new BadRequestError(error.message || 'Order reference is invalid.', 'VALIDATION_ERROR');
+      }
+      throw unavailable(`Failed to load Razorpay review snapshot: ${error.message}`);
+    }
+    if (!data) throw new NotFoundError(`Order ${orderRef} not found.`, 'ORDER_NOT_FOUND');
+
+    const parsed = razorpayReviewSnapshotSchema.safeParse(data);
+    if (!parsed.success) {
+      throw unavailable('Razorpay review snapshot response failed schema validation.');
+    }
+    return parsed.data;
+  },
+
+  async resolveRazorpayReviewCase(
+    orderRef: string,
+    caseId: string,
+    input: Omit<AdminResolveRazorpayReviewInput, 'password'>,
+    actor: AdminSessionData,
+  ) {
+    if (!actor || actor.role !== 'owner') {
+      throw new ForbiddenError('Only active owners can resolve Razorpay review cases.', 'FORBIDDEN');
+    }
+    if (!isSupabaseConfigured()) throw unavailable('Supabase order storage is not configured.');
+    const normalizedRef = normalizeOrderRef(orderRef);
+    const evidence = {
+      orderRef: normalizedRef,
+      caseId,
+      decision: input.decision,
+      reviewedRevision: input.reviewedRevision,
+    };
+    const fingerprintHex = createHash('sha256')
+      .update(JSON.stringify([
+        'circleup-rzp-review-res-v1',
+        caseId,
+        actor.userId,
+        input.idempotencyKey,
+        input.decision,
+        input.reason.trim(),
+        evidence,
+        input.reviewedRevision,
+      ]))
+      .digest('hex');
+
+    const { data, error } = await getSupabaseAdminClient().rpc('razorpay_resolve_review_case', {
+      p_case_id: caseId,
+      p_actor_id: actor.userId,
+      p_resolution_key: input.idempotencyKey.trim(),
+      p_resolution_code: input.decision,
+      p_resolution_reason: input.reason.trim(),
+      p_resolution_evidence: evidence,
+      p_resolution_fingerprint: `\\x${fingerprintHex}`,
+      p_reviewed_revision: input.reviewedRevision,
+    });
+
+    if (error) {
+      const msg = String(error.message || '');
+      if (/REVIEW_REFRESH_REQUIRED/i.test(msg)) {
+        throw new ConflictError(
+          'Review evidence has changed. Refresh the snapshot before submitting a new decision.',
+          'REVIEW_REFRESH_REQUIRED',
+        );
+      }
+      if (/conflicting resolution/i.test(msg)) {
+        throw new ConflictError('A different resolution decision was already recorded for this case.', 'REVIEW_DECISION_CONFLICT');
+      }
+      if (error.code === '42501') {
+        throw new ForbiddenError('An active owner account is required.', 'FORBIDDEN');
+      }
+      if (error.code === '22023') {
+        throw new BadRequestError(msg || 'Invalid review resolution request.', 'VALIDATION_ERROR');
+      }
+      raiseRpcError(error);
+    }
+    return data as Record<string, unknown>;
+  },
+
+  async clearRazorpayFulfillment(
+    orderRef: string,
+    input: Omit<AdminClearRazorpayFulfillmentInput, 'password'>,
+    actor: AdminSessionData,
+  ) {
+    if (!actor || actor.role !== 'owner') {
+      throw new ForbiddenError('Only active owners can clear Razorpay fulfillment holds.', 'FORBIDDEN');
+    }
+    if (!isSupabaseConfigured()) throw unavailable('Supabase order storage is not configured.');
+    const normalized = normalizeOrderRef(orderRef);
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(normalized);
+    const client = getSupabaseAdminClient();
+
+    const { data: orderRow, error: orderError } = await client
+      .from('orders')
+      .select('id, order_number, razorpay_mode, payment_method')
+      .eq(isUuid ? 'id' : 'order_number', normalized)
+      .maybeSingle();
+
+    if (orderError) throw unavailable(`Failed to load order for clearance: ${orderError.message}`);
+    if (!orderRow) throw new NotFoundError(`Order ${orderRef} not found.`, 'ORDER_NOT_FOUND');
+    if (orderRow.payment_method !== 'RAZORPAY' || (orderRow.razorpay_mode !== 'test' && orderRow.razorpay_mode !== 'live')) {
+      throw new BadRequestError('Order is not eligible for Razorpay fulfillment clearance.', 'VALIDATION_ERROR');
+    }
+
+    const sortedHoldIds = [...new Set(input.holdIds.map((h) => h.trim().toLowerCase()))].sort();
+    const evidence = {
+      orderNumber: String(orderRow.order_number),
+      mode: String(orderRow.razorpay_mode),
+      holdIds: sortedHoldIds,
+      reviewedRevision: input.reviewedRevision,
+    };
+    const fingerprintHex = createHash('sha256')
+      .update(JSON.stringify([
+        'circleup-rzp-fulfillment-clear-v1',
+        String(orderRow.id),
+        String(orderRow.razorpay_mode),
+        actor.userId,
+        sortedHoldIds,
+        input.reviewedRevision,
+        input.idempotencyKey.trim(),
+        input.reason.trim(),
+        evidence,
+      ]))
+      .digest('hex');
+
+    const { data, error } = await client.rpc('razorpay_owner_clear_fulfillment', {
+      p_order_id: String(orderRow.id),
+      p_mode: String(orderRow.razorpay_mode),
+      p_actor_id: actor.userId,
+      p_hold_ids: sortedHoldIds,
+      p_reviewed_revision: input.reviewedRevision,
+      p_clearance_key: input.idempotencyKey.trim(),
+      p_clearance_reason: input.reason.trim(),
+      p_clearance_evidence: evidence,
+      p_clearance_fingerprint: `\\x${fingerprintHex}`,
+    });
+
+    if (error) {
+      const msg = String(error.message || '');
+      if (/REVIEW_REFRESH_REQUIRED/i.test(msg)) {
+        throw new ConflictError(
+          'Hold state or evidence revision has changed. Refresh the snapshot before clearing fulfillment.',
+          'REVIEW_REFRESH_REQUIRED',
+        );
+      }
+      if (/conflicting decision|Open journal review|prerequisites|Authoritative verified capture|competing captured/i.test(msg)) {
+        throw new ConflictError(msg, 'CLEARANCE_NOT_ELIGIBLE');
+      }
+      if (error.code === '42501') {
+        throw new ForbiddenError('An active owner account is required.', 'FORBIDDEN');
+      }
+      if (error.code === '22023') {
+        throw new BadRequestError(msg || 'Invalid fulfillment clearance parameters.', 'VALIDATION_ERROR');
+      }
+      raiseRpcError(error);
+    }
+    return data as Record<string, unknown>;
   },
 
   async createFulfillment(

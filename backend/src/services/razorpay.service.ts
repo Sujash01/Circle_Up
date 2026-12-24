@@ -1,7 +1,41 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import {
+  razorpayBindingOutcomeSchema,
+  razorpayCurrencySchema,
+  razorpayEvidenceFingerprintHexSchema,
+  razorpayGatewayRecordResultSchema,
+  razorpayModeSchema,
+  razorpayObservationKeySchema,
+  razorpayOrderNumberSchema,
+  razorpayOrderObservationResultSchema,
+  razorpayOrderObservationSourceSchema,
+  razorpayPaymentIdSchema,
+  razorpayPaymentObservationResultSchema,
+  razorpayPaymentObservationSourceSchema,
+  razorpayProviderOrderIdSchema,
+  razorpayProviderOrderSchema,
+  razorpayProviderOrderStatusSchema,
+  razorpayProviderPaymentSchema,
+  razorpayProviderPaymentStatusSchema,
+  type RazorpayBindingOutcome,
+  type RazorpayBindingResult,
+  type RazorpayGatewayRecordResult,
+  type RazorpayMode,
+  type RazorpayOrderObservationResult,
+  type RazorpayOrderObservationSource,
+  type RazorpayPaymentObservationResult,
+  type RazorpayPaymentObservationSource,
+  type RazorpayProviderOrderStatus,
+  type RazorpayProviderPaymentStatus,
+} from '@circleup/shared';
 import { env } from '../config/env.js';
 import { ServiceUnavailableError, UnprocessableEntityError, BadRequestError } from '../errors/AppError.js';
-import { getSupabaseAdminClient, isSupabaseConfigured } from './supabase.service.js';
+import {
+  executeRpcWithSerializationRetry,
+  getSupabaseAdminClient,
+  isSupabaseConfigured,
+  type RpcRetryOptions,
+} from './supabase.service.js';
 
 const RAZORPAY_ORDERS_URL = 'https://api.razorpay.com/v1/orders';
 const RAZORPAY_PAYMENTS_URL = 'https://api.razorpay.com/v1/payments';
@@ -149,21 +183,16 @@ class DefaultRazorpayGatewayClient implements IRazorpayGatewayClient {
       );
     }
 
-    const data = (await response.json()) as Partial<RazorpayPaymentEvidence>;
-    if (
-      typeof data.id !== 'string' ||
-      typeof data.order_id !== 'string' ||
-      typeof data.amount !== 'number' ||
-      typeof data.status !== 'string' ||
-      typeof data.currency !== 'string'
-    ) {
+    const data = await response.json();
+    const parsed = razorpayProviderPaymentSchema.safeParse(data);
+    if (!parsed.success) {
       throw new ServiceUnavailableError(
         'Razorpay returned malformed payment evidence.',
         'PAYMENT_PROVIDER_INVALID_RESPONSE',
       );
     }
 
-    return data as RazorpayPaymentEvidence;
+    return parsed.data;
   }
 
   async fetchOrder(orderId: string): Promise<RazorpayOrder | null> {
@@ -187,8 +216,15 @@ class DefaultRazorpayGatewayClient implements IRazorpayGatewayClient {
       );
     }
 
-    const data = (await response.json()) as Partial<RazorpayOrder>;
-    return data as RazorpayOrder;
+    const data = await response.json();
+    const parsed = razorpayProviderOrderSchema.safeParse(data);
+    if (!parsed.success) {
+      throw new ServiceUnavailableError(
+        'Razorpay returned malformed order evidence.',
+        'PAYMENT_PROVIDER_INVALID_RESPONSE',
+      );
+    }
+    return parsed.data;
   }
 
   async fetchOrderByReceipt(receipt: string): Promise<RazorpayOrder | null> {
@@ -204,12 +240,17 @@ class DefaultRazorpayGatewayClient implements IRazorpayGatewayClient {
     if (!response.ok) {
       throw new ServiceUnavailableError('Receipt lookup unavailable.', 'PAYMENT_PROVIDER_UNAVAILABLE');
     }
-    const data = await response.json() as { entity?: string; count?: number; items?: RazorpayOrder[] };
+    const data = await response.json() as { entity?: string; count?: number; items?: unknown[] };
     if (data?.entity !== 'collection' || !Array.isArray(data.items) || data.count !== data.items.length
-      || data.count > 1 || data.items.some(item => item.receipt !== receipt || !/^order_[a-zA-Z0-9_]+$/.test(item.id))) {
+      || data.count > 1) {
       throw new ServiceUnavailableError('Receipt lookup is ambiguous.', 'PAYMENT_PROVIDER_INVALID_RESPONSE');
     }
-    return data.items[0] ?? null;
+    if (data.items.length === 0) return null;
+    const parsed = razorpayProviderOrderSchema.safeParse(data.items[0]);
+    if (!parsed.success || parsed.data.receipt !== receipt) {
+      throw new ServiceUnavailableError('Receipt lookup is ambiguous.', 'PAYMENT_PROVIDER_INVALID_RESPONSE');
+    }
+    return parsed.data;
   }
 
   async fetchOrderPayments(orderId: string): Promise<RazorpayPaymentEvidence[]> {
@@ -229,11 +270,19 @@ class DefaultRazorpayGatewayClient implements IRazorpayGatewayClient {
       );
     }
 
-    const data = (await response.json()) as { items?: Partial<RazorpayPaymentEvidence>[] };
+    const data = (await response.json()) as { items?: unknown[] };
     if (!Array.isArray(data.items)) {
       throw new ServiceUnavailableError('Incomplete provider response.', 'PAYMENT_PROVIDER_INVALID_RESPONSE');
     }
-    return data.items as RazorpayPaymentEvidence[];
+    const validated: RazorpayPaymentEvidence[] = [];
+    for (const item of data.items) {
+      const parsed = razorpayProviderPaymentSchema.safeParse(item);
+      if (!parsed.success) {
+        throw new ServiceUnavailableError('Razorpay returned malformed payment evidence.', 'PAYMENT_PROVIDER_INVALID_RESPONSE');
+      }
+      validated.push(parsed.data);
+    }
+    return validated;
   }
 
   async createRefund(params: {
@@ -467,6 +516,410 @@ export function isCapturedPaymentForOrder(
   return validateCapturedPaymentForOrder(evidence, expected).valid;
 }
 
+export function buildOrderObservationKey(input: {
+  mode: RazorpayMode;
+  source: RazorpayOrderObservationSource;
+  orderNumber: string;
+  providerOrderId: string;
+  bindingOutcome: RazorpayBindingOutcome;
+  providerStatus: RazorpayProviderOrderStatus;
+}): string {
+  const canonical = JSON.stringify([
+    'rzp-order-obs-v1',
+    input.mode,
+    input.source,
+    input.orderNumber,
+    input.providerOrderId,
+    input.bindingOutcome,
+    input.providerStatus,
+  ]);
+  return `ordobs-${input.mode}-${createHash('sha256').update(canonical).digest('hex').slice(0, 48)}`;
+}
+
+export function buildPaymentObservationKey(input: {
+  mode: RazorpayMode;
+  source: RazorpayPaymentObservationSource;
+  orderNumber: string;
+  providerOrderId: string;
+  paymentId: string;
+  providerStatus: RazorpayProviderPaymentStatus;
+  eventId?: string;
+}): string {
+  const canonical = JSON.stringify([
+    'rzp-payment-obs-v1',
+    input.mode,
+    input.source,
+    input.orderNumber,
+    input.providerOrderId,
+    input.paymentId,
+    input.providerStatus,
+    input.eventId ?? null,
+  ]);
+  return `payobs-${input.mode}-${createHash('sha256').update(canonical).digest('hex').slice(0, 48)}`;
+}
+
+export function computeOrderEvidenceFingerprintHex(input: {
+  mode: RazorpayMode;
+  orderNumber: string;
+  providerOrderId: string;
+  receipt: string | null;
+  amountPaise: number;
+  currency: string;
+  providerStatus: RazorpayProviderOrderStatus;
+  source: RazorpayOrderObservationSource;
+  bindingOutcome: RazorpayBindingOutcome;
+}): string {
+  const canonical = JSON.stringify([
+    'circleup-rzp-order-fp-v1',
+    input.mode,
+    input.orderNumber,
+    input.providerOrderId,
+    input.receipt,
+    input.amountPaise,
+    input.currency,
+    input.providerStatus,
+    input.source,
+    input.bindingOutcome,
+  ]);
+  return createHash('sha256').update(canonical).digest('hex');
+}
+
+export function computePaymentEvidenceFingerprintHex(input: {
+  mode: RazorpayMode;
+  orderNumber: string;
+  providerOrderId: string;
+  paymentId: string;
+  paymentOrderId: string;
+  amountPaise: number;
+  currency: string;
+  providerStatus: RazorpayProviderPaymentStatus;
+  captured: boolean;
+  source: RazorpayPaymentObservationSource;
+}): string {
+  const canonical = JSON.stringify([
+    'circleup-rzp-payment-fp-v1',
+    input.mode,
+    input.orderNumber,
+    input.providerOrderId,
+    input.paymentId,
+    input.paymentOrderId,
+    input.amountPaise,
+    input.currency,
+    input.providerStatus,
+    input.captured,
+    input.source,
+  ]);
+  return createHash('sha256').update(canonical).digest('hex');
+}
+
+export function toPostgresByteaHex(fingerprintHex: string): string {
+  if (!razorpayEvidenceFingerprintHexSchema.safeParse(fingerprintHex).success) {
+    throw new BadRequestError('Invalid 32-byte evidence fingerprint.', 'INVALID_EVIDENCE_FINGERPRINT');
+  }
+  return `\\x${fingerprintHex}`;
+}
+
+export type ObservationRecordOutcome<T> =
+  | { ok: true; result: T; attempts: number }
+  | {
+    ok: false;
+    retryExhausted: boolean;
+    attempts: number;
+    errorCode?: string;
+    errorMessage: string;
+  };
+
+export interface RecordOrderObservationInput {
+  mode?: RazorpayMode;
+  orderNumber: string;
+  providerOrderId: string;
+  receipt: string | null;
+  amountPaise: number;
+  currency: string;
+  providerStatus: RazorpayProviderOrderStatus;
+  source: RazorpayOrderObservationSource;
+  bindingOutcome: RazorpayBindingOutcome;
+  observationKey?: string;
+  evidenceFingerprintHex?: string;
+  retryOptions?: RpcRetryOptions;
+}
+
+/**
+ * Typed wrapper for `public.razorpay_record_order_observation` (all 11 SQL arguments).
+ * Preserves actual observed provider values independently from internal expected values.
+ */
+export async function recordOrderObservation(
+  input: RecordOrderObservationInput,
+): Promise<ObservationRecordOutcome<RazorpayOrderObservationResult>> {
+  const mode = razorpayModeSchema.parse(input.mode ?? env.RAZORPAY_MODE);
+  const orderNumber = razorpayOrderNumberSchema.parse(input.orderNumber.trim().toUpperCase());
+  const providerOrderId = razorpayProviderOrderIdSchema.parse(input.providerOrderId.trim());
+  const currency = razorpayCurrencySchema.parse(input.currency.trim().toUpperCase());
+  const providerStatus = razorpayProviderOrderStatusSchema.parse(input.providerStatus);
+  const source = razorpayOrderObservationSourceSchema.parse(input.source);
+  const bindingOutcome = razorpayBindingOutcomeSchema.parse(input.bindingOutcome);
+  if (!Number.isSafeInteger(input.amountPaise) || input.amountPaise <= 0) {
+    throw new BadRequestError('Invalid observed order amount.', 'VALIDATION_ERROR');
+  }
+
+  const observationKey = razorpayObservationKeySchema.parse(
+    input.observationKey ?? buildOrderObservationKey({
+      mode,
+      source,
+      orderNumber,
+      providerOrderId,
+      bindingOutcome,
+      providerStatus,
+    }),
+  );
+  const fingerprintHex = razorpayEvidenceFingerprintHexSchema.parse(
+    input.evidenceFingerprintHex ?? computeOrderEvidenceFingerprintHex({
+      mode,
+      orderNumber,
+      providerOrderId,
+      receipt: input.receipt,
+      amountPaise: input.amountPaise,
+      currency,
+      providerStatus,
+      source,
+      bindingOutcome,
+    }),
+  );
+
+  if (!isSupabaseConfigured()) {
+    return {
+      ok: false,
+      retryExhausted: false,
+      attempts: 0,
+      errorCode: 'DATABASE_UNAVAILABLE',
+      errorMessage: 'Database is unavailable.',
+    };
+  }
+
+  const client = getSupabaseAdminClient();
+  const rpcResult = await executeRpcWithSerializationRetry(
+    () => client.rpc('razorpay_record_order_observation', {
+      p_mode: mode,
+      p_order_number: orderNumber,
+      p_provider_order_id: providerOrderId,
+      p_receipt: input.receipt,
+      p_amount_paise: input.amountPaise,
+      p_currency: currency,
+      p_provider_status: providerStatus,
+      p_source: source,
+      p_observation_key: observationKey,
+      p_evidence_fingerprint: toPostgresByteaHex(fingerprintHex),
+      p_binding_outcome: bindingOutcome,
+    }),
+    input.retryOptions,
+  );
+
+  if (rpcResult.error) {
+    return {
+      ok: false,
+      retryExhausted: rpcResult.retryExhausted,
+      attempts: rpcResult.attempts,
+      errorCode: rpcResult.error.code,
+      errorMessage: rpcResult.error.message || 'Order observation recording failed.',
+    };
+  }
+
+  const parsed = razorpayOrderObservationResultSchema.safeParse(rpcResult.data);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      retryExhausted: false,
+      attempts: rpcResult.attempts,
+      errorCode: 'INVALID_OBSERVATION_RESPONSE',
+      errorMessage: 'Order observation RPC returned an invalid response.',
+    };
+  }
+
+  return { ok: true, result: parsed.data, attempts: rpcResult.attempts };
+}
+
+export interface RecordPaymentObservationInput {
+  mode?: RazorpayMode;
+  orderNumber: string;
+  providerOrderId: string;
+  paymentId: string;
+  paymentOrderId: string;
+  amountPaise: number;
+  currency: string;
+  providerStatus: RazorpayProviderPaymentStatus;
+  captured: boolean;
+  source: RazorpayPaymentObservationSource;
+  eventId?: string;
+  observationKey?: string;
+  evidenceFingerprintHex?: string;
+  retryOptions?: RpcRetryOptions;
+}
+
+/**
+ * Typed wrapper for `public.razorpay_record_payment_observation` (all 12 SQL arguments).
+ * Preserves actual observed provider values independently from internal expected values.
+ */
+export async function recordPaymentObservation(
+  input: RecordPaymentObservationInput,
+): Promise<ObservationRecordOutcome<RazorpayPaymentObservationResult>> {
+  const mode = razorpayModeSchema.parse(input.mode ?? env.RAZORPAY_MODE);
+  const orderNumber = razorpayOrderNumberSchema.parse(input.orderNumber.trim().toUpperCase());
+  const providerOrderId = razorpayProviderOrderIdSchema.parse(input.providerOrderId.trim());
+  const paymentId = razorpayPaymentIdSchema.parse(input.paymentId.trim());
+  const paymentOrderId = razorpayProviderOrderIdSchema.parse(input.paymentOrderId.trim());
+  const currency = razorpayCurrencySchema.parse(input.currency.trim().toUpperCase());
+  const providerStatus = razorpayProviderPaymentStatusSchema.parse(input.providerStatus);
+  const source = razorpayPaymentObservationSourceSchema.parse(input.source);
+  if (!Number.isSafeInteger(input.amountPaise) || input.amountPaise <= 0) {
+    throw new BadRequestError('Invalid observed payment amount.', 'VALIDATION_ERROR');
+  }
+
+  const observationKey = razorpayObservationKeySchema.parse(
+    input.observationKey ?? buildPaymentObservationKey({
+      mode,
+      source,
+      orderNumber,
+      providerOrderId,
+      paymentId,
+      providerStatus,
+      eventId: input.eventId,
+    }),
+  );
+  const fingerprintHex = razorpayEvidenceFingerprintHexSchema.parse(
+    input.evidenceFingerprintHex ?? computePaymentEvidenceFingerprintHex({
+      mode,
+      orderNumber,
+      providerOrderId,
+      paymentId,
+      paymentOrderId,
+      amountPaise: input.amountPaise,
+      currency,
+      providerStatus,
+      captured: input.captured,
+      source,
+    }),
+  );
+
+  if (!isSupabaseConfigured()) {
+    return {
+      ok: false,
+      retryExhausted: false,
+      attempts: 0,
+      errorCode: 'DATABASE_UNAVAILABLE',
+      errorMessage: 'Database is unavailable.',
+    };
+  }
+
+  const client = getSupabaseAdminClient();
+  const rpcResult = await executeRpcWithSerializationRetry(
+    () => client.rpc('razorpay_record_payment_observation', {
+      p_mode: mode,
+      p_order_number: orderNumber,
+      p_provider_order_id: providerOrderId,
+      p_payment_id: paymentId,
+      p_payment_order_id: paymentOrderId,
+      p_amount_paise: input.amountPaise,
+      p_currency: currency,
+      p_provider_status: providerStatus,
+      p_captured: input.captured,
+      p_source: source,
+      p_observation_key: observationKey,
+      p_evidence_fingerprint: toPostgresByteaHex(fingerprintHex),
+    }),
+    input.retryOptions,
+  );
+
+  if (rpcResult.error) {
+    return {
+      ok: false,
+      retryExhausted: rpcResult.retryExhausted,
+      attempts: rpcResult.attempts,
+      errorCode: rpcResult.error.code,
+      errorMessage: rpcResult.error.message || 'Payment observation recording failed.',
+    };
+  }
+
+  const parsed = razorpayPaymentObservationResultSchema.safeParse(rpcResult.data);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      retryExhausted: false,
+      attempts: rpcResult.attempts,
+      errorCode: 'INVALID_OBSERVATION_RESPONSE',
+      errorMessage: 'Payment observation RPC returned an invalid response.',
+    };
+  }
+
+  return { ok: true, result: parsed.data, attempts: rpcResult.attempts };
+}
+
+/**
+ * Attempts to bind a provider order ID to an internal order via `checkout_bind_razorpay`.
+ * Classifies failure into BIND_FAILED, BIND_AMBIGUOUS, or RETRY_EXHAUSTED without
+ * throwing away diagnostic detail.
+ */
+export async function bindRazorpayOrder(
+  orderNumber: string,
+  razorpayOrderId: string,
+  retryOptions?: RpcRetryOptions,
+): Promise<RazorpayBindingResult> {
+  const normalizedOrderNumber = orderNumber.trim().toUpperCase();
+  const normalizedProviderId = razorpayOrderId.trim();
+  if (!isSupabaseConfigured()) {
+    return {
+      bound: false,
+      status: 'BIND_AMBIGUOUS',
+      providerOrderId: normalizedProviderId,
+      errorCode: 'DATABASE_UNAVAILABLE',
+    };
+  }
+
+  const client = getSupabaseAdminClient();
+  const rpcResult = await executeRpcWithSerializationRetry(
+    () => client.rpc('checkout_bind_razorpay', {
+      p_mode: env.RAZORPAY_MODE,
+      p_order_number: normalizedOrderNumber,
+      p_razorpay_order_id: normalizedProviderId,
+    }),
+    retryOptions,
+  );
+
+  if (rpcResult.retryExhausted) {
+    return {
+      bound: false,
+      status: 'RETRY_EXHAUSTED',
+      providerOrderId: normalizedProviderId,
+      errorCode: rpcResult.error?.code ?? '40001',
+    };
+  }
+
+  if (rpcResult.error) {
+    const message = String(rpcResult.error.message || '');
+    const isExplicitRejection = /Provider binding rejected|Provider binding conflicts|Invalid binding/i.test(message);
+    return {
+      bound: false,
+      status: isExplicitRejection ? 'BIND_FAILED' : 'BIND_AMBIGUOUS',
+      providerOrderId: normalizedProviderId,
+      errorCode: rpcResult.error.code,
+    };
+  }
+
+  if (rpcResult.data !== true) {
+    return {
+      bound: false,
+      status: 'BIND_AMBIGUOUS',
+      providerOrderId: normalizedProviderId,
+      errorCode: 'BIND_NOT_CONFIRMED',
+    };
+  }
+
+  return {
+    bound: true,
+    status: 'BOUND',
+    providerOrderId: normalizedProviderId,
+  };
+}
+
 /**
  * Attaches the created Razorpay order ID to the internal database order.
  */
@@ -474,25 +927,15 @@ export async function attachRazorpayOrderIdToOrder(
   orderNumber: string,
   razorpayOrderId: string,
 ): Promise<boolean> {
-  if (!isSupabaseConfigured()) {
-    throw new ServiceUnavailableError('Database is unavailable.', 'DATABASE_UNAVAILABLE');
-  }
-
-  const client = getSupabaseAdminClient();
-  const { data, error } = await client.rpc('checkout_bind_razorpay', {
-    p_mode: env.RAZORPAY_MODE,
-    p_order_number: orderNumber.trim().toUpperCase(),
-    p_razorpay_order_id: razorpayOrderId.trim(),
-  });
-
-  if (error) {
+  const result = await bindRazorpayOrder(orderNumber, razorpayOrderId);
+  if (!result.bound) {
     throw new ServiceUnavailableError(
-      `Failed to bind Razorpay order ID: ${error.message}`,
-      'DATABASE_UNAVAILABLE',
+      result.status === 'RETRY_EXHAUSTED'
+        ? 'Provider binding requires retry after contention.'
+        : 'Failed to bind Razorpay order ID.',
+      result.status === 'RETRY_EXHAUSTED' ? 'PAYMENT_RECONCILIATION_RETRY_REQUIRED' : 'DATABASE_UNAVAILABLE',
     );
   }
-
-  if (data !== true) throw new ServiceUnavailableError('Provider binding not confirmed.', 'DATABASE_UNAVAILABLE');
   return true;
 }
 
@@ -511,40 +954,67 @@ export async function recordGatewayEvidence(input: {
   eventType: string;
   eventId?: string;
   refundId?: string;
-}): Promise<Record<string, unknown>> {
+  retryOptions?: RpcRetryOptions;
+}): Promise<RazorpayGatewayRecordResult> {
   if (!Number.isSafeInteger(input.amount) || input.amount <= 0) {
     throw new BadRequestError('Invalid verified amount.', 'PAYMENT_AMOUNT_VERIFICATION_REQUIRED');
   }
-  const { data, error } = await getSupabaseAdminClient().rpc('checkout_record_razorpay', {
-    p_mode: env.RAZORPAY_MODE,
-    p_provider_order_id: input.providerOrderId ?? null,
-    p_payment_id: input.paymentId,
-    p_amount: input.amount,
-    p_event_type: input.eventType,
-    p_event_id: input.eventId ?? null,
-    p_order_number: input.orderNumber ?? null,
-    p_refund_id: input.refundId ?? null,
-  });
-  if (error || !data) {
+  const rpcResult = await executeRpcWithSerializationRetry(
+    () => getSupabaseAdminClient().rpc('checkout_record_razorpay', {
+      p_mode: env.RAZORPAY_MODE,
+      p_provider_order_id: input.providerOrderId ?? null,
+      p_payment_id: input.paymentId,
+      p_amount: input.amount,
+      p_event_type: input.eventType,
+      p_event_id: input.eventId ?? null,
+      p_order_number: input.orderNumber ?? null,
+      p_refund_id: input.refundId ?? null,
+    }),
+    input.retryOptions,
+  );
+  if (rpcResult.retryExhausted) {
+    throw new ServiceUnavailableError(
+      'Payment recording encountered contention; retry required.',
+      'PAYMENT_RECONCILIATION_RETRY_REQUIRED',
+    );
+  }
+  if (rpcResult.error || !rpcResult.data) {
     throw new ServiceUnavailableError('Payment requires reconciliation.', 'PAYMENT_VERIFICATION_FAILED');
   }
-  return data as Record<string, unknown>;
+  const parsed = razorpayGatewayRecordResultSchema.safeParse(rpcResult.data);
+  if (!parsed.success) {
+    throw new ServiceUnavailableError('Payment ledger returned an invalid response.', 'PAYMENT_VERIFICATION_FAILED');
+  }
+  return parsed.data;
 }
 
 export interface RazorpayReconciliationResult {
   status: 'ORDER_EXISTS' | 'CAPTURED_PAYMENT_EXISTS' | 'UNCERTAIN';
   order?: RazorpayOrder;
   capturedPayment?: RazorpayPaymentEvidence;
+  payments: RazorpayPaymentEvidence[];
+  capturedPayments: RazorpayPaymentEvidence[];
+  authorizedPayments: RazorpayPaymentEvidence[];
+  failedPayments: RazorpayPaymentEvidence[];
+  mismatchedPayments: RazorpayPaymentEvidence[];
   error?: Error;
 }
 
 /**
- * Reconciles provider state for an order against Razorpay API to determine if cancellation is safe.
+ * Reconciles provider state for an order against Razorpay API.
+ * Retains and categorizes all validated payment attempts instead of selecting only the first capture.
  */
 export async function reconcileRazorpayOrder(
   orderNumber: string,
   providerOrderId?: string,
 ): Promise<RazorpayReconciliationResult> {
+  const emptyAttempts = {
+    payments: [] as RazorpayPaymentEvidence[],
+    capturedPayments: [] as RazorpayPaymentEvidence[],
+    authorizedPayments: [] as RazorpayPaymentEvidence[],
+    failedPayments: [] as RazorpayPaymentEvidence[],
+    mismatchedPayments: [] as RazorpayPaymentEvidence[],
+  };
   try {
     const gateway = getRazorpayGatewayClient();
     const existingOrder = providerOrderId
@@ -552,31 +1022,67 @@ export async function reconcileRazorpayOrder(
       : await gateway.fetchOrderByReceipt(providerReceipt(orderNumber));
     if (!existingOrder) {
       // SAFEGUARD: An empty lookup does NOT prove payment cannot succeed or order is absent.
-      // Under Issue 6 requirements, inconclusive or empty lookups must preserve reservation.
-      return { status: 'UNCERTAIN' };
+      return { status: 'UNCERTAIN', ...emptyAttempts };
     }
 
-    const payments = await getRazorpayGatewayClient().fetchOrderPayments(existingOrder.id);
-    const captured = payments.find((p) => p.status === 'captured');
+    const payments = await gateway.fetchOrderPayments(existingOrder.id);
+    const capturedPayments: RazorpayPaymentEvidence[] = [];
+    const authorizedPayments: RazorpayPaymentEvidence[] = [];
+    const failedPayments: RazorpayPaymentEvidence[] = [];
+    const mismatchedPayments: RazorpayPaymentEvidence[] = [];
 
-    if (captured) {
+    for (const payment of payments) {
+      if (payment.order_id !== existingOrder.id) {
+        mismatchedPayments.push(payment);
+      }
+      if (payment.status === 'captured') {
+        capturedPayments.push(payment);
+      } else if (payment.status === 'authorized') {
+        authorizedPayments.push(payment);
+      } else if (payment.status === 'failed') {
+        failedPayments.push(payment);
+      }
+    }
+
+    if (capturedPayments.length > 0) {
       return {
-        status: 'CAPTURED_PAYMENT_EXISTS',
+        status: capturedPayments.length === 1 && mismatchedPayments.length === 0
+          ? 'CAPTURED_PAYMENT_EXISTS'
+          : 'UNCERTAIN',
         order: existingOrder,
-        capturedPayment: captured,
+        capturedPayment: capturedPayments[0],
+        payments,
+        capturedPayments,
+        authorizedPayments,
+        failedPayments,
+        mismatchedPayments,
       };
     }
 
-    if (payments.some(payment => payment.status !== 'failed' || payment.order_id !== existingOrder.id)) {
-      return { status: 'UNCERTAIN' };
+    if (mismatchedPayments.length > 0 || authorizedPayments.length > 0 || payments.some(p => p.status !== 'failed')) {
+      return {
+        status: 'UNCERTAIN',
+        order: existingOrder,
+        payments,
+        capturedPayments,
+        authorizedPayments,
+        failedPayments,
+        mismatchedPayments,
+      };
     }
     return {
       status: 'ORDER_EXISTS',
       order: existingOrder,
+      payments,
+      capturedPayments,
+      authorizedPayments,
+      failedPayments,
+      mismatchedPayments,
     };
   } catch (err: unknown) {
     return {
       status: 'UNCERTAIN',
+      ...emptyAttempts,
       error: err instanceof Error ? err : new Error(String(err)),
     };
   }
