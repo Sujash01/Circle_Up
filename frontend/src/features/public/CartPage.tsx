@@ -12,7 +12,7 @@ import { useStorefrontSettings } from '@/services/storefrontSettingsService';
 import { getCheckoutErrorMessage, getCheckoutPaymentLabel, orderService } from '@/services/orderService';
 import { storefrontApi } from '@/services/storefrontApi';
 
-import { CHECKOUT_SHIPPING, checkoutDeliverySchema, formatPrice, type CouponValidatePayload } from '@circleup/shared';
+import { CHECKOUT_SHIPPING, checkoutDeliverySchema, formatPrice, type CouponValidatePayload, type RazorpayVerificationOutcome } from '@circleup/shared';
 
 type RazorpayCheckout = new (options: unknown) => {
   open(): void;
@@ -79,6 +79,8 @@ interface PlacedOrderDetails {
   totalAmount: number;
   paymentMethod: string;
   paymentStatus: 'PENDING' | 'PAID';
+  requiresReview?: boolean;
+  verificationOutcome?: RazorpayVerificationOutcome;
   createdAt: string;
 }
 
@@ -301,10 +303,17 @@ export function CartPage() {
             <p className="text-xs text-muted-foreground">
               Payment Method:{' '}
               <strong className="text-cocoa">
-                {getCheckoutPaymentLabel(placedOrder.paymentMethod, placedOrder.paymentStatus)}
+                {getCheckoutPaymentLabel(placedOrder.paymentMethod, placedOrder.paymentStatus, {
+                  requiresReview: placedOrder.requiresReview,
+                })}
               </strong>
             </p>
-            {placedOrder.paymentStatus === 'PAID' && (
+            {placedOrder.paymentStatus === 'PAID' && placedOrder.requiresReview && (
+              <p className="text-xs text-amber-800 font-medium">
+                Your payment was received and your order is awaiting verification. Please do not pay again.
+              </p>
+            )}
+            {placedOrder.paymentStatus === 'PAID' && !placedOrder.requiresReview && (
               <p className="text-xs text-primary font-medium">Payment received and verified via Razorpay.</p>
             )}
             {placedOrder.paymentMethod === 'CASH_ON_DELIVERY' && placedOrder.paymentStatus === 'PENDING' && (
@@ -498,13 +507,30 @@ export function CartPage() {
                 totalAmount: verified.totalAmount,
                 paymentMethod: 'RAZORPAY',
                 paymentStatus: 'PAID',
+                requiresReview: verified.requiresReview,
+                verificationOutcome: verified.verificationOutcome,
                 createdAt: verified.createdAt,
               });
 
-              clearCart();
+              // Clear only items that were actually purchased; preserve unrelated items added during checkout.
+              const purchasedSerials = new Set(
+                verified.items.map((it) => (it.serialNumber || '').trim().toUpperCase()).filter(Boolean),
+              );
+              const remainingItems = cart.items.filter(
+                (it) => !purchasedSerials.has(getCartItemSerialNumber(it).trim().toUpperCase()),
+              );
+              if (remainingItems.length === 0) {
+                clearCart();
+              } else {
+                for (const it of cart.items) {
+                  if (purchasedSerials.has(getCartItemSerialNumber(it).trim().toUpperCase())) {
+                    removeFromCart(it.key);
+                  }
+                }
+              }
               setIsCheckoutModalOpen(false);
-            } catch {
-              setOrderError('Payment confirmation is pending for ' + placed.orderNumber + '. If debited, do not pay again.');
+            } catch (verifyErr) {
+              setOrderError(getCheckoutErrorMessage(verifyErr));
               resume();
             }
           },

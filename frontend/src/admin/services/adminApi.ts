@@ -542,6 +542,46 @@ export const adminApi = {
     }
   },
 
+  async getRazorpayReviewSnapshot(id: string) {
+    try {
+      const res = await adminClient.get<{ data: import('@circleup/shared').RazorpayReviewSnapshot }>(`/orders/${id}/razorpay-review`);
+      return res.data.data;
+    } catch (err) {
+      throw normalizeApiError(err);
+    }
+  },
+
+  async resolveRazorpayReview(
+    orderId: string,
+    caseId: string,
+    payload: import('@circleup/shared').AdminResolveRazorpayReviewInput,
+  ) {
+    try {
+      const res = await adminClient.post<{ data: Record<string, unknown> }>(
+        `/orders/${orderId}/razorpay-review/${caseId}/resolve`,
+        payload,
+      );
+      return res.data.data;
+    } catch (err) {
+      throw normalizeApiError(err);
+    }
+  },
+
+  async clearRazorpayFulfillment(
+    orderId: string,
+    payload: import('@circleup/shared').AdminClearRazorpayFulfillmentInput,
+  ) {
+    try {
+      const res = await adminClient.post<{ data: Record<string, unknown> }>(
+        `/orders/${orderId}/razorpay-fulfillment/clear`,
+        payload,
+      );
+      return res.data.data;
+    } catch (err) {
+      throw normalizeApiError(err);
+    }
+  },
+
   async requestOrderRefund(id: string, payload: {
     amountPaise: number;
     reason: string;

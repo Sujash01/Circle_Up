@@ -1,17 +1,24 @@
 import { env } from '../config/env.js';
 import { Router, type Request, type Response, type NextFunction } from 'express';
-import type { RazorpayAvailability } from '@circleup/shared';
+import {
+  razorpayOrderNumberSchema,
+  type RazorpayAvailability,
+  type RazorpayGatewayCaptureResult,
+  type RazorpayProviderPaymentStatus,
+  type RazorpayVerificationOutcome,
+} from '@circleup/shared';
 import { z } from 'zod';
 import { checkoutRateLimiter } from '../middleware/rateLimiter.js';
 import { noStoreCache } from '../middleware/cacheControl.js';
 import { optionalCustomerAuth } from '../middleware/customerAuth.js';
 import { sendSuccess } from '../utils/apiResponse.js';
-import { BadRequestError, ForbiddenError, NotFoundError } from '../errors/AppError.js';
+import { BadRequestError, ForbiddenError, NotFoundError, ServiceUnavailableError } from '../errors/AppError.js';
 import { orderService } from '../modules/orders/order.service.js';
 import { emailService } from '../services/email.service.js';
-import { isSupabaseCheckoutConfigured } from '../services/supabase.service.js';
+import { getSupabaseAdminClient, isSupabaseCheckoutConfigured, isSupabaseConfigured } from '../services/supabase.service.js';
 import {
   recordGatewayEvidence,
+  recordPaymentObservation,
   fetchRazorpayPaymentRefunds,
   verifyRazorpayPaymentSignature,
   verifyRazorpayWebhookSignature,
@@ -31,16 +38,23 @@ paymentRouter.get('/availability', noStoreCache, (_req, res) => {
   sendSuccess(res, availability);
 });
 
-function notifyCapture(result: Record<string, unknown>) {
-  const orderNumber = String((result.order as Record<string, unknown>)?.order_number ?? '');
-  const updatedOrder = (result.order || {}) as Record<string, unknown>;
-  const customer = (updatedOrder.customer || {}) as { name?: string; email?: string; phone?: string };
-  const customerEmail = String(updatedOrder.customer_email || customer.email || '');
-  const customerName = String(updatedOrder.customer_name || customer.name || 'Customer');
+function notifyCapture(
+  result: RazorpayGatewayCaptureResult,
+  options: { suppressNotifications?: boolean } = {},
+) {
+  const updatedOrder = result.order;
+  const orderNumber = String(updatedOrder.order_number ?? '');
+  const customerEmail = String(updatedOrder.customer_email || '');
+  const customerName = String(updatedOrder.customer_name || 'Customer');
   const items = Array.isArray(result.items) ? result.items : [];
 
-  // Send transactional confirmation and owner alert upon verified payment
-  if (result.fresh && customerEmail) {
+  // Suppress ordinary confirmation notifications for unresolved, duplicate, or review-blocked payments.
+  const canNotify = result.fresh
+    && !result.requiresReview
+    && !options.suppressNotifications
+    && Boolean(customerEmail);
+
+  if (canNotify) {
     void emailService.sendOrderConfirmation(
       {
         orderNumber,
@@ -65,7 +79,7 @@ function notifyCapture(result: Record<string, unknown>) {
         orderNumber,
         customerName,
         customerEmail,
-        customerPhone: String(updatedOrder.customer_phone || customer.phone || ''),
+        customerPhone: String(updatedOrder.customer_phone || ''),
         paymentMethod: 'RAZORPAY',
         totalInPaise: Number(updatedOrder.total_amount || 0),
       },
@@ -77,6 +91,19 @@ function notifyCapture(result: Record<string, unknown>) {
   }
 
   return { updatedOrder, items };
+}
+
+function toProviderPaymentStatus(status: string): RazorpayProviderPaymentStatus {
+  if (
+    status === 'created'
+    || status === 'authorized'
+    || status === 'captured'
+    || status === 'refunded'
+    || status === 'failed'
+  ) {
+    return status;
+  }
+  return 'created';
 }
 
 const verifyPaymentSchema = z.object({
@@ -163,29 +190,90 @@ paymentRouter.post(
         amountPaise: Number(order.totalAmount || 0),
       });
 
+      // Record durable payment observation preserving actual provider values regardless of match outcome.
+      // Evidence recording alone NEVER marks an order PAID.
+      const obsOutcome = await recordPaymentObservation({
+        mode: env.RAZORPAY_MODE,
+        orderNumber,
+        providerOrderId: razorpay_order_id,
+        paymentId: evidence.id,
+        paymentOrderId: evidence.order_id,
+        amountPaise: evidence.amount,
+        currency: evidence.currency,
+        providerStatus: toProviderPaymentStatus(evidence.status),
+        captured: evidence.captured ?? evidence.status === 'captured',
+        source: 'BROWSER_VERIFICATION',
+      }).catch(() => ({
+        ok: false as const,
+        retryExhausted: false,
+        attempts: 0,
+        errorMessage: 'Observation recording failed.',
+      }));
+
       if (!evidenceCheck.valid) {
+        const isConflict = evidence.order_id !== razorpay_order_id
+          || (obsOutcome.ok && obsOutcome.result.associationState === 'CONFLICT');
         throw new BadRequestError(
           `Payment verification rejected: ${evidenceCheck.reason}`,
-          'PAYMENT_VALIDATION_FAILED',
+          isConflict ? 'CONFLICTING_IDENTITY' : 'PAYMENT_VALIDATION_FAILED',
         );
       }
 
-      // 5. Mark order as PAID in database using server-verified evidence
+      if (!obsOutcome.ok && obsOutcome.retryExhausted) {
+        throw new ServiceUnavailableError(
+          'Payment verification encountered contention; please retry.',
+          'PAYMENT_RECONCILIATION_RETRY_REQUIRED',
+        );
+      }
+
+      const journalReviewRequired = !obsOutcome.ok
+        || obsOutcome.result.reviewRequired
+        || obsOutcome.result.associationState === 'CONFLICT'
+        || obsOutcome.result.associationState === 'UNRESOLVED';
+
+      // 5. Mark order as PAID in database using server-verified evidence via ledger RPC
       const result = await recordGatewayEvidence({
-        orderNumber, providerOrderId: razorpay_order_id, paymentId: evidence.id,
-        amount: evidence.amount, eventType: 'payment.captured',
+        orderNumber,
+        providerOrderId: razorpay_order_id,
+        paymentId: evidence.id,
+        amount: evidence.amount,
+        eventType: 'payment.captured',
       });
-      const { updatedOrder, items } = notifyCapture(result);
+
+      if ('reason' in result && result.reason === 'CAPTURE_IDENTITY_UNRESOLVED') {
+        throw new BadRequestError(
+          'Payment capture identity could not be resolved and requires review.',
+          'CAPTURE_IDENTITY_UNRESOLVED',
+        );
+      }
+
+      if (!('order' in result)) {
+        throw new BadRequestError('Check current order status.', 'PAYMENT_VALIDATION_FAILED');
+      }
+
+      const requiresReview = Boolean(result.requiresReview) || journalReviewRequired;
+      const { updatedOrder, items } = notifyCapture(result, {
+        suppressNotifications: journalReviewRequired,
+      });
+
       if (updatedOrder.payment_status !== 'PAID' || updatedOrder.status === 'CANCELLED') {
         throw new BadRequestError('Check current order status.', 'PAYMENT_VALIDATION_FAILED');
       }
+
+      const outcome: RazorpayVerificationOutcome = requiresReview
+        ? (obsOutcome.ok && obsOutcome.result.associationState === 'CONFLICT'
+          ? 'CONFLICTING_IDENTITY'
+          : 'CAPTURED_UNDER_REVIEW')
+        : (result.fresh ? 'CLEAN_CAPTURED' : 'DUPLICATE_CAPTURED');
 
       return sendSuccess(res, {
         order: updatedOrder,
         items,
         paymentStatus: 'PAID',
         status: updatedOrder.status,
-      }, { message: 'Payment verified and order confirmed successfully' });
+        outcome,
+        requiresReview,
+      }, { message: requiresReview ? 'Payment captured and queued for review' : 'Payment verified and order confirmed successfully' });
     } catch (error) {
       next(error);
     }
@@ -284,8 +372,65 @@ paymentRouter.post('/webhook', noStoreCache, async (req, res, next) => {
         && item.amount === refund.amount && item.currency === 'INR' && item.status === 'processed')) {
         throw new BadRequestError('Refund could not be confirmed.', 'REFUND_VALIDATION_FAILED');
       }
-      await recordGatewayEvidence({
+      // Authoritative payment observation when order & provider identities are known
+      // from payload notes or a unique mode-scoped DB lookup by razorpay_payment_id.
+      const payment = payload.payment?.entity;
+      const noteOrderNumber = payload.payment?.entity?.id === refund.payment_id
+        ? (req.body as { payload?: { payment?: { entity?: { notes?: { internalOrderNumber?: string } } } } })
+          ?.payload?.payment?.entity?.notes?.internalOrderNumber
+        : undefined;
+      const parsedOrderNum = noteOrderNumber ? razorpayOrderNumberSchema.safeParse(noteOrderNumber) : null;
+      let refundOrderNumber: string | undefined = parsedOrderNum?.success ? parsedOrderNum.data : undefined;
+      let refundProviderOrderId: string | undefined = payment?.order_id;
+
+      if ((!refundOrderNumber || !refundProviderOrderId) && isSupabaseConfigured()) {
+        try {
+          const { data: orderRow, error: lookupError } = await getSupabaseAdminClient()
+            .from('orders')
+            .select('order_number, razorpay_order_id')
+            .eq('razorpay_payment_id', refund.payment_id)
+            .eq('razorpay_mode', env.RAZORPAY_MODE)
+            .eq('payment_method', 'RAZORPAY')
+            .maybeSingle();
+          if (!lookupError && orderRow?.order_number && orderRow?.razorpay_order_id) {
+            const checkedNum = razorpayOrderNumberSchema.safeParse(orderRow.order_number);
+            if (checkedNum.success && typeof orderRow.razorpay_order_id === 'string' && /^order_[A-Za-z0-9_]+$/.test(orderRow.razorpay_order_id)) {
+              if (!refundOrderNumber) refundOrderNumber = checkedNum.data;
+              if (!refundProviderOrderId) refundProviderOrderId = orderRow.razorpay_order_id;
+            }
+          }
+        } catch {
+          // Do not guess order identity on lookup failure; ledger RPC enforces authoritative identity under lock.
+        }
+      }
+
+      if (refundOrderNumber && refundProviderOrderId) {
+        const obs = await recordPaymentObservation({
+          mode: env.RAZORPAY_MODE,
+          orderNumber: refundOrderNumber,
+          providerOrderId: refundProviderOrderId,
+          paymentId: refund.payment_id,
+          paymentOrderId: refundProviderOrderId,
+          amountPaise: refund.amount,
+          currency: refund.currency,
+          providerStatus: 'refunded',
+          captured: false,
+          source: 'SIGNED_WEBHOOK',
+          eventId,
+        });
+        if (!obs.ok && obs.retryExhausted) {
+          throw new ServiceUnavailableError(
+            'Webhook refund observation requires redelivery.',
+            'PAYMENT_RECONCILIATION_RETRY_REQUIRED',
+          );
+        }
+      }
+      const ledgerResult = await recordGatewayEvidence({
         eventId, eventType: event, paymentId: refund.payment_id, refundId: refund.id, amount: refund.amount,
+      });
+      return sendSuccess(res, {
+        received: true,
+        duplicate: 'duplicate' in ledgerResult ? ledgerResult.duplicate : false,
       });
     } else if (['payment.captured', 'order.paid', 'payment.failed', 'payment.authorized'].includes(event)) {
       const payment = payload.payment?.entity;
@@ -293,21 +438,143 @@ paymentRouter.post('/webhook', noStoreCache, async (req, res, next) => {
         throw new BadRequestError('Missing or inconsistent payment identity.', 'PAYMENT_VALIDATION_FAILED');
       }
       let orderNumber: string | undefined;
+      let journalReviewRequired = false;
+      let journalRecorded = false;
+      let obsStatus: RazorpayProviderPaymentStatus = event === 'payment.failed'
+        ? 'failed'
+        : event === 'payment.authorized'
+          ? 'authorized'
+          : 'captured';
+      let obsCaptured = event === 'payment.captured' || event === 'order.paid';
+      let obsAmount = payment.amount;
+      let obsCurrency: string = payment.currency;
+      let obsPaymentOrderId = payment.order_id;
+
       if (event === 'payment.captured' || event === 'order.paid') {
         const evidence = await fetchRazorpayPayment(payment.id);
         orderNumber = evidence?.notes?.internalOrderNumber;
+        if (evidence && evidence.id === payment.id) {
+          const parsedOrderNum = orderNumber ? razorpayOrderNumberSchema.safeParse(orderNumber) : null;
+          if (parsedOrderNum?.success) {
+            const preObs = await recordPaymentObservation({
+              mode: env.RAZORPAY_MODE,
+              orderNumber: parsedOrderNum.data,
+              providerOrderId: payment.order_id,
+              paymentId: evidence.id,
+              paymentOrderId: evidence.order_id,
+              amountPaise: evidence.amount,
+              currency: evidence.currency,
+              providerStatus: toProviderPaymentStatus(evidence.status),
+              captured: evidence.captured ?? evidence.status === 'captured',
+              source: 'SIGNED_WEBHOOK',
+              eventId,
+            });
+            if (!preObs.ok) {
+              if (preObs.retryExhausted) {
+                throw new ServiceUnavailableError(
+                  'Webhook evidence recording requires redelivery.',
+                  'PAYMENT_RECONCILIATION_RETRY_REQUIRED',
+                );
+              }
+              journalReviewRequired = true;
+            } else {
+              journalRecorded = true;
+              if (preObs.result.reviewRequired
+                || preObs.result.associationState === 'CONFLICT'
+                || preObs.result.associationState === 'UNRESOLVED') {
+                journalReviewRequired = true;
+              }
+            }
+          }
+        }
         if (!evidence || evidence.id !== payment.id || !isCapturedPaymentForOrder(evidence, {
           providerOrderId: payment.order_id, amountPaise: payment.amount, internalOrderNumber: orderNumber ?? '',
         })) {
           throw new BadRequestError('Capture could not be confirmed.', 'PAYMENT_VALIDATION_FAILED');
         }
+        obsStatus = toProviderPaymentStatus(evidence.status);
+        obsCaptured = evidence.captured ?? evidence.status === 'captured';
+        obsAmount = evidence.amount;
+        obsCurrency = evidence.currency;
+        obsPaymentOrderId = evidence.order_id;
       }
-      // The transaction checks the stored provider binding and order total under lock.
+
+      // Record durable payment observation before ledger RPC when orderNumber is available.
+      const parsedOrderNum = orderNumber ? razorpayOrderNumberSchema.safeParse(orderNumber) : null;
+      if (parsedOrderNum?.success && (event === 'payment.failed' || event === 'payment.authorized')) {
+        const obs = await recordPaymentObservation({
+          mode: env.RAZORPAY_MODE,
+          orderNumber: parsedOrderNum.data,
+          providerOrderId: payment.order_id,
+          paymentId: payment.id,
+          paymentOrderId: obsPaymentOrderId,
+          amountPaise: obsAmount,
+          currency: obsCurrency,
+          providerStatus: obsStatus,
+          captured: obsCaptured,
+          source: 'SIGNED_WEBHOOK',
+          eventId,
+        });
+        if (!obs.ok) {
+          if (obs.retryExhausted) {
+            throw new ServiceUnavailableError(
+              'Webhook evidence recording requires redelivery.',
+              'PAYMENT_RECONCILIATION_RETRY_REQUIRED',
+            );
+          }
+          journalReviewRequired = true;
+        } else {
+          journalRecorded = true;
+          if (obs.result.reviewRequired
+            || obs.result.associationState === 'CONFLICT'
+            || obs.result.associationState === 'UNRESOLVED') {
+            journalReviewRequired = true;
+          }
+        }
+      }
+
+      // Ledger RPC checks stored provider binding, event dedup, and order total under lock.
+      // If ledger fails or exhausts retries, HTTP 503 forces Razorpay redelivery; journal RPC
+      // deduplicates cleanly on replay (idempotent partial-completion recovery).
       const result = await recordGatewayEvidence({
         eventId, eventType: event, providerOrderId: payment.order_id,
         paymentId: payment.id, amount: payment.amount, orderNumber,
       });
-      if (result.fresh) notifyCapture(result);
+
+      if ('reason' in result && result.reason === 'CAPTURE_IDENTITY_UNRESOLVED') {
+        return sendSuccess(res, {
+          received: true,
+          outcome: 'UNBOUND_CAPTURE_EXCEPTION',
+          requiresReview: true,
+        });
+      }
+
+      if ('duplicate' in result && result.duplicate && !journalRecorded && parsedOrderNum?.success) {
+        // Ledger already committed in an earlier attempt; ensure journal observation is also recorded.
+        const replayObs = await recordPaymentObservation({
+          mode: env.RAZORPAY_MODE,
+          orderNumber: parsedOrderNum.data,
+          providerOrderId: payment.order_id,
+          paymentId: payment.id,
+          paymentOrderId: obsPaymentOrderId,
+          amountPaise: obsAmount,
+          currency: obsCurrency,
+          providerStatus: obsStatus,
+          captured: obsCaptured,
+          source: 'SIGNED_WEBHOOK',
+          eventId,
+        });
+        if (!replayObs.ok && replayObs.retryExhausted) {
+          throw new ServiceUnavailableError(
+            'Webhook journal recovery requires redelivery.',
+            'PAYMENT_RECONCILIATION_RETRY_REQUIRED',
+          );
+        }
+      }
+
+      if ('order' in result && result.fresh) {
+        notifyCapture(result, { suppressNotifications: journalReviewRequired });
+      }
     } else if (event === 'refund.processed') {
       throw new BadRequestError('Missing refund.', 'VALIDATION_ERROR');
     }

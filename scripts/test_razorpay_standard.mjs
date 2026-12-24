@@ -1,11 +1,26 @@
 // Run via test_postgres_inventory_transactions.mjs --razorpay-standard.
 // HTTP to Razorpay is simulated. Express, signatures, checkout SQL and ledgers are real.
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { createHmac, randomUUID } from 'node:crypto';
+import { promisify } from 'node:util';
 import supertest from 'supertest';
 import { tsImport } from 'tsx/esm/api';
 
-export async function testStandardCheckout(sql, quote) {
+const execAsync = promisify(execFile);
+
+export async function testStandardCheckout(sql, quote, options = {}) {
+  const durable = Boolean(options.durable);
+  const rpcSql = durable && options.psql && options.port && options.user && options.db
+    ? async (statement) => {
+      const res = await execAsync(
+        options.psql,
+        ['-X', '-w', '-h', '127.0.0.1', '-p', options.port, '-U', options.user, '-v', 'ON_ERROR_STOP=1', '-v', 'VERBOSITY=verbose', '-qAt', '-d', options.db, '-c', statement],
+        { timeout: 25000 },
+      );
+      return res.stdout.trim();
+    }
+    : sql;
   const tag = randomUUID().slice(0,8).toUpperCase();
   const serial = 'RZ-' + tag;
   const coupon = 'CP' + tag;
@@ -98,24 +113,64 @@ export async function testStandardCheckout(sql, quote) {
             (select order_number,razorpay_order_id,total_amount from public.orders where status='PENDING'
              and payment_status='PENDING' and razorpay_mode='test' and created_at<now()-interval '1 hour') q`)));
         }
+        if (url.searchParams.has('razorpay_payment_id')) {
+          const payId = url.searchParams.get('razorpay_payment_id').slice(3);
+          const row = await sql(`select coalesce((select to_jsonb(q) from (select order_number,razorpay_order_id from public.orders where razorpay_payment_id=${quote(payId)} and razorpay_mode='test' and payment_method='RAZORPAY' limit 1) q),'null')`);
+          const parsedRow = JSON.parse(row);
+          if (!parsedRow) return Response.json(null);
+          return Response.json(init?.headers?.accept?.includes('vnd.pgrst.object') ? parsedRow : [parsedRow]);
+        }
         const number = url.searchParams.get('order_number').slice(3);
         const row = await sql('select to_jsonb(o) from public.orders o where order_number='+quote(number));
         return Response.json([JSON.parse(row)]);
       }
       const fn = url.pathname.split('/').pop();
-      assert.ok(['process_storefront_checkout','checkout_flag_razorpay_review','checkout_release_denied_creation','checkout_bind_razorpay','checkout_record_razorpay'].includes(fn));
-      const args = Object.entries(JSON.parse(init.body)).map(([k,v]) => {
+      const allowedRpcs = [
+        'process_storefront_checkout',
+        'checkout_flag_razorpay_review',
+        'checkout_release_denied_creation',
+        'checkout_bind_razorpay',
+        'checkout_record_razorpay',
+        ...(durable ? [
+          'razorpay_record_order_observation',
+          'razorpay_record_payment_observation',
+          'razorpay_admin_get_review_snapshot',
+        ] : []),
+      ];
+      assert.ok(allowedRpcs.includes(fn), 'Unexpected RPC: ' + fn);
+      const parsedBody = JSON.parse(init.body);
+      if (options.onRpcBefore) {
+        const injected = await options.onRpcBefore(fn, parsedBody);
+        if (injected) return injected;
+      }
+      const args = Object.entries(parsedBody).map(([k,v]) => {
         assert.match(k,/^p_[a-z_]+$/);
-        return k+' => '+(v == null ? 'null' : quote(typeof v === 'object' ? JSON.stringify(v) : v));
+        if (v == null) return k + ' => null';
+        if (k === 'p_evidence_fingerprint' || k === 'p_resolution_fingerprint' || k === 'p_clearance_fingerprint') {
+          return k + ' => ' + quote(v) + '::bytea';
+        }
+        return k+' => '+quote(typeof v === 'object' ? JSON.stringify(v) : v);
       });
-      const result = await sql('set role service_role; select public.'+fn+'('+args.join(',')+')');
+      const result = await rpcSql("set request.jwt.claim.role = 'service_role'; set role service_role; select public."+fn+'('+args.join(',')+')');
       if (fn === 'process_storefront_checkout' && deny === true) initial = JSON.parse(result);
       return Response.json(result === 't' ? true : result === 'f' ? false : JSON.parse(result));
     } catch (error) {
-      return Response.json({message:error.stderr || error.message},{status:400});
+      const rawErr = error.stderr || error.message || '';
+      if (durable && !rawErr.includes('increment_rate_limit') && !rawErr.includes('unique constraint') && !rawErr.includes('binding rejected') && !rawErr.includes('Order mismatch') && !rawErr.includes('Invalid gateway evidence')) {
+        console.error('[DURABLE_RPC_ERR]', url.pathname, rawErr.slice(0, 400));
+      }
+      const codeMatch = rawErr.match(/ERROR:\s+([0-9A-Z]{5}):/);
+      return Response.json({
+        code: codeMatch ? codeMatch[1] : undefined,
+        message: rawErr,
+      },{status:400});
     }
   };
   const {createApp} = await tsImport('../backend/src/app.ts',import.meta.url);
+  if (durable) {
+    const supabaseSvc = await tsImport('../backend/src/services/supabase.service.ts', import.meta.url);
+    supabaseSvc.resetSupabaseClientForTesting();
+  }
   const api = supertest(createApp());
   const path = '/api/v1/payments/razorpay/';
   const checkout = (key, name=serial, method='RAZORPAY') => api.post('/api/v1/orders').set('Idempotency-Key',key).send({
@@ -215,7 +270,13 @@ export async function testStandardCheckout(sql, quote) {
     .set('Authorization','Bearer '+process.env.CRON_SECRET).send({expiryHours:1});
   assert.equal(review.body.data?.inventoryReviewCount,1,JSON.stringify(review.body));
   assert.equal(review.body.data.restoredItemsCount,0);
-  assert.equal(await sql("select razorpay_review_reason from public.orders where id="+quote(order.id)),'ABANDONED');
+  if (durable) {
+    // Under the durable journal, a non-captured payment observation (authorized -> failed) opens an
+    // UNCERTAIN review case; the backend must preserve UNCERTAIN rather than downgrading to ABANDONED.
+    assert.equal(await sql("select razorpay_review_reason from public.orders where id="+quote(order.id)),'UNCERTAIN');
+  } else {
+    assert.equal(await sql("select razorpay_review_reason from public.orders where id="+quote(order.id)),'ABANDONED');
+  }
   assert.equal(await ledger(),'PENDING:0:0:1:1:1:0:0');
   evidence={...authorized,status:'captured'};
   assert.equal((await financial()).manualReconciliationRequired,true);
@@ -226,7 +287,13 @@ export async function testStandardCheckout(sql, quote) {
   assert.equal(await sql("select count(*) from public.checkout_gateway_events where event_id="+quote(tag+'capture')),'1');
   await assert.rejects(sql("set role service_role; select public.checkout_release_denied_creation('test',"+quote(order.orderNumber)+",gen_random_uuid(),right("+quote(order.orderNumber)+",40),'AUTHENTICATION_FAILED',0)"),/Cannot release/);
   assert.equal(await ledger(),'PAID:0:0:1:1:1:1:100000');
-  assert.equal((await financial()).manualReconciliationRequired,false);
+  if (durable) {
+    // F-01 & R-04: Verified capture preserves existing open review cases, active holds, and UNCERTAIN markers.
+    assert.equal((await financial()).manualReconciliationRequired,true);
+    assert.equal((await financial()).fulfillmentBlocked,true);
+  } else {
+    assert.equal((await financial()).manualReconciliationRequired,false);
+  }
   assert.equal((await financial()).netCollectedPaise,100000);
   assert.equal((await cancel()).outcome,'PAYMENT_REVIEW');
   const approved = (suffix, amount) => ({
@@ -257,5 +324,158 @@ export async function testStandardCheckout(sql, quote) {
   assert.equal((await cancel()).outcome,'CANCELLED');
   assert.equal((await cancel()).restored_items_count,0);
   assert.equal(await ledger(),'REFUNDED:1:1:1:1:2:1:100000');
-  console.log('Standard checkout integration passed with simulated gateway and local PostgreSQL.');
+  if (durable) {
+    // Verify every persisted evidence fingerprint is exactly 32 bytes.
+    const badFingerprints = await sql("select count(*) from public.razorpay_evidence_observations where octet_length(incoming_fingerprint) <> 32");
+    assert.equal(badFingerprints, '0', 'All persisted evidence fingerprints must be 32 bytes');
+    const totalObs = Number(await sql("select count(*) from public.razorpay_evidence_observations"));
+    assert.ok(totalObs >= 4, 'Expected durable order and payment observations to be persisted, got ' + totalObs);
+
+    // Verify order observation duplicate retry preserves observationState distinct from associationState.
+    const razorpaySvc = await tsImport('../backend/src/services/razorpay.service.ts', import.meta.url);
+    const dupOrderObs = await razorpaySvc.recordOrderObservation({
+      mode: 'test',
+      orderNumber: order.orderNumber,
+      providerOrderId: order.razorpay.orderId,
+      receipt: razorpaySvc.providerReceipt(order.orderNumber),
+      amountPaise: order.totalAmount,
+      currency: 'INR',
+      providerStatus: 'created',
+      source: 'CREATE_RESPONSE',
+      bindingOutcome: 'CREATED_UNBOUND',
+    });
+    assert.equal(dupOrderObs.ok, true);
+    assert.equal(dupOrderObs.result.duplicate, true);
+    assert.ok(dupOrderObs.result.observationState);
+    assert.ok(dupOrderObs.result.associationState);
+
+    // Verify 32-byte fingerprint in DB matches application SHA-256 hex digest exactly.
+    const expectedFpHex = razorpaySvc.computeOrderEvidenceFingerprintHex({
+      mode: 'test',
+      orderNumber: order.orderNumber,
+      providerOrderId: order.razorpay.orderId,
+      receipt: razorpaySvc.providerReceipt(order.orderNumber),
+      amountPaise: order.totalAmount,
+      currency: 'INR',
+      providerStatus: 'created',
+      source: 'CREATE_RESPONSE',
+      bindingOutcome: 'CREATED_UNBOUND',
+    });
+    const storedFpHex = await sql(`select encode(incoming_fingerprint,'hex') from public.razorpay_evidence_observations
+      where mode='test' and claimed_order_id=${quote(order.id)} and source='CREATE_RESPONSE' and binding_outcome='CREATED_UNBOUND' limit 1`);
+    assert.equal(storedFpHex, expectedFpHex, 'Stored bytea fingerprint must match application SHA-256 hex');
+
+    // Verify changed evidence under reused observation key is rejected as OBSERVATION_KEY_CONFLICT (never silently overwritten).
+    const reusedKey = razorpaySvc.buildOrderObservationKey({
+      mode: 'test',
+      source: 'CREATE_RESPONSE',
+      orderNumber: order.orderNumber,
+      providerOrderId: order.razorpay.orderId,
+      bindingOutcome: 'CREATED_UNBOUND',
+      providerStatus: 'created',
+    });
+    const alteredFpHex = razorpaySvc.computeOrderEvidenceFingerprintHex({
+      mode: 'test',
+      orderNumber: order.orderNumber,
+      providerOrderId: order.razorpay.orderId,
+      receipt: razorpaySvc.providerReceipt(order.orderNumber),
+      amountPaise: order.totalAmount + 1,
+      currency: 'INR',
+      providerStatus: 'created',
+      source: 'CREATE_RESPONSE',
+      bindingOutcome: 'CREATED_UNBOUND',
+    });
+    const conflictObs = await razorpaySvc.recordOrderObservation({
+      mode: 'test',
+      orderNumber: order.orderNumber,
+      providerOrderId: order.razorpay.orderId,
+      receipt: razorpaySvc.providerReceipt(order.orderNumber),
+      amountPaise: order.totalAmount + 1,
+      currency: 'INR',
+      providerStatus: 'created',
+      source: 'CREATE_RESPONSE',
+      bindingOutcome: 'CREATED_UNBOUND',
+      observationKey: reusedKey,
+      evidenceFingerprintHex: alteredFpHex,
+    });
+    assert.equal(conflictObs.ok, true);
+    assert.equal(conflictObs.result.associationState, 'CONFLICT');
+    assert.equal(conflictObs.result.reviewRequired, true);
+
+    // Verify payment observation alone NEVER marks an order PAID.
+    const unpaidSerial = 'RZ-UNPAID-' + tag;
+    await seed(unpaidSerial, 120000);
+    const unpaidRes = await checkout(randomUUID(), unpaidSerial);
+    assert.equal(unpaidRes.status, 201);
+    const unpaidOrder = unpaidRes.body.data;
+    const obsOnly = await razorpaySvc.recordPaymentObservation({
+      mode: 'test',
+      orderNumber: unpaidOrder.orderNumber,
+      providerOrderId: unpaidOrder.razorpay.orderId,
+      paymentId: 'pay_ObsOnly' + tag,
+      paymentOrderId: unpaidOrder.razorpay.orderId,
+      amountPaise: unpaidOrder.totalAmount,
+      currency: 'INR',
+      providerStatus: 'captured',
+      captured: true,
+      source: 'BROWSER_VERIFICATION',
+    });
+    assert.equal(obsOnly.ok, true);
+    assert.equal(await sql(`select payment_status from public.orders where id=${quote(unpaidOrder.id)}`), 'PENDING');
+
+    // Verify refund webhook WITHOUT payment notes uses authoritative payment-ID lookup fallback
+    // and records durable 'refunded' observation in razorpay_evidence_observations.
+    const refundObsCount = Number(await sql(`select count(*) from public.razorpay_evidence_observations
+      where mode='test' and observed_payment_id=${quote(evidence.id)} and observed_provider_status='refunded'`));
+    assert.ok(refundObsCount >= 1, 'Expected refunded observation via authoritative payment-ID lookup fallback');
+
+    // Verify uppercase STATUS_CHANGE audit insert works under committed uppercase activity_audit_logs_action_check.
+    const openCaseId = await sql(`select id from public.razorpay_review_cases where order_id=${quote(order.id)} and mode='test' and status='OPEN' limit 1`);
+    const openCaseRev = Number(await sql(`select revision from public.razorpay_review_cases where id=${quote(openCaseId)}`));
+    const resKey = 'res-pg-' + tag;
+    const resReason = 'Verified uppercase audit action in real PostgreSQL.';
+    const resEv = JSON.stringify({ orderNumber: order.orderNumber, caseId: openCaseId });
+    const resFp = await sql(`select '\\x' || encode(sha256(convert_to(${quote(resKey)},'UTF8')),'hex')`);
+    const resolvedJson = JSON.parse(await rpcSql(`set request.jwt.claim.role='service_role'; set role service_role;
+      select public.razorpay_resolve_review_case(${quote(openCaseId)}::uuid,${quote(owner)}::uuid,${quote(resKey)},'ACKNOWLEDGE',${quote(resReason)},${quote(resEv)}::jsonb,${quote(resFp)}::bytea,${openCaseRev})`));
+    assert.equal(resolvedJson.resolved, true);
+    assert.equal(resolvedJson.status, 'RESOLVED');
+    const auditAction = await sql(`select action from public.activity_audit_logs where table_name='RazorpayReview' and record_id=${quote(openCaseId)} limit 1`);
+    assert.equal(auditAction, 'STATUS_CHANGE');
+
+    // Verify stale revision rejected with REVIEW_REFRESH_REQUIRED.
+    await assert.rejects(
+      rpcSql(`set request.jwt.claim.role='service_role'; set role service_role;
+        select public.razorpay_resolve_review_case(${quote(openCaseId)}::uuid,${quote(owner)}::uuid,'stale-${tag}','REJECT','Stale decision test reason',${quote(resEv)}::jsonb,${quote(resFp)}::bytea,${openCaseRev + 99})`),
+      /conflicting resolution|REVIEW_REFRESH_REQUIRED/,
+    );
+
+    // Phase 1 Batch 2.3E: Verify service_role has NO direct SELECT on durable journal tables,
+    // while razorpay_admin_get_review_snapshot works strictly for service_role.
+    for (const tbl of ['razorpay_review_cases', 'razorpay_evidence_observations', 'razorpay_order_holds']) {
+      await assert.rejects(
+        rpcSql(`set role service_role; select count(*) from public.${tbl}`),
+        /permission denied/,
+      );
+    }
+    await assert.rejects(
+      rpcSql(`set request.jwt.claim.role='anon'; set role anon; select public.razorpay_admin_get_review_snapshot(${quote(order.orderNumber)})`),
+      /permission denied/,
+    );
+    await assert.rejects(
+      rpcSql(`set request.jwt.claim.role='authenticated'; set role authenticated; select public.razorpay_admin_get_review_snapshot(${quote(order.orderNumber)})`),
+      /permission denied/,
+    );
+    const snapJson = JSON.parse(await rpcSql(`set request.jwt.claim.role='service_role'; set role service_role;
+      select public.razorpay_admin_get_review_snapshot(${quote(order.orderNumber)})`));
+    assert.equal(snapJson.orderNumber, order.orderNumber);
+    assert.equal(snapJson.razorpayMode, 'test');
+    assert.ok(Array.isArray(snapJson.reviewCases) && snapJson.reviewCases.length >= 1);
+    assert.ok(Array.isArray(snapJson.observations) && snapJson.observations.length >= 1);
+    assert.ok(!('guest_access_token_hash' in snapJson) && !('razorpay_creation_hash' in snapJson));
+
+    console.log('Durable Razorpay PostgreSQL integration assertions passed (observations=' + totalObs + ', refundObs=' + refundObsCount + ', auditAction=' + auditAction + ', snapshotCases=' + snapJson.reviewCases.length + ').');
+  } else {
+    console.log('Standard checkout integration passed with simulated gateway and local PostgreSQL.');
+  }
 }
