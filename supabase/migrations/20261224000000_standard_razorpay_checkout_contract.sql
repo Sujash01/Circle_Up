@@ -87,7 +87,7 @@ begin
     ('public.inventory_has_unsettled_payment(uuid,boolean)', '76c945d1105e46556bc8259d16f930e9611e503bbb6cad57bdd6804497918d19'),
     ('public.admin_cancel_order(text,text,uuid,text)', '173d0840c45414dadf157db7fdeebcb646ccb665ba666c9b95b6627770353c49'),
     ('public.admin_create_order_fulfillment(text,text,text,text,text,text,text,text,text)', '0c80b58228206d0c47dc50440e6d972b5bceddb2ef66ce1fda6e7af2d1fd7bda'),
-    ('public.admin_verify_order_payment(text,text,text,bigint,boolean,text,text,text,text,text)', 'f9086e6eb4505b0e89697645d73b3156e4c2219119b5b06cff39311043fc0ea9'),
+    ('public.admin_verify_order_payment(text,text,text,bigint,boolean,text,text,text,text,text,text)', 'f9086e6eb4505b0e89697645d73b3156e4c2219119b5b06cff39311043fc0ea9'),
     ('public.admin_get_order_financial_summary(uuid)', '5fb6a5bedce899f340735363d8b0ced5f34f4f06b8cb0424c1bde947073ff997'),
     ('public.fn_enforce_refund_transitions()', '5e22df66d7e97c05c2136f09264559c26130dad5cc8bda73cbd86544b61f1f43'),
     ('public.calculate_storefront_delivery_fee(bigint,integer)', '9a298d8b533da92a842f818699ac32a0d0064b68c5a9511ffb2fb0f6d200d66a')
@@ -335,7 +335,8 @@ declare
   marker text := $marker$    if v_status = 'CANCELLED' then
       raise exception 'A cancelled order cannot be shipped' using errcode = '23514';
     end if;
-    update public.inventory_reservations$marker$;
+    update public.inventory_reservations set status = 'CONSUMED', updated_at = now()
+    where order_id = new.order_id and status = 'HELD';$marker$;
   replacement text := $replacement$    if v_status = 'CANCELLED' then
       raise exception 'A cancelled order cannot be shipped' using errcode = '23514';
     end if;
@@ -363,11 +364,15 @@ declare
     end if;
   $replacement$;
 begin
+  -- Match the complete old update, even with a mixed LF/CRLF checkout.
+  marker := replace(marker,chr(13),'');
+  replacement := replace(replacement,chr(13),'');
   src := replace(src,chr(13),'');
   select encode(sha256(convert_to(replace(prosrc,chr(13),''),'UTF8')),'hex')
     into actual from pg_proc where oid='public.inventory_guard_fulfillment()'::regprocedure;
   if actual is distinct from '85126065d5337c1eb9243018518636af7b9d22ac6743ed1e44a854c97da2c857'
-    or strpos(src,marker)=0 or strpos(src,condition_marker)=0 then
+    or length(src)-length(replace(src,marker,''))<>length(marker)
+    or length(src)-length(replace(src,condition_marker,''))<>length(condition_marker) then
     raise exception 'Fulfillment trigger differs from the reviewed order-lock implementation';
   end if;
   src := replace(src,condition_marker,condition_replacement);
@@ -727,6 +732,24 @@ alter table public.checkout_gateway_events enable row level security;
 revoke all on public.checkout_gateway_events from public,anon,authenticated,service_role;
 grant select on public.checkout_gateway_events to service_role;
 
+-- Immutable, unassigned evidence. No order FK or payment acceptance.
+create table public.razorpay_capture_exceptions (
+  id uuid primary key default gen_random_uuid(),
+  mode text not null check(mode in ('test','live')),
+  provider_order_id text not null,
+  payment_id text not null,
+  event_id text,
+  event_type text not null check(event_type in ('payment.captured','order.paid')),
+  claimed_number text,
+  amount_paise bigint not null check(amount_paise>0),
+  received_at timestamptz not null default clock_timestamp(),
+  unique nulls not distinct(mode,provider_order_id,payment_id,event_id,event_type,claimed_number,amount_paise)
+);
+alter table public.razorpay_capture_exceptions enable row level security;
+revoke all on public.razorpay_capture_exceptions from public,anon,authenticated,service_role;
+grant select on public.razorpay_capture_exceptions to service_role;
+create index idx_capture_exception_payment on public.razorpay_capture_exceptions(mode,payment_id);
+
 create function public.checkout_record_razorpay(
   p_mode text, p_provider_order_id text, p_payment_id text, p_amount bigint, p_event_type text,
   p_event_id text default null, p_order_number text default null, p_refund_id text default null
@@ -752,6 +775,36 @@ begin
     or p_event_type not in ('payment.captured','order.paid','payment.failed','payment.authorized','refund.processed')
     or (p_event_id is null and (p_order_number is null or p_event_type <> 'payment.captured')) then
     raise exception 'Invalid gateway evidence';
+  end if;
+  -- Serialize conflicting payloads even when they name different orders.
+  if p_event_id is not null then
+    perform pg_advisory_xact_lock(hashtextextended(p_mode||':gateway-event:'||p_event_id,0));
+  end if;
+  if p_event_type in ('payment.captured','order.paid') then
+    perform pg_advisory_xact_lock(hashtextextended(p_mode||':provider-order:'||p_provider_order_id,0));
+    perform pg_advisory_xact_lock(hashtextextended(p_mode||':payment:'||p_payment_id,0));
+    -- Serialize unbound evidence with token-based release on the claimed order.
+    perform id from public.orders where razorpay_mode=p_mode and payment_method='RAZORPAY'
+      and (order_number=p_order_number or razorpay_order_id=p_provider_order_id
+        or razorpay_payment_id=p_payment_id) order by id for update;
+    select * into o from public.orders where razorpay_order_id=p_provider_order_id
+      and razorpay_mode=p_mode and payment_method='RAZORPAY' for update;
+    if not found or (p_order_number is not null and o.order_number<>p_order_number)
+      or exists(select from public.payment_records where payment_id=p_payment_id
+          and (order_id<>o.id or amount_paise<>p_amount or gateway_order_id is distinct from p_provider_order_id))
+      or exists(select from public.orders where razorpay_payment_id=p_payment_id and id<>o.id)
+      or exists(select from public.razorpay_capture_exceptions x where x.mode=p_mode
+          and (x.payment_id=p_payment_id or x.event_id=p_event_id))
+      or exists(select from public.checkout_gateway_events g where g.mode=p_mode and g.event_id=p_event_id
+          and (g.payment_id,g.provider_order_id,g.event_type,g.amount_paise)
+            is distinct from (p_payment_id,p_provider_order_id,p_event_type,p_amount)) then
+      insert into public.razorpay_capture_exceptions(mode,provider_order_id,payment_id,event_id,
+        event_type,claimed_number,amount_paise)
+      values(p_mode,p_provider_order_id,p_payment_id,p_event_id,p_event_type,p_order_number,p_amount)
+      on conflict do nothing;
+      return jsonb_build_object('fresh',false,'duplicate',not found,'requiresReview',true,
+        'reconciliationRequired',true,'reason','CAPTURE_IDENTITY_UNRESOLVED');
+    end if;
   end if;
   if p_event_id is not null then
     insert into public.checkout_gateway_events(mode,event_id,event_type,payment_id,provider_order_id,refund_id,amount_paise)
