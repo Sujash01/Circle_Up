@@ -552,6 +552,15 @@ export const adminApi = {
     }
   },
 
+  async checkRazorpayStatus(id: string) {
+    try {
+      const res = await adminClient.post<{ data: import('@circleup/shared').RazorpayStatusCheckResult }>(`/orders/${id}/razorpay-check`, {});
+      return res.data.data;
+    } catch (err) {
+      throw normalizeApiError(err);
+    }
+  },
+
   async resolveRazorpayReview(
     orderId: string,
     caseId: string,

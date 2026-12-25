@@ -415,6 +415,18 @@ export const adminOrderController = {
     }
   },
 
+  async checkRazorpayStatus(req: Request, res: Response, next: NextFunction) {
+    try {
+      const parsedRef = orderReferenceSchema.safeParse(String(req.params.id || ''));
+      if (!parsedRef.success) throw new BadRequestError('Order reference is invalid.', 'VALIDATION_ERROR');
+      const actor = req.adminUser;
+      if (!actor) throw new BadRequestError('Owner authentication is required.', 'UNAUTHORIZED');
+      return sendSuccess(res, await adminOrderService.checkRazorpayStatus(parsedRef.data, actor));
+    } catch (error) {
+      next(error);
+    }
+  },
+
   async resolveRazorpayReview(req: Request, res: Response, next: NextFunction) {
     try {
       const parsedRef = orderReferenceSchema.safeParse(String(req.params.id || ''));

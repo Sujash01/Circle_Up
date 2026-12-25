@@ -31,6 +31,8 @@ orderRouter.get('/', requireAdminAuth('orders:view'), noStoreCache, orderControl
 
 orderRouter.post('/:orderNumber/cancellation', customerOrdersRateLimiter, requireCustomerAuth, noStoreCache,
   orderController.requestCancellation);
+orderRouter.post('/:orderNumber/resume-payment', customerOrdersRateLimiter, requireCustomerAuth, noStoreCache,
+  orderController.resumePayment);
 
 // List authenticated customer's own orders
 orderRouter.get(

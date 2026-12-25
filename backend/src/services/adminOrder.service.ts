@@ -1,6 +1,6 @@
 import { env } from '../config/env.js';
 import {
-  isCapturedPaymentForOrder, providerReceipt, reconcileRazorpayOrder, recordGatewayEvidence, recordPaymentObservation,
+  bindRazorpayOrder, isCapturedPaymentForOrder, providerReceipt, reconcileRazorpayOrder, recordGatewayEvidence, recordOrderObservation, recordPaymentObservation,
 } from './razorpay.service.js';
 import { orderEvidence, orderRelations } from './orderEvidence.js';
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError, ServiceUnavailableError } from '../errors/AppError.js';
@@ -21,6 +21,7 @@ import {
   type AdminResolveRazorpayReviewInput,
   type OrderStatus,
   type RazorpayReviewSnapshot,
+  type RazorpayStatusCheckResult,
 } from '@circleup/shared';
 
 type OrderRow = Record<string, unknown>;
@@ -657,6 +658,223 @@ export const adminOrderService = {
     });
 
     return result;
+  },
+
+  async checkRazorpayStatus(orderRef: string, actor: AdminSessionData): Promise<RazorpayStatusCheckResult> {
+    if (!actor || actor.role !== 'owner') {
+      throw new ForbiddenError('Only active owners can check Razorpay provider status.', 'FORBIDDEN');
+    }
+    if (!isSupabaseConfigured()) throw unavailable('Supabase order storage is not configured.');
+    const normalized = normalizeOrderRef(orderRef);
+    const { data: order, error } = await getSupabaseAdminClient().from('orders')
+      .select('id,order_number,status,payment_method,payment_status,razorpay_mode,razorpay_order_id,razorpay_payment_id,total_amount,is_payment_unresolved,is_reservation_held')
+      .eq(normalized.startsWith('ORD-') ? 'order_number' : 'id', normalized)
+      .maybeSingle();
+    if (error) throw unavailable(`Failed to load order for Razorpay check: ${error.message}`);
+    if (!order) throw new NotFoundError(`Order ${orderRef} not found.`, 'ORDER_NOT_FOUND');
+
+    const loadSnapshotSafe = () => this.getRazorpayReviewSnapshot(order.id).catch(() => null);
+    if (order.payment_method !== 'RAZORPAY') {
+      return {
+        outcome: 'NOT_APPLICABLE',
+        lookupMode: 'NONE',
+        providerOrderId: null,
+        providerOrderStatus: null,
+        paymentCount: 0,
+        capturedPaymentId: null,
+        authorizedCount: 0,
+        failedCount: 0,
+        mismatchedCount: 0,
+        reservationRetained: Boolean(order.is_reservation_held),
+        safeToCancel: false,
+        recommendedAction: 'No Razorpay action required for this payment method.',
+        explanation: 'This order does not use Razorpay online payments.',
+        snapshot: null,
+      };
+    }
+
+    const mode = order.razorpay_mode === 'test' || order.razorpay_mode === 'live'
+      ? order.razorpay_mode
+      : env.RAZORPAY_MODE;
+    if (mode !== env.RAZORPAY_MODE) {
+      return {
+        outcome: 'PROVIDER_LOOKUP_FAILED',
+        lookupMode: order.razorpay_order_id ? 'ORDER_ID_RECONCILIATION' : 'RECEIPT_RECONCILIATION',
+        providerOrderId: order.razorpay_order_id ?? null,
+        providerOrderStatus: null,
+        paymentCount: 0,
+        capturedPaymentId: null,
+        authorizedCount: 0,
+        failedCount: 0,
+        mismatchedCount: 0,
+        reservationRetained: true,
+        safeToCancel: false,
+        recommendedAction: 'Verify server RAZORPAY_MODE matches this order before retrying reconciliation.',
+        explanation: `Order mode (${mode.toUpperCase()}) does not match server Razorpay mode (${env.RAZORPAY_MODE.toUpperCase()}). Inventory reservation retained.`,
+        snapshot: await loadSnapshotSafe(),
+      };
+    }
+
+    const lookupMode = order.razorpay_order_id ? 'ORDER_ID_RECONCILIATION' : 'RECEIPT_RECONCILIATION';
+    const recon = await reconcileRazorpayOrder(order.order_number, order.razorpay_order_id ?? undefined);
+    const baseMetrics = {
+      lookupMode,
+      providerOrderId: recon.order?.id ?? order.razorpay_order_id ?? null,
+      providerOrderStatus: recon.order?.status ?? null,
+      paymentCount: recon.payments.length,
+      capturedPaymentId: recon.capturedPayment?.id ?? null,
+      authorizedCount: recon.authorizedPayments.length,
+      failedCount: recon.failedPayments.length,
+      mismatchedCount: recon.mismatchedPayments.length,
+    } as const;
+
+    if (recon.status === 'UNCERTAIN' && !recon.order) {
+      return {
+        ...baseMetrics,
+        outcome: 'NO_PROVIDER_ORDER_FOUND',
+        reservationRetained: true,
+        safeToCancel: false,
+        recommendedAction: 'Retain inventory reservation and check Razorpay Dashboard directly by receipt before taking any cancellation action.',
+        explanation: lookupMode === 'RECEIPT_RECONCILIATION'
+          ? 'No Razorpay order was found for this receipt. An empty lookup does not prove permanent provider closure, so the inventory reservation is retained.'
+          : 'Razorpay could not return definitive status for the bound order ID. The inventory reservation is retained.',
+        snapshot: await loadSnapshotSafe(),
+      };
+    }
+
+    if (recon.order) {
+      const expectedReceipt = providerReceipt(order.order_number);
+      const consistent = recon.order.receipt === expectedReceipt
+        && (!order.razorpay_order_id || recon.order.id === order.razorpay_order_id)
+        && recon.order.amount === order.total_amount
+        && recon.order.currency === 'INR';
+
+      const providerStatus: 'created' | 'attempted' | 'paid' =
+        recon.order.status === 'paid' || recon.order.status === 'attempted'
+          ? recon.order.status
+          : 'created';
+      const orderObs = await recordOrderObservation({
+        mode,
+        orderNumber: order.order_number,
+        providerOrderId: recon.order.id,
+        receipt: recon.order.receipt,
+        amountPaise: recon.order.amount,
+        currency: recon.order.currency,
+        providerStatus,
+        source: lookupMode,
+        bindingOutcome: consistent ? 'RECONCILED' : 'BIND_AMBIGUOUS',
+      });
+
+      if (!consistent || !orderObs.ok || orderObs.result.reviewRequired
+        || ['CONFLICT', 'UNRESOLVED'].includes(orderObs.result.associationState)) {
+        return {
+          ...baseMetrics,
+          outcome: 'CONFLICT_REQUIRES_REVIEW',
+          reservationRetained: true,
+          safeToCancel: false,
+          recommendedAction: 'Open the review case below, inspect the conflicting evidence, and record an Owner decision with password reauthentication.',
+          explanation: 'Razorpay order metadata conflicts with this internal order or requires owner review. Reservation retained.',
+          snapshot: await loadSnapshotSafe(),
+        };
+      }
+
+      if (!order.razorpay_order_id && order.status === 'PENDING' && order.payment_status === 'PENDING') {
+        await bindRazorpayOrder(order.order_number, recon.order.id).catch(() => undefined);
+      }
+
+      if (recon.capturedPayments.length > 1 || recon.mismatchedPayments.length > 0) {
+        return {
+          ...baseMetrics,
+          outcome: 'CONFLICT_REQUIRES_REVIEW',
+          reservationRetained: true,
+          safeToCancel: false,
+          recommendedAction: 'Inspect multiple/mismatched payments in Razorpay Dashboard and resolve the open review case below with Owner password reauthentication.',
+          explanation: 'Multiple or mismatched payment records were found on Razorpay. Review evidence below before taking action; reservation retained.',
+          snapshot: await loadSnapshotSafe(),
+        };
+      }
+
+      const captured = recon.capturedPayment;
+      if (recon.status === 'CAPTURED_PAYMENT_EXISTS' && captured && recon.authorizedPayments.length === 0) {
+        const validCapture = isCapturedPaymentForOrder(captured, {
+          providerOrderId: recon.order.id,
+          internalOrderNumber: order.order_number,
+          amountPaise: order.total_amount,
+        });
+        const payObs = await recordPaymentObservation({
+          mode,
+          orderNumber: order.order_number,
+          providerOrderId: recon.order.id,
+          paymentOrderId: captured.order_id,
+          paymentId: captured.id,
+          amountPaise: captured.amount,
+          currency: captured.currency,
+          providerStatus: 'captured',
+          captured: true,
+          source: 'CAPTURE_RECONCILIATION',
+        });
+        if (!validCapture || !payObs.ok || payObs.result.reviewRequired
+          || ['CONFLICT', 'UNRESOLVED'].includes(payObs.result.associationState)) {
+          return {
+            ...baseMetrics,
+            outcome: 'CONFLICT_REQUIRES_REVIEW',
+            reservationRetained: true,
+            safeToCancel: false,
+            recommendedAction: 'Inspect the captured payment discrepancy in the review case below before confirming or fulfilling.',
+            explanation: 'Captured payment evidence requires manual owner review before confirmation or fulfillment. Reservation retained.',
+            snapshot: await loadSnapshotSafe(),
+          };
+        }
+        await recordGatewayEvidence({
+          orderNumber: order.order_number,
+          providerOrderId: recon.order.id,
+          paymentId: captured.id,
+          amount: captured.amount,
+          eventType: 'payment.captured',
+        });
+        return {
+          ...baseMetrics,
+          outcome: 'CAPTURE_RECORDED',
+          reservationRetained: false,
+          safeToCancel: true,
+          recommendedAction: 'Order is now verified paid. You may fulfill it, or use Cancel Order (with Owner password reauthentication) to create an atomic refund obligation.',
+          explanation: `Verified Razorpay capture ${captured.id} was recorded through the authoritative capture workflow.`,
+          snapshot: await loadSnapshotSafe(),
+        };
+      }
+
+      if (recon.authorizedPayments.length > 0) {
+        return {
+          ...baseMetrics,
+          outcome: 'AWAITING_CAPTURE',
+          reservationRetained: true,
+          safeToCancel: false,
+          recommendedAction: 'Wait for Razorpay capture webhook or re-check status later. Do not cancel or release stock while an authorization is open.',
+          explanation: 'Razorpay reports an authorized payment awaiting capture. Inventory reservation must remain held until capture or expiry is resolved.',
+          snapshot: await loadSnapshotSafe(),
+        };
+      }
+
+      return {
+        ...baseMetrics,
+        outcome: 'ORDER_STILL_PAYABLE',
+        reservationRetained: true,
+        safeToCancel: false,
+        recommendedAction: 'Retain reservation until the Razorpay order is confirmed closed in Razorpay Dashboard, or wait for the customer to complete/expire payment.',
+        explanation: `Razorpay order ${recon.order.id} is still open (status: ${recon.order.status}, failed attempts: ${recon.failedPayments.length}). Open orders with failed attempts do not prove permanent closure, so the reservation is retained.`,
+        snapshot: await loadSnapshotSafe(),
+      };
+    }
+
+    return {
+      ...baseMetrics,
+      outcome: 'PROVIDER_LOOKUP_FAILED',
+      reservationRetained: true,
+      safeToCancel: false,
+      recommendedAction: 'Retry Check Razorpay Status in a moment or inspect Razorpay Dashboard directly. Reservation remains held.',
+      explanation: 'Razorpay status lookup did not produce a conclusive result. Inventory reservation retained.',
+      snapshot: await loadSnapshotSafe(),
+    };
   },
 
   async getRazorpayReviewSnapshot(orderRef: string): Promise<RazorpayReviewSnapshot> {

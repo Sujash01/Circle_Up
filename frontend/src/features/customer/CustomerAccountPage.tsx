@@ -39,7 +39,9 @@ function OrderCancellation({ order, onChange }: { order: OrderRecord; onChange: 
   const [busy, setBusy] = useState(false);
   const info = order.cancellation;
   if (!info) return null;
-  const eligible = info.eligible && !info.shipped && !info.status && ['PENDING', 'CONFIRMED', 'PACKED'].includes(order.status);
+  const eligible = info.eligible && !info.shipped
+    && info.status !== 'REQUESTED' && info.status !== 'APPROVED'
+    && ['PENDING', 'CONFIRMED', 'PROCESSING', 'PACKED'].includes(order.status);
   if (!eligible && !info.status && !info.refundStatus) return null;
   return (
     <div className="space-y-2 text-sm text-cocoa">
@@ -154,6 +156,7 @@ export function CustomerAccountPage() {
   const [purchases, setPurchases] = useState<PurchaseRecord[]>([]);
   const [rentals] = useState<RentalRecord[]>([]);
   const [isLoadingOrders, setIsLoadingOrders] = useState(false);
+  const [resumingOrderNumber, setResumingOrderNumber] = useState<string | null>(null);
 
   useEffect(() => {
     document.title = 'My Account — CircleUp';
@@ -273,10 +276,78 @@ export function CustomerAccountPage() {
     }
   };
 
+  const handleResumePayment = async (order: OrderRecord) => {
+    if (resumingOrderNumber || order.requiresReview || !order.razorpayOrderId) return;
+    setResumingOrderNumber(order.orderNumber);
+    try {
+      const resumed = await orderService.resumeOrderPayment(order.orderNumber);
+      type RazorpayCtor = new (opts: Record<string, unknown>) => { open: () => void };
+      const win = window as Window & { Razorpay?: RazorpayCtor };
+      if (!win.Razorpay) {
+        await new Promise<void>((resolve, reject) => {
+          const script = document.createElement('script');
+          script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+          script.async = true;
+          script.onload = () => resolve();
+          script.onerror = () => {
+            script.remove();
+            reject(new Error('Could not load Razorpay Checkout.'));
+          };
+          document.head.appendChild(script);
+        });
+      }
+      const Razorpay = (window as Window & { Razorpay?: RazorpayCtor }).Razorpay;
+      if (!Razorpay) throw new Error('Razorpay Checkout is unavailable.');
+      const rzp = new Razorpay({
+        key: resumed.razorpay.keyId,
+        amount: resumed.razorpay.amount,
+        currency: resumed.razorpay.currency,
+        order_id: resumed.razorpay.orderId,
+        name: 'CircleUp',
+        description: `Order ${resumed.orderNumber}`,
+        prefill: {
+          name: order.customerName,
+          email: order.customerEmail,
+          contact: order.customerPhone,
+        },
+        handler: async (resp: { razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string }) => {
+          try {
+            await orderService.verifyRazorpayPayment({
+              orderNumber: resumed.orderNumber,
+              razorpay_order_id: resp.razorpay_order_id,
+              razorpay_payment_id: resp.razorpay_payment_id,
+              razorpay_signature: resp.razorpay_signature,
+            });
+            showNotification(`Payment verified for ${resumed.orderNumber}.`);
+            window.dispatchEvent(new Event('circleup_orders_updated'));
+          } catch (err) {
+            showNotification(err instanceof Error ? err.message : 'Payment received; verification pending.');
+            window.dispatchEvent(new Event('circleup_orders_updated'));
+          } finally {
+            setResumingOrderNumber(null);
+          }
+        },
+        modal: {
+          ondismiss: () => {
+            setResumingOrderNumber(null);
+            showNotification('Payment window closed. Your reservation remains held.');
+          },
+        },
+      });
+      rzp.open();
+    } catch (err) {
+      showNotification(err instanceof Error ? err.message : 'Unable to resume payment.');
+      setResumingOrderNumber(null);
+    }
+  };
+
   const filteredOrders = orders.filter((order) => {
     if (['CANCELLED', 'REFUNDED'].includes(order.status)) return orderFilter === 'cancelled';
     return orderFilter === (isPurchase(order) ? 'paid' : 'attempts');
   });
+  const paidOrdersCount = orders.filter((order) => !['CANCELLED', 'REFUNDED'].includes(order.status) && isPurchase(order)).length;
+  const attemptOrdersCount = orders.filter((order) => !['CANCELLED', 'REFUNDED'].includes(order.status) && !isPurchase(order)).length;
+  const cancelledOrdersCount = orders.filter((order) => ['CANCELLED', 'REFUNDED'].includes(order.status)).length;
 
   // Not signed in preview gate
   if (!currentUser) {
@@ -592,7 +663,7 @@ export function CustomerAccountPage() {
                     : 'text-cocoa/70 hover:text-cocoa'
                 }`}
               >
-                Purchases
+                My Orders ({paidOrdersCount})
               </button>
               <button
                 type="button"
@@ -603,13 +674,13 @@ export function CustomerAccountPage() {
                     : 'text-cocoa/70 hover:text-cocoa'
                 }`}
               >
-                Payment attempts
+                Payment Attempts ({attemptOrdersCount})
               </button>
               <button type="button" onClick={() => setOrderFilter('cancelled')}
                 className={orderFilter === 'cancelled'
                   ? 'rounded-full bg-primary px-3 py-1 font-semibold text-primary-foreground'
                   : 'rounded-full px-3 py-1 font-semibold text-cocoa'}>
-                Cancelled
+                Cancelled Orders ({cancelledOrdersCount})
               </button>
             </div>
           </div>
@@ -724,16 +795,31 @@ export function CustomerAccountPage() {
                     Shipping to: {ord.shippingAddress}
                   </p>
 
-                  {isPurchase(ord) && <div className="flex items-center gap-2">
+                  {isPurchase(ord) ? (
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowInvoiceModal(ord.id)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-foreground/20 hover:border-primary text-cocoa hover:text-primary transition-colors text-xs font-semibold"
+                      >
+                        <Download className="size-3" />
+                        <span>Invoice</span>
+                      </button>
+                    </div>
+                  ) : ord.paymentMethod === 'RAZORPAY' && ord.status === 'PENDING' && !ord.requiresReview && ord.razorpayOrderId ? (
                     <button
                       type="button"
-                      onClick={() => setShowInvoiceModal(ord.id)}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-foreground/20 hover:border-primary text-cocoa hover:text-primary transition-colors text-xs font-semibold"
+                      disabled={resumingOrderNumber === ord.orderNumber}
+                      onClick={() => void handleResumePayment(ord)}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-primary/40 text-primary hover:bg-primary/5 transition-colors text-xs font-semibold disabled:opacity-50"
                     >
-                      <Download className="size-3" />
-                      <span>Invoice</span>
+                      {resumingOrderNumber === ord.orderNumber ? 'Opening Razorpay…' : 'Resume Payment'}
                     </button>
-                  </div>}
+                  ) : ord.requiresReview || (ord.paymentMethod === 'RAZORPAY' && ord.status === 'PENDING' && !ord.razorpayOrderId) ? (
+                    <span className="text-[0.72rem] font-medium text-amber-800">
+                      Payment under review — if debited, do not pay again.
+                    </span>
+                  ) : null}
                 </div>
               </div>
             ))}

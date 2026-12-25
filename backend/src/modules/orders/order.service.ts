@@ -543,6 +543,55 @@ export const orderService = {
     return info.data;
   },
 
+  async resumeCustomerPayment(orderNumber: string, customerId: string) {
+    const cleanNum = orderNumber.trim().toUpperCase();
+    const { data: row, error } = await getSupabaseAdminClient()
+      .from('orders')
+      .select(orderRelations)
+      .eq('order_number', cleanNum)
+      .eq('customer_id', customerId)
+      .maybeSingle();
+    if (error) throwOrderStorageError(`Failed to load order ${cleanNum}: ${error.message}`);
+    if (!row) throw new NotFoundError('Order not found.', 'ORDER_NOT_FOUND');
+
+    const evidence = orderEvidence(row as SupabaseOrderRow);
+    const providerOrderId = typeof row.razorpay_order_id === 'string' ? row.razorpay_order_id.trim() : '';
+    const credentials = getRazorpayCredentials();
+    if (!credentials) {
+      throw new ServiceUnavailableError('Online payment is currently unavailable.', 'PAYMENT_PROVIDER_UNAVAILABLE');
+    }
+    if (
+      row.payment_method !== 'RAZORPAY'
+      || row.status !== 'PENDING'
+      || row.payment_status !== 'PENDING'
+      || row.razorpay_mode !== env.RAZORPAY_MODE
+      || !providerOrderId.startsWith('order_')
+      || row.razorpay_payment_id != null
+      || row.is_payment_unresolved === true
+      || row.is_reservation_held === true
+      || row.razorpay_review_reason != null
+      || row.reservation_held_reason != null
+      || evidence.requiresReview
+      || Number(row.total_amount || 0) <= 0
+    ) {
+      throw new ConflictError(
+        'This order cannot be resumed right now. If you were debited, do not pay again.',
+        'PAYMENT_RESUME_UNAVAILABLE',
+      );
+    }
+
+    return {
+      orderNumber: cleanNum,
+      totalAmount: Number(row.total_amount),
+      razorpay: {
+        orderId: providerOrderId,
+        keyId: credentials.keyId,
+        amount: Number(row.total_amount),
+        currency: 'INR' as const,
+      },
+    };
+  },
+
   async listCustomerOrders(customerId: string, query: { page?: unknown; limit?: unknown }) {
     const { page, limit, skip } = parsePagination(query);
     let result;

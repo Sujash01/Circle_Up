@@ -118,6 +118,7 @@ export interface OrderRecord {
   verificationOutcome?: RazorpayVerificationOutcome;
   cancellation?: CancellationInfo;
   requiresReview?: boolean;
+  razorpayOrderId?: string | null;
   guestAccessToken?: string;
   razorpay?: {
     orderId?: string;
@@ -191,6 +192,7 @@ interface BackendOrderResponse {
   courier?: string;
   cancellation?: CancellationInfo;
   requiresReview?: boolean;
+  razorpayOrderId?: string | null;
   razorpay?: {
     orderId?: string;
     keyId?: string;
@@ -376,6 +378,7 @@ export const orderService = {
         status: OrderStatus;
         outcome?: RazorpayVerificationOutcome;
         requiresReview?: boolean;
+  razorpayOrderId?: string | null;
       };
     }>(
       '/payments/razorpay/verify',
@@ -480,6 +483,24 @@ export const orderService = {
    * Retrieves orders through the authenticated Express API. Supabase remains the
    * only persistence source; the browser never queries or substitutes order rows.
    */
+  async resumeOrderPayment(orderNumber: string): Promise<{
+    orderNumber: string;
+    totalAmount: number;
+    razorpay: { orderId: string; keyId: string; amount: number; currency: 'INR' };
+  }> {
+    const res = await apiClient.post<{
+      data: {
+        orderNumber: string;
+        totalAmount: number;
+        razorpay: { orderId: string; keyId: string; amount: number; currency: 'INR' };
+      };
+    }>(`/orders/${encodeURIComponent(orderNumber)}/resume-payment`, {});
+    if (!res.data?.data?.razorpay?.orderId) {
+      throw new Error('This order cannot be resumed right now. If debited, do not pay again.');
+    }
+    return res.data.data;
+  },
+
   async getOrders(customerId?: string, _customerEmail?: string): Promise<OrderRecord[]> {
     if (!customerId) return [];
     const res = await apiClient.get<{ data: BackendOrderResponse[] }>('/orders/my-orders');
@@ -497,6 +518,7 @@ export const orderService = {
         date: formatDate(createdAt),
         cancellation: row.cancellation,
         requiresReview: row.requiresReview,
+        razorpayOrderId: row.razorpayOrderId ?? null,
         courier: row.courier || '',
         trackingNumber: row.trackingNumber || '',
         status: (row.status as OrderStatus) || 'PENDING',

@@ -104,6 +104,13 @@ adminRouter.get('/financials', requireAdminAuth('owner'), adminOrderController.l
 adminRouter.get('/orders/:id/financial-history', requireAdminAuth('owner'), adminOrderController.getFinancialHistory);
 adminRouter.get('/orders/:id/razorpay-review', requireAdminAuth('owner'), adminOrderController.getRazorpayReview);
 adminRouter.post(
+  '/orders/:id/razorpay-check',
+  requireAdminAuth('owner'),
+  verifyAdminCsrf,
+  adminOrderReauthenticationLimiter,
+  adminOrderController.checkRazorpayStatus,
+);
+adminRouter.post(
   '/orders/:id/razorpay-review/:caseId/resolve',
   requireAdminAuth('owner'),
   verifyAdminCsrf,

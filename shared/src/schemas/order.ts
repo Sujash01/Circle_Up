@@ -580,3 +580,32 @@ export const razorpayReviewSnapshotSchema = z.object({
   captureExceptions: z.array(razorpayCaptureExceptionItemSchema),
 });
 export type RazorpayReviewSnapshot = z.infer<typeof razorpayReviewSnapshotSchema>;
+
+export const razorpayStatusCheckOutcomeSchema = z.enum([
+  'CAPTURE_RECORDED',
+  'ORDER_STILL_PAYABLE',
+  'AWAITING_CAPTURE',
+  'NO_PROVIDER_ORDER_FOUND',
+  'CONFLICT_REQUIRES_REVIEW',
+  'PROVIDER_LOOKUP_FAILED',
+  'NOT_APPLICABLE',
+]);
+export type RazorpayStatusCheckOutcome = z.infer<typeof razorpayStatusCheckOutcomeSchema>;
+
+export const razorpayStatusCheckResultSchema = z.object({
+  outcome: razorpayStatusCheckOutcomeSchema,
+  lookupMode: z.enum(['ORDER_ID_RECONCILIATION', 'RECEIPT_RECONCILIATION', 'NONE']),
+  providerOrderId: z.string().nullable(),
+  providerOrderStatus: z.string().nullable(),
+  paymentCount: z.number().int().nonnegative(),
+  capturedPaymentId: z.string().nullable(),
+  authorizedCount: z.number().int().nonnegative(),
+  failedCount: z.number().int().nonnegative(),
+  mismatchedCount: z.number().int().nonnegative(),
+  reservationRetained: z.boolean(),
+  safeToCancel: z.boolean(),
+  recommendedAction: z.string(),
+  explanation: z.string(),
+  snapshot: razorpayReviewSnapshotSchema.nullable(),
+});
+export type RazorpayStatusCheckResult = z.infer<typeof razorpayStatusCheckResultSchema>;

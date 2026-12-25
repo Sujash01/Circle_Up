@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { AlertCircle, CheckCircle, Eye, RefreshCw, ShieldAlert } from 'lucide-react';
-import { formatPrice, type RazorpayReviewSnapshot } from '@circleup/shared';
+import { formatPrice, type RazorpayReviewSnapshot, type RazorpayStatusCheckResult } from '@circleup/shared';
 import { adminApi } from '../services/adminApi';
 import { useAdminToast } from '../context/AdminToastContext';
 
@@ -8,6 +8,7 @@ interface RazorpayReviewPanelProps {
   orderId: string;
   isOwner: boolean;
   onUpdated?: () => void;
+  onRequestCancel?: () => void;
 }
 
 function makeKey(prefix: string): string {
@@ -21,10 +22,13 @@ export const RazorpayReviewPanel: React.FC<RazorpayReviewPanelProps> = ({
   orderId,
   isOwner,
   onUpdated,
+  onRequestCancel,
 }) => {
   const { showToast } = useAdminToast();
   const [snapshot, setSnapshot] = useState<RazorpayReviewSnapshot | null>(null);
   const [loading, setLoading] = useState(false);
+  const [checkingStatus, setCheckingStatus] = useState(false);
+  const [statusCheckResult, setStatusCheckResult] = useState<RazorpayStatusCheckResult | null>(null);
   const [error, setError] = useState('');
   const [showEvidence, setShowEvidence] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -73,6 +77,25 @@ export const RazorpayReviewPanel: React.FC<RazorpayReviewPanelProps> = ({
       || snapshot.observations.some((o) => o.associationState === 'CONFLICT')
     ),
   );
+
+  const handleCheckRazorpayStatus = async () => {
+    if (!isOwner || !orderId || checkingStatus) return;
+    setCheckingStatus(true);
+    setError('');
+    try {
+      const result = await adminApi.checkRazorpayStatus(orderId);
+      setStatusCheckResult(result);
+      if (result.snapshot) setSnapshot(result.snapshot);
+      showToast(result.explanation, result.outcome === 'CAPTURE_RECORDED' ? 'success' : 'info');
+      onUpdated?.();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to query Razorpay status.';
+      setError(msg);
+      showToast(msg, 'error');
+    } finally {
+      setCheckingStatus(false);
+    }
+  };
 
   const handleOpenDecision = (caseId: string, nextDecision: 'ACKNOWLEDGE' | 'REJECT') => {
     setActiveCaseId(caseId);
@@ -148,7 +171,16 @@ export const RazorpayReviewPanel: React.FC<RazorpayReviewPanelProps> = ({
             Razorpay Review & Evidence
           </h3>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void handleCheckRazorpayStatus()}
+            disabled={checkingStatus || loading}
+            className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-[0.7rem] font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
+          >
+            <RefreshCw className={`size-3.5 ${checkingStatus ? 'animate-spin' : ''}`} />
+            {checkingStatus ? 'Checking…' : 'Check Razorpay Status'}
+          </button>
           {snapshot && (
             <button
               type="button"
@@ -172,6 +204,52 @@ export const RazorpayReviewPanel: React.FC<RazorpayReviewPanelProps> = ({
       </div>
 
       {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+      {statusCheckResult && (
+        <div
+          role="status"
+          className={`rounded-lg border p-3 text-xs space-y-1.5 ${
+            statusCheckResult.outcome === 'CAPTURE_RECORDED'
+              ? 'border-emerald-300 bg-emerald-50 text-emerald-950'
+              : statusCheckResult.outcome === 'CONFLICT_REQUIRES_REVIEW' || statusCheckResult.outcome === 'PROVIDER_LOOKUP_FAILED'
+                ? 'border-red-300 bg-red-50 text-red-950'
+                : 'border-amber-300 bg-amber-50 text-amber-950'
+          }`}
+        >
+          <p className="font-semibold">
+            {statusCheckResult.outcome.replaceAll('_', ' ')} ·{' '}
+            {statusCheckResult.lookupMode === 'ORDER_ID_RECONCILIATION'
+              ? 'Order ID lookup'
+              : statusCheckResult.lookupMode === 'RECEIPT_RECONCILIATION'
+                ? 'Receipt lookup'
+                : 'No lookup'}
+          </p>
+          <p>{statusCheckResult.explanation}</p>
+          <p className="font-medium">
+            Next step: {statusCheckResult.recommendedAction}
+          </p>
+          <p className="text-[0.68rem] opacity-80">
+            Provider order: {statusCheckResult.providerOrderId || 'none'}
+            {statusCheckResult.providerOrderStatus ? ` (${statusCheckResult.providerOrderStatus})` : ''}
+            {' · '}Payments: {statusCheckResult.paymentCount}
+            {statusCheckResult.capturedPaymentId ? ` · Capture: ${statusCheckResult.capturedPaymentId}` : ''}
+            {statusCheckResult.authorizedCount > 0 ? ` · Authorized: ${statusCheckResult.authorizedCount}` : ''}
+            {statusCheckResult.failedCount > 0 ? ` · Failed: ${statusCheckResult.failedCount}` : ''}
+            {statusCheckResult.mismatchedCount > 0 ? ` · Mismatched: ${statusCheckResult.mismatchedCount}` : ''}
+            {' · '}Reservation: {statusCheckResult.reservationRetained ? 'Retained' : 'Verified'}
+          </p>
+          {statusCheckResult.safeToCancel && onRequestCancel && (
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={onRequestCancel}
+                className="rounded-lg border border-emerald-700 bg-white px-2.5 py-1 text-[0.7rem] font-semibold text-emerald-900 hover:bg-emerald-100"
+              >
+                Cancel Order (Owner Reauth)
+              </button>
+            </div>
+          )}
+        </div>
+      )}
       {staleNotice && (
         <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-2.5 text-xs text-amber-900 flex items-center justify-between gap-2">
           <span>Evidence changed since it was loaded. Refresh before submitting another decision.</span>

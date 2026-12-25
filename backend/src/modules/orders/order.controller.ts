@@ -25,6 +25,18 @@ export const orderController = {
     } catch (error) { next(error); }
   },
 
+  async resumePayment(req: Request, res: Response, next: NextFunction) {
+    try {
+      if (!req.customer?.id) throw new UnauthorizedError('Sign in to resume payment.', 'UNAUTHORIZED');
+      const params = z.object({ orderNumber: razorpayOrderNumberSchema }).strict().safeParse(req.params);
+      if (!params.success || !z.object({}).strict().safeParse(req.query).success) {
+        throw new BadRequestError('Order number is invalid.', 'VALIDATION_ERROR');
+      }
+      const resume = await orderService.resumeCustomerPayment(params.data.orderNumber, req.customer.id);
+      return sendSuccess(res, resume);
+    } catch (error) { next(error); }
+  },
+
   async create(req: Request, res: Response, next: NextFunction) {
     try {
       // Security: derive customer identity EXCLUSIVELY from verified JWT subject;

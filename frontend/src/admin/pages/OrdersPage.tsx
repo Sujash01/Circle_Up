@@ -443,7 +443,7 @@ export default function OrdersPage() {
                   : 'bg-background text-cocoa/70 border border-border hover:text-cocoa'
               }`}
             >
-              {st === 'PENDING' ? 'Payment attempts' : st}
+              {st === 'PENDING' ? 'Payment Attempts' : st === 'CONFIRMED' ? 'Confirmed Purchases' : st}
             </button>
           ))}
         </div>
@@ -875,7 +875,11 @@ export default function OrdersPage() {
                     </div>
                   ))}
                   {financialHistory.payments.length === 0 && financialHistory.refunds.length === 0 && (
-                    <p className="text-xs text-cocoa/60">No verified payment or refund ledger entries. Historical evidence may require manual reconciliation.</p>
+                    <p className="text-xs text-cocoa/70">
+                      {selectedOrder.paymentMethod === 'RAZORPAY'
+                        ? 'No verified capture recorded yet. Use "Check Razorpay Status" in the Razorpay Review & Evidence panel below to query Razorpay via order ID or receipt correlation.'
+                        : 'No verified payment or refund ledger entries yet.'}
+                    </p>
                   )}
                 </>
               )}
@@ -885,6 +889,10 @@ export default function OrdersPage() {
               <RazorpayReviewPanel
                 orderId={selectedOrder.id}
                 isOwner={isOwner}
+                onRequestCancel={isOwner ? () => {
+                  setCancelError('');
+                  setCancelOpen(true);
+                } : undefined}
                 onUpdated={() => {
                   if (selectedOrder.id) {
                     void adminApi.getOrderFinancialHistory(selectedOrder.id)
