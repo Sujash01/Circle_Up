@@ -561,6 +561,27 @@ export const adminApi = {
     }
   },
 
+  async cancelUnboundUncertainOrder(
+    id: string,
+    payload: {
+      requestId?: string | null;
+      reason: string;
+      idempotencyKey: string;
+      dashboardVerifiedNoOrder: true;
+      password: string;
+    },
+  ) {
+    try {
+      const res = await adminClient.post<{ data: { outcome: 'CANCELLED'; duplicate: boolean; refundRequired: boolean; restoredItemsCount: number; order: Order } }>(
+        `/orders/${id}/razorpay-cancel-unbound`,
+        payload,
+      );
+      return res.data.data;
+    } catch (err) {
+      throw normalizeApiError(err);
+    }
+  },
+
   async resolveRazorpayReview(
     orderId: string,
     caseId: string,

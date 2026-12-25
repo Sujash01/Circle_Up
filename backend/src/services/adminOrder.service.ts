@@ -1,6 +1,6 @@
 import { env } from '../config/env.js';
 import {
-  bindRazorpayOrder, isCapturedPaymentForOrder, providerReceipt, reconcileRazorpayOrder, recordGatewayEvidence, recordOrderObservation, recordPaymentObservation,
+  bindRazorpayOrder, fetchRazorpayOrderByReceipt, isCapturedPaymentForOrder, providerReceipt, reconcileRazorpayOrder, recordGatewayEvidence, recordOrderObservation, recordPaymentObservation,
 } from './razorpay.service.js';
 import { orderEvidence, orderRelations } from './orderEvidence.js';
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError, ServiceUnavailableError } from '../errors/AppError.js';
@@ -658,6 +658,125 @@ export const adminOrderService = {
     });
 
     return result;
+  },
+
+  async cancelUnboundUncertainOrder(
+    orderRef: string,
+    input: {
+      requestId?: string | null;
+      reason: string;
+      idempotencyKey: string;
+      dashboardVerifiedNoOrder: boolean;
+    },
+    actor: AdminSessionData,
+    ipAddress?: string,
+  ) {
+    if (!actor || actor.role !== 'owner') {
+      throw new ForbiddenError('Only active owners can cancel unbound uncertain Razorpay orders.', 'FORBIDDEN');
+    }
+    if (!isSupabaseConfigured()) throw unavailable('Supabase order storage is not configured.');
+    if (!input.dashboardVerifiedNoOrder) {
+      throw new BadRequestError('Confirm in Razorpay Dashboard that no order or payment exists for this receipt.', 'VALIDATION_ERROR');
+    }
+    const normalized = normalizeOrderRef(orderRef);
+    const { data: order, error } = await getSupabaseAdminClient().from('orders')
+      .select('id,order_number,status,payment_method,payment_status,razorpay_mode,razorpay_order_id,razorpay_payment_id,razorpay_review_reason')
+      .eq(normalized.startsWith('ORD-') ? 'order_number' : 'id', normalized)
+      .maybeSingle();
+    if (error) throw unavailable(`Failed to load order: ${error.message}`);
+    if (!order) throw new NotFoundError(`Order ${orderRef} not found.`, 'ORDER_NOT_FOUND');
+
+    const mode = order.razorpay_mode === 'test' || order.razorpay_mode === 'live'
+      ? order.razorpay_mode
+      : env.RAZORPAY_MODE;
+    if (order.payment_method !== 'RAZORPAY' || mode !== env.RAZORPAY_MODE) {
+      throw new ConflictError('Order payment method or mode does not match server Razorpay configuration.', 'MODE_MISMATCH');
+    }
+    if (order.razorpay_order_id) {
+      throw new ConflictError('Bound Razorpay orders cannot use unbound cancellation.', 'ORDER_CONFLICT');
+    }
+
+    // Perform a strict, complete live receipt lookup directly so failed, timed-out,
+    // malformed, or multi-order responses THROW and can NEVER produce valid clearance evidence.
+    const receiptChecked = providerReceipt(order.order_number);
+    let existingProviderOrder: Awaited<ReturnType<typeof fetchRazorpayOrderByReceipt>>;
+    try {
+      existingProviderOrder = await fetchRazorpayOrderByReceipt(receiptChecked);
+    } catch {
+      throw new ServiceUnavailableError(
+        'Razorpay receipt lookup failed or was incomplete. No clearance evidence was recorded; reservation retained.',
+        'PAYMENT_PROVIDER_UNAVAILABLE',
+      );
+    }
+    if (existingProviderOrder) {
+      throw new ConflictError(
+        `Razorpay returned matching order ${existingProviderOrder.id} for this receipt. Cancellation aborted; run Check Razorpay Status.`,
+        'PAYMENT_ACTIVITY_REQUIRES_REVIEW',
+      );
+    }
+
+    // Record genuine, server-generated empty receipt lookup in the durable journal.
+    const { data: checkData, error: checkError } = await getSupabaseAdminClient().rpc('razorpay_record_empty_receipt_check', {
+      p_order_ref: order.id,
+      p_mode: mode,
+      p_actor_id: actor.userId,
+      p_receipt: receiptChecked,
+      p_matching_orders_count: 0,
+      p_lookup_complete: true,
+    });
+    if (checkError || !checkData || typeof (checkData as Record<string, unknown>).receiptCheckId !== 'string') {
+      const msg = String(checkError?.message || 'Unable to record receipt reconciliation check.');
+      if (checkError?.code === '42501') throw new ForbiddenError('An active Owner is required.', 'FORBIDDEN');
+      if (checkError?.code === '23514' || checkError?.code === '22023') throw new ConflictError(msg, 'ORDER_CONFLICT');
+      throw unavailable(`Failed to record empty receipt check: ${msg}`);
+    }
+    const receiptCheckId = String((checkData as Record<string, unknown>).receiptCheckId);
+
+    const attestation = {
+      classification: 'OWNER_AUTHORIZED_RISK_ACCEPTANCE',
+      receiptCheckId,
+      dashboardVerifiedNoOrder: true,
+    };
+    const fingerprintHex = createHash('sha256')
+      .update(JSON.stringify([
+        'circleup-unbound-cancel-v2',
+        order.id,
+        actor.userId,
+        input.requestId ?? null,
+        input.idempotencyKey.trim(),
+        input.reason.trim(),
+        receiptCheckId,
+      ]))
+      .digest('hex');
+
+    const { data, error: rpcError } = await getSupabaseAdminClient().rpc('razorpay_owner_cancel_unbound_uncertain_order', {
+      p_order_ref: order.id,
+      p_mode: mode,
+      p_actor_id: actor.userId,
+      p_request_id: input.requestId ?? null,
+      p_clearance_key: input.idempotencyKey.trim(),
+      p_reason: input.reason.trim(),
+      p_attestation_evidence: attestation,
+      p_clearance_fingerprint: `\\x${fingerprintHex}`,
+      p_ip_address: ipAddress || null,
+    });
+    if (rpcError) {
+      const msg = String(rpcError.message || '');
+      if (rpcError.code === '42501') throw new ForbiddenError('An active Owner is required.', 'FORBIDDEN');
+      if (rpcError.code === '22023') throw new BadRequestError(msg, 'VALIDATION_ERROR');
+      if (rpcError.code === 'P0001') throw new ConflictError(msg, 'ORDER_CONFLICT');
+      throw unavailable(`Failed to cancel unbound uncertain order: ${msg}`);
+    }
+    const result = (data || {}) as Record<string, unknown>;
+    return {
+      outcome: 'CANCELLED' as const,
+      classification: 'OWNER_AUTHORIZED_RISK_ACCEPTANCE' as const,
+      duplicate: result.duplicate === true,
+      refundRequired: false,
+      restoredItemsCount: Number(result.restored_items_count || 0),
+      receiptCheckId,
+      order: mapOrder({ ...(result.order as OrderRow), order_items: result.order_items }),
+    };
   },
 
   async checkRazorpayStatus(orderRef: string, actor: AdminSessionData): Promise<RazorpayStatusCheckResult> {

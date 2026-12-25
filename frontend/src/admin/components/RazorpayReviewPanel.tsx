@@ -7,6 +7,7 @@ import { useAdminToast } from '../context/AdminToastContext';
 interface RazorpayReviewPanelProps {
   orderId: string;
   isOwner: boolean;
+  cancellationRequestId?: string | null;
   onUpdated?: () => void;
   onRequestCancel?: () => void;
 }
@@ -21,6 +22,7 @@ function makeKey(prefix: string): string {
 export const RazorpayReviewPanel: React.FC<RazorpayReviewPanelProps> = ({
   orderId,
   isOwner,
+  cancellationRequestId,
   onUpdated,
   onRequestCancel,
 }) => {
@@ -44,6 +46,12 @@ export const RazorpayReviewPanel: React.FC<RazorpayReviewPanelProps> = ({
   const [clearReason, setClearReason] = useState('');
   const [clearPassword, setClearPassword] = useState('');
   const [clearKey, setClearKey] = useState('');
+
+  const [showUnboundCancelForm, setShowUnboundCancelForm] = useState(false);
+  const [unboundDashboardConfirmed, setUnboundDashboardConfirmed] = useState(false);
+  const [unboundReason, setUnboundReason] = useState('');
+  const [unboundPassword, setUnboundPassword] = useState('');
+  const [unboundKey, setUnboundKey] = useState('');
 
   const loadSnapshot = useCallback(async () => {
     if (!isOwner || !orderId) return;
@@ -128,6 +136,40 @@ export const RazorpayReviewPanel: React.FC<RazorpayReviewPanelProps> = ({
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to record review decision.';
       if (/refresh|revision|changed/i.test(msg)) setStaleNotice(true);
+      showToast(msg, 'error');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleSubmitUnboundCancel = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!snapshot || submitting || !unboundDashboardConfirmed) return;
+    if (unboundReason.trim().length < 10 || !unboundPassword) return;
+    setSubmitting(true);
+    try {
+      const res = await adminApi.cancelUnboundUncertainOrder(snapshot.orderId, {
+        requestId: cancellationRequestId ?? null,
+        reason: unboundReason.trim(),
+        idempotencyKey: unboundKey || makeKey('rzp-unbound-cancel'),
+        dashboardVerifiedNoOrder: true,
+        password: unboundPassword,
+      });
+      showToast(
+        res.duplicate
+          ? 'Order was already cancelled under this attestation.'
+          : `Unbound order cancelled. Restored ${res.restoredItemsCount} item(s).`,
+        'success',
+      );
+      setShowUnboundCancelForm(false);
+      setUnboundDashboardConfirmed(false);
+      setUnboundReason('');
+      setUnboundPassword('');
+      setStatusCheckResult(null);
+      await loadSnapshot();
+      onUpdated?.();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to cancel unbound uncertain order.';
       showToast(msg, 'error');
     } finally {
       setSubmitting(false);
@@ -246,6 +288,81 @@ export const RazorpayReviewPanel: React.FC<RazorpayReviewPanelProps> = ({
               >
                 Cancel Order (Owner Reauth)
               </button>
+            </div>
+          )}
+          {statusCheckResult.outcome === 'NO_PROVIDER_ORDER_FOUND'
+            && snapshot
+            && !snapshot.razorpayOrderId
+            && snapshot.gatewayReviewReason === 'UNCERTAIN'
+            && snapshot.orderStatus === 'PENDING'
+            && snapshot.paymentStatus === 'PENDING' && (
+            <div className="pt-2 border-t border-amber-300 space-y-2">
+              <p className="text-[0.7rem] text-amber-950">
+                <strong>Classification: OWNER_AUTHORIZED_RISK_ACCEPTANCE</strong> (not definitive gateway closure).
+                Razorpay has no order-close API — a 30-minute cooldown and empty receipt lookup do not guarantee
+                permanent non-payment. Residual risk: if a late payment capture arrives later, it will remain on
+                the cancelled order as an actionable financial review (<code>LATE_CAPTURE_ON_TERMINAL_ORDER</code>).
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowUnboundCancelForm((prev) => !prev);
+                  setUnboundKey(makeKey('rzp-unbound-cancel'));
+                }}
+                className="rounded-lg border border-red-400 bg-white px-2.5 py-1 text-[0.7rem] font-semibold text-red-800 hover:bg-red-50"
+              >
+                Owner-Authorized Risk-Acceptance Cancel
+              </button>
+              {showUnboundCancelForm && (
+                <form onSubmit={handleSubmitUnboundCancel} className="space-y-2 pt-1">
+                  <p className="text-[0.68rem] font-semibold text-red-900">
+                    OWNER_AUTHORIZED_RISK_ACCEPTANCE — Acknowledge residual late-payment risk before approving.
+                  </p>
+                  <label className="flex items-start gap-2 text-[0.7rem] text-red-950">
+                    <input
+                      type="checkbox"
+                      checked={unboundDashboardConfirmed}
+                      onChange={(e) => setUnboundDashboardConfirmed(e.target.checked)}
+                      className="mt-0.5 accent-red-700"
+                    />
+                    <span>I verified in Razorpay Dashboard that no order or payment exists for this receipt, and I accept the residual risk of a late capture requiring manual refund/reconciliation.</span>
+                  </label>
+                  <textarea
+                    required
+                    minLength={10}
+                    maxLength={1000}
+                    rows={2}
+                    value={unboundReason}
+                    onChange={(e) => setUnboundReason(e.target.value)}
+                    placeholder="Record justification & Dashboard check notes (min 10 characters)…"
+                    className="w-full rounded-lg border border-border bg-white px-2.5 py-1.5 text-xs text-cocoa"
+                  />
+                  <input
+                    required
+                    type="password"
+                    value={unboundPassword}
+                    onChange={(e) => setUnboundPassword(e.target.value)}
+                    placeholder="Confirm owner password"
+                    className="w-full rounded-lg border border-border bg-white px-2.5 py-1.5 text-xs text-cocoa"
+                  />
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="submit"
+                      disabled={submitting || !unboundDashboardConfirmed || unboundReason.trim().length < 10 || !unboundPassword}
+                      className="rounded-lg bg-red-700 px-3 py-1 text-xs font-semibold text-white disabled:opacity-50"
+                    >
+                      {submitting ? 'Cancelling…' : 'Confirm Attested Cancellation'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowUnboundCancelForm(false)}
+                      className="rounded-lg border border-border bg-white px-3 py-1 text-xs text-cocoa"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              )}
             </div>
           )}
         </div>

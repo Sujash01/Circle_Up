@@ -427,6 +427,40 @@ export const adminOrderController = {
     }
   },
 
+  async cancelUnboundUncertainOrder(req: Request, res: Response, next: NextFunction) {
+    try {
+      const parsedRef = orderReferenceSchema.safeParse(String(req.params.id || ''));
+      const parsedBody = z.object({
+        requestId: z.string().uuid().nullable().optional(),
+        reason: z.string().trim().min(10).max(1000),
+        idempotencyKey: z.string().trim().min(1).max(200),
+        dashboardVerifiedNoOrder: z.literal(true),
+        password: z.string().min(1),
+      }).strict().safeParse(req.body);
+      if (!parsedRef.success) throw new BadRequestError('Order reference is invalid.', 'VALIDATION_ERROR');
+      if (!parsedBody.success) {
+        throw new BadRequestError(parsedBody.error.issues[0]?.message || 'Unbound cancellation request is invalid.', 'VALIDATION_ERROR');
+      }
+      const actor = req.adminUser;
+      if (!actor) throw new BadRequestError('Owner authentication is required.', 'UNAUTHORIZED');
+      await adminAuthService.reauthenticateOwner(actor, parsedBody.data.password);
+      const result = await adminOrderService.cancelUnboundUncertainOrder(
+        parsedRef.data,
+        {
+          requestId: parsedBody.data.requestId ?? null,
+          reason: parsedBody.data.reason,
+          idempotencyKey: parsedBody.data.idempotencyKey,
+          dashboardVerifiedNoOrder: true,
+        },
+        actor,
+        req.ip,
+      );
+      return sendSuccess(res, result, { message: 'Unbound uncertain order cancelled and reservation released.' });
+    } catch (error) {
+      next(error);
+    }
+  },
+
   async resolveRazorpayReview(req: Request, res: Response, next: NextFunction) {
     try {
       const parsedRef = orderReferenceSchema.safeParse(String(req.params.id || ''));

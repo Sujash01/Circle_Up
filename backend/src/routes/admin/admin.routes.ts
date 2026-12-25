@@ -111,6 +111,13 @@ adminRouter.post(
   adminOrderController.checkRazorpayStatus,
 );
 adminRouter.post(
+  '/orders/:id/razorpay-cancel-unbound',
+  requireAdminAuth('owner'),
+  verifyAdminCsrf,
+  adminOrderReauthenticationLimiter,
+  adminOrderController.cancelUnboundUncertainOrder,
+);
+adminRouter.post(
   '/orders/:id/razorpay-review/:caseId/resolve',
   requireAdminAuth('owner'),
   verifyAdminCsrf,

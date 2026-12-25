@@ -334,4 +334,107 @@ describe('Customer visibility, safe payment resume & Owner reconciliation next s
     expect(gatewayMissing.createOrder).not.toHaveBeenCalled();
     expect(gatewayMissing.fetchPaymentRefunds).not.toHaveBeenCalled();
   });
+
+  it('cancelUnboundUncertainOrder binds receiptCheckId from server lookup, rejects failures, and aborts on concurrent order', async () => {
+    const unboundRow = {
+      id: UNBOUND_ORDER_ID,
+      order_number: UNBOUND_ORDER_NUMBER,
+      status: 'PENDING',
+      payment_method: 'RAZORPAY',
+      payment_status: 'PENDING',
+      razorpay_mode: 'test',
+      razorpay_order_id: null,
+      razorpay_payment_id: null,
+      razorpay_review_reason: 'UNCERTAIN',
+    };
+    const CHECK_UUID = '77777777-7777-4777-8777-777777777777';
+    const REQ_UUID = '88888888-8888-4888-8888-888888888888';
+
+    // 1. Failed/timed-out receipt lookup MUST NOT record clearance evidence or call cancellation RPC.
+    const rpcFail = vi.fn();
+    setRazorpayGatewayClientForTesting(makeGateway({
+      fetchOrderByReceipt: vi.fn(async () => { throw new Error('timeout'); }),
+    }));
+    vi.spyOn(supabaseService, 'getSupabaseAdminClient').mockReturnValue({
+      from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: unboundRow, error: null }) }) }) }),
+      rpc: rpcFail,
+    } as never);
+    await expect(adminOrderService.cancelUnboundUncertainOrder(
+      UNBOUND_ORDER_NUMBER,
+      { requestId: REQ_UUID, reason: 'Owner checked dashboard thoroughly', idempotencyKey: 'k-timeout', dashboardVerifiedNoOrder: true },
+      ownerActor,
+    )).rejects.toMatchObject({ code: 'PAYMENT_PROVIDER_UNAVAILABLE', statusCode: 503 });
+    expect(rpcFail).not.toHaveBeenCalled();
+
+    // 2. Concurrent provider order found MUST abort cancellation without recording empty receipt check.
+    const rpcRace = vi.fn();
+    setRazorpayGatewayClientForTesting(makeGateway({
+      fetchOrderByReceipt: vi.fn(async () => ({
+        id: 'order_concurrent_race',
+        amount: 44000,
+        currency: 'INR',
+        receipt: providerReceipt(UNBOUND_ORDER_NUMBER),
+        status: 'created',
+      })),
+    }));
+    vi.spyOn(supabaseService, 'getSupabaseAdminClient').mockReturnValue({
+      from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: unboundRow, error: null }) }) }) }),
+      rpc: rpcRace,
+    } as never);
+    await expect(adminOrderService.cancelUnboundUncertainOrder(
+      UNBOUND_ORDER_NUMBER,
+      { requestId: REQ_UUID, reason: 'Owner checked dashboard thoroughly', idempotencyKey: 'k-race', dashboardVerifiedNoOrder: true },
+      ownerActor,
+    )).rejects.toMatchObject({ code: 'PAYMENT_ACTIVITY_REQUIRES_REVIEW', statusCode: 409 });
+    expect(rpcRace).not.toHaveBeenCalled();
+
+    // 3. Clean empty receipt lookup records server receiptCheckId and passes it to cancellation RPC.
+    const rpcOk = vi.fn(async (fn: string) => {
+      if (fn === 'razorpay_record_empty_receipt_check') {
+        return { data: { receiptCheckId: CHECK_UUID }, error: null };
+      }
+      if (fn === 'razorpay_owner_cancel_unbound_uncertain_order') {
+        return {
+          data: {
+            outcome: 'CANCELLED',
+            classification: 'OWNER_AUTHORIZED_RISK_ACCEPTANCE',
+            duplicate: false,
+            refund_required: false,
+            restored_items_count: 1,
+            order: { ...unboundRow, status: 'CANCELLED', total_amount: 44000, subtotal: 35000, shipping_amount: 9000, customer_name: 'Buyer', customer_email: 'b@example.invalid', customer_phone: '9000000001' },
+            order_items: [],
+          },
+          error: null,
+        };
+      }
+      return { data: null, error: null };
+    });
+    setRazorpayGatewayClientForTesting(makeGateway({ fetchOrderByReceipt: vi.fn(async () => null) }));
+    vi.spyOn(supabaseService, 'getSupabaseAdminClient').mockReturnValue({
+      from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: unboundRow, error: null }) }) }) }),
+      rpc: rpcOk,
+    } as never);
+
+    const res = await adminOrderService.cancelUnboundUncertainOrder(
+      UNBOUND_ORDER_NUMBER,
+      { requestId: REQ_UUID, reason: 'Owner verified zero orders in Dashboard', idempotencyKey: 'k-ok', dashboardVerifiedNoOrder: true },
+      ownerActor,
+    );
+    expect(res.outcome).toBe('CANCELLED');
+    expect(res.classification).toBe('OWNER_AUTHORIZED_RISK_ACCEPTANCE');
+    expect(res.receiptCheckId).toBe(CHECK_UUID);
+    expect(res.refundRequired).toBe(false);
+    expect(rpcOk).toHaveBeenNthCalledWith(1, 'razorpay_record_empty_receipt_check', expect.objectContaining({
+      p_matching_orders_count: 0,
+      p_lookup_complete: true,
+    }));
+    expect(rpcOk).toHaveBeenNthCalledWith(2, 'razorpay_owner_cancel_unbound_uncertain_order', expect.objectContaining({
+      p_request_id: REQ_UUID,
+      p_attestation_evidence: expect.objectContaining({
+        classification: 'OWNER_AUTHORIZED_RISK_ACCEPTANCE',
+        receiptCheckId: CHECK_UUID,
+        dashboardVerifiedNoOrder: true,
+      }),
+    }));
+  });
 });

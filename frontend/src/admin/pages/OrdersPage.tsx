@@ -889,6 +889,7 @@ export default function OrdersPage() {
               <RazorpayReviewPanel
                 orderId={selectedOrder.id}
                 isOwner={isOwner}
+                cancellationRequestId={selectedOrder.cancellation?.status === 'REQUESTED' ? selectedOrder.cancellation.requestId : null}
                 onRequestCancel={isOwner ? () => {
                   setCancelError('');
                   setCancelOpen(true);
