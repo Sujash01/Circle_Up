@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertCircle, CheckCircle, Eye, RefreshCw, ShieldAlert } from 'lucide-react';
-import { formatPrice, type RazorpayReviewSnapshot, type RazorpayStatusCheckResult } from '@circleup/shared';
+import { formatPrice, type Order, type RazorpayReviewSnapshot, type RazorpayStatusCheckResult } from '@circleup/shared';
 import { adminApi } from '../services/adminApi';
 import { useAdminToast } from '../context/AdminToastContext';
 
@@ -8,6 +8,9 @@ interface RazorpayReviewPanelProps {
   orderId: string;
   isOwner: boolean;
   cancellationRequestId?: string | null;
+  focusUnboundCancelToken?: number;
+  onSnapshotLoaded?: (snapshot: RazorpayReviewSnapshot | null) => void;
+  onOrderCancelled?: (order: Order) => void;
   onUpdated?: () => void;
   onRequestCancel?: () => void;
 }
@@ -23,10 +26,14 @@ export const RazorpayReviewPanel: React.FC<RazorpayReviewPanelProps> = ({
   orderId,
   isOwner,
   cancellationRequestId,
+  focusUnboundCancelToken,
+  onSnapshotLoaded,
+  onOrderCancelled,
   onUpdated,
   onRequestCancel,
 }) => {
   const { showToast } = useAdminToast();
+  const panelRef = useRef<HTMLElement>(null);
   const [snapshot, setSnapshot] = useState<RazorpayReviewSnapshot | null>(null);
   const [loading, setLoading] = useState(false);
   const [checkingStatus, setCheckingStatus] = useState(false);
@@ -35,6 +42,7 @@ export const RazorpayReviewPanel: React.FC<RazorpayReviewPanelProps> = ({
   const [showEvidence, setShowEvidence] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [staleNotice, setStaleNotice] = useState(false);
+  const [unboundFlowPrompted, setUnboundFlowPrompted] = useState(false);
 
   const [activeCaseId, setActiveCaseId] = useState<string | null>(null);
   const [decision, setDecision] = useState<'ACKNOWLEDGE' | 'REJECT'>('ACKNOWLEDGE');
@@ -60,17 +68,32 @@ export const RazorpayReviewPanel: React.FC<RazorpayReviewPanelProps> = ({
     try {
       const data = await adminApi.getRazorpayReviewSnapshot(orderId);
       setSnapshot(data);
+      onSnapshotLoaded?.(data);
       setStaleNotice(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load Razorpay review evidence.');
+      onSnapshotLoaded?.(null);
     } finally {
       setLoading(false);
     }
-  }, [isOwner, orderId]);
+  }, [isOwner, orderId, onSnapshotLoaded]);
 
   useEffect(() => {
+    setStatusCheckResult(null);
+    setShowUnboundCancelForm(false);
+    setUnboundFlowPrompted(false);
     void loadSnapshot();
   }, [loadSnapshot]);
+
+  useEffect(() => {
+    if (!focusUnboundCancelToken) return;
+    setUnboundFlowPrompted(true);
+    if (statusCheckResult?.outcome === 'NO_PROVIDER_ORDER_FOUND') {
+      setShowUnboundCancelForm(true);
+      setUnboundKey((prev) => prev || makeKey('rzp-unbound-cancel'));
+    }
+    panelRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+  }, [focusUnboundCancelToken, statusCheckResult?.outcome]);
 
   if (!isOwner) return null;
 
@@ -93,7 +116,10 @@ export const RazorpayReviewPanel: React.FC<RazorpayReviewPanelProps> = ({
     try {
       const result = await adminApi.checkRazorpayStatus(orderId);
       setStatusCheckResult(result);
-      if (result.snapshot) setSnapshot(result.snapshot);
+      if (result.snapshot) {
+        setSnapshot(result.snapshot);
+        onSnapshotLoaded?.(result.snapshot);
+      }
       showToast(result.explanation, result.outcome === 'CAPTURE_RECORDED' ? 'success' : 'info');
       onUpdated?.();
     } catch (err) {
@@ -162,10 +188,12 @@ export const RazorpayReviewPanel: React.FC<RazorpayReviewPanelProps> = ({
         'success',
       );
       setShowUnboundCancelForm(false);
+      setUnboundFlowPrompted(false);
       setUnboundDashboardConfirmed(false);
       setUnboundReason('');
       setUnboundPassword('');
       setStatusCheckResult(null);
+      if (res.order) onOrderCancelled?.(res.order);
       await loadSnapshot();
       onUpdated?.();
     } catch (err) {
@@ -205,7 +233,12 @@ export const RazorpayReviewPanel: React.FC<RazorpayReviewPanelProps> = ({
   };
 
   return (
-    <section className="rounded-xl border border-border/80 bg-background p-4 space-y-3">
+    <section
+      ref={panelRef}
+      className={`rounded-xl border bg-background p-4 space-y-3 ${
+        unboundFlowPrompted ? 'border-amber-500 ring-2 ring-amber-300/60' : 'border-border/80'
+      }`}
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1.5">
           <ShieldAlert className="size-4 text-primary" />
@@ -246,6 +279,19 @@ export const RazorpayReviewPanel: React.FC<RazorpayReviewPanelProps> = ({
       </div>
 
       {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+      {unboundFlowPrompted && statusCheckResult?.outcome !== 'NO_PROVIDER_ORDER_FOUND' && (
+        <div role="status" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950 space-y-1.5">
+          <p className="font-semibold">
+            Owner-Authorized Risk-Acceptance Cancellation Required
+          </p>
+          <p>
+            This order has no bound Razorpay order ID and an <code>UNCERTAIN</code> creation state.
+            Click <strong>Check Razorpay Status</strong> above to record a fresh server-side receipt lookup.
+            If no provider order exists, the attested cancellation form (<code>OWNER_AUTHORIZED_RISK_ACCEPTANCE</code>)
+            will unlock right here with Owner password reauthentication.
+          </p>
+        </div>
+      )}
       {statusCheckResult && (
         <div
           role="status"
@@ -311,7 +357,7 @@ export const RazorpayReviewPanel: React.FC<RazorpayReviewPanelProps> = ({
                 }}
                 className="rounded-lg border border-red-400 bg-white px-2.5 py-1 text-[0.7rem] font-semibold text-red-800 hover:bg-red-50"
               >
-                Owner-Authorized Risk-Acceptance Cancel
+                {showUnboundCancelForm ? 'Hide Risk-Acceptance Cancel Form' : 'Owner-Authorized Risk-Acceptance Cancel'}
               </button>
               {showUnboundCancelForm && (
                 <form onSubmit={handleSubmitUnboundCancel} className="space-y-2 pt-1">

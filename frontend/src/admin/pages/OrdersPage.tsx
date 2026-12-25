@@ -23,7 +23,7 @@ import { PackingSlipModal } from '../components/PackingSlipModal';
 import { RazorpayReviewPanel } from '../components/RazorpayReviewPanel';
 import { WheelSafeNumberInput } from '../components/WheelSafeNumberInput';
 import type { AdminFinancialOrder } from '../services/adminApi';
-import type { AdminCancellationInventoryReview, Order, OrderStatus } from '@circleup/shared';
+import type { AdminCancellationInventoryReview, Order, OrderStatus, RazorpayReviewSnapshot } from '@circleup/shared';
 import {
   fulfillmentSchema,
   adminCancelOrderSchema,
@@ -148,6 +148,8 @@ export default function OrdersPage() {
   const [inventoryDecision, setInventoryDecision] = useState<'RESTORE_STOCK' | 'NO_STOCK_CHANGE' | ''>('');
   const [reconcileError, setReconcileError] = useState('');
   const [reconciling, setReconciling] = useState(false);
+  const [razorpaySnapshot, setRazorpaySnapshot] = useState<RazorpayReviewSnapshot | null>(null);
+  const [focusUnboundCancelToken, setFocusUnboundCancelToken] = useState(0);
   const cancelDialog = useRef<HTMLDialogElement>(null);
   const reconcileDialog = useRef<HTMLDialogElement>(null);
 
@@ -167,6 +169,20 @@ export default function OrdersPage() {
   const requiresReturnReview = selectedOrder?.cancellation?.shipped || selectedOrder && ['SHIPPED', 'OUT_FOR_DELIVERY', 'DELIVERED', 'RETURN_REQUESTED'].includes(selectedOrder.status);
   const requestId = selectedOrder?.cancellation?.status === 'REQUESTED' ? selectedOrder.cancellation.requestId : null;
   const rejecting = Boolean(requestId && decision === 'REJECT');
+  const isUnboundUncertainRazorpay = Boolean(
+    selectedOrder?.paymentMethod === 'RAZORPAY'
+    && selectedOrder.status === 'PENDING'
+    && selectedOrder.paymentStatus === 'PENDING'
+    && !selectedOrder.razorpayOrderId
+    && !requiresReturnReview
+    && (!razorpaySnapshot || (
+      razorpaySnapshot.orderId === selectedOrder.id
+      && !razorpaySnapshot.razorpayOrderId
+      && razorpaySnapshot.gatewayReviewReason === 'UNCERTAIN'
+      && razorpaySnapshot.orderStatus === 'PENDING'
+      && razorpaySnapshot.paymentStatus === 'PENDING'
+    )),
+  );
   const confirmLabel = requiresReturnReview ? 'Confirm return review'
     : rejecting ? 'Reject cancellation' : requestId ? 'Approve cancellation' : 'Confirm cancellation';
   const hasOutstandingRefund = selectedOrder?.status === 'CANCELLED' &&
@@ -185,6 +201,8 @@ export default function OrdersPage() {
     let active = true;
     setFinancialHistory(null);
     setFinancialHistoryError('');
+    setRazorpaySnapshot(null);
+    setFocusUnboundCancelToken(0);
     if (!selectedOrder?.id) return;
     void adminApi.getOrderFinancialHistory(selectedOrder.id)
       .then((history) => {
@@ -293,6 +311,13 @@ export default function OrdersPage() {
   const handleCancel = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!selectedOrder || cancelling) return;
+    if (isUnboundUncertainRazorpay && !rejecting) {
+      cancelDialog.current?.close();
+      setCancelOpen(false);
+      setFocusUnboundCancelToken((prev) => prev + 1);
+      showToast('info', 'Run Check Razorpay Status in the Razorpay Review & Evidence panel below to use Owner-authorized risk-acceptance cancellation.');
+      return;
+    }
     const form = event.currentTarget;
     const formData = new FormData(form);
     const input = adminCancelOrderSchema.safeParse({
@@ -770,11 +795,18 @@ export default function OrdersPage() {
                   {selectedOrder.cancellation?.status === 'REJECTED' && <p>Cancellation request declined.</p>}
                   <p className="text-xs text-cocoa/70">
                     {requiresReturnReview ? 'This order requires a return review.'
+                      : isUnboundUncertainRazorpay ? 'This unbound UNCERTAIN Razorpay order uses the Owner-authorized risk-acceptance workflow below (Check Razorpay Status → Dashboard confirmation → Owner password).'
                       : 'Payment and inventory are checked before cancellation. Uncertain payments keep their reservations.'}
                   </p>
                   <div className="flex flex-wrap gap-2">
                     <button type="button" disabled={updatingStatus} onClick={() => {
-                      setDecision('APPROVE'); setCancelError(''); setCancelOpen(true);
+                      setDecision('APPROVE');
+                      setCancelError('');
+                      if (isUnboundUncertainRazorpay) {
+                        setFocusUnboundCancelToken((prev) => prev + 1);
+                        return;
+                      }
+                      setCancelOpen(true);
                     }} className="rounded-lg border border-primary px-3 py-2 text-xs font-bold text-primary">
                       {requiresReturnReview ? 'Request Return Review' : requestId ? 'Approve cancellation' : 'Cancel Order'}
                     </button>
@@ -890,7 +922,13 @@ export default function OrdersPage() {
                 orderId={selectedOrder.id}
                 isOwner={isOwner}
                 cancellationRequestId={selectedOrder.cancellation?.status === 'REQUESTED' ? selectedOrder.cancellation.requestId : null}
+                focusUnboundCancelToken={focusUnboundCancelToken}
+                onSnapshotLoaded={setRazorpaySnapshot}
+                onOrderCancelled={(updatedOrder) => {
+                  setSelectedOrder(updatedOrder);
+                }}
                 onRequestCancel={isOwner ? () => {
+                  setDecision('APPROVE');
                   setCancelError('');
                   setCancelOpen(true);
                 } : undefined}
@@ -900,6 +938,7 @@ export default function OrdersPage() {
                       .then(setFinancialHistory)
                       .catch(() => undefined);
                   }
+                  void fetchOrders();
                 }}
               />
             )}
