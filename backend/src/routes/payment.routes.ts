@@ -50,6 +50,8 @@ function notifyCapture(
 
   // Suppress ordinary confirmation notifications for unresolved, duplicate, or review-blocked payments.
   const canNotify = result.fresh
+    && updatedOrder.payment_status === 'PAID'
+    && updatedOrder.status === 'CONFIRMED'
     && !result.requiresReview
     && !options.suppressNotifications
     && Boolean(customerEmail);
@@ -256,7 +258,7 @@ paymentRouter.post(
         suppressNotifications: journalReviewRequired,
       });
 
-      if (updatedOrder.payment_status !== 'PAID' || updatedOrder.status === 'CANCELLED') {
+      if (updatedOrder.payment_status !== 'PAID' || updatedOrder.status !== 'CONFIRMED') {
         throw new BadRequestError('Check current order status.', 'PAYMENT_VALIDATION_FAILED');
       }
 

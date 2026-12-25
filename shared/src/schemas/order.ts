@@ -116,6 +116,32 @@ export const paymentStatusSchema = z.enum([
   'FAILED',
 ]);
 
+export const fulfillmentSchema = z.object({
+  carrier: z.string().trim().min(1).max(100),
+  trackingNumber: z.string().trim().min(1).max(100),
+  notes: z.string().trim().max(500).optional(),
+}).strict();
+export type FulfillmentInput = z.infer<typeof fulfillmentSchema>;
+
+export const customerCancellationSchema = z.object({
+  reason: z.string().trim().min(1, 'Enter a cancellation reason.').max(1000),
+}).strict();
+export const cancellationInfoSchema = z.object({
+  eligible: z.boolean(),
+  shipped: z.boolean(),
+  requestId: z.string().uuid().nullable(),
+  status: z.enum(['REQUESTED', 'APPROVED', 'REJECTED']).nullable(),
+  reason: z.string().nullable(),
+  refundStatus: z.enum(['PENDING', 'REVIEW', 'PARTIAL', 'SETTLED']).nullable(),
+}).strict();
+export type CancellationInfo = z.infer<typeof cancellationInfoSchema>;
+
+export const cancellationDecisionSchema = z.object({
+  requestId: z.string().uuid(),
+  decision: z.enum(['APPROVE', 'REJECT']),
+}).strict();
+export type CancellationDecision = z.infer<typeof cancellationDecisionSchema>;
+
 export const orderSchema = z.object({
   id: z.string().optional(),
   _id: z.string().optional(),
@@ -134,6 +160,10 @@ export const orderSchema = z.object({
   status: orderStatusSchema.default('PENDING'),
   paymentMethod: paymentMethodSchema.default('RAZORPAY'),
   paymentStatus: paymentStatusSchema.default('PENDING'),
+  cancellation: cancellationInfoSchema.optional(),
+  courier: z.string().optional(),
+  trackingNumber: z.string().optional(),
+  requiresReview: z.boolean().optional(),
   paymentId: z.string().optional(),
   razorpayOrderId: z.string().optional(),
   razorpayPaymentId: z.string().optional(),
@@ -151,6 +181,7 @@ export type Order = z.infer<typeof orderSchema>;
 export type IOrder = Order;
 
 export const adminCancelOrderSchema = z.object({
+  review: cancellationDecisionSchema.optional(),
   reason: z.string().trim().min(1, 'Enter a cancellation reason.').max(1000),
   password: z.string().min(1, 'Enter your administrator password.').max(256),
 }).strict();
@@ -180,6 +211,7 @@ export const adminCancellationInventoryReviewSchema = z.object({
 export type AdminCancellationInventoryReview = z.infer<typeof adminCancellationInventoryReviewSchema>;
 
 export const adminCancellationReconciliationSchema = z.object({
+  requestId: z.string().uuid().optional(),
   inventoryDecision: z.enum(['RESTORE_STOCK', 'NO_STOCK_CHANGE']),
   reason: z.string().trim().min(10, 'Enter a detailed inventory reconciliation reason.').max(1000),
   confirmed: z.literal(true),
@@ -187,7 +219,7 @@ export const adminCancellationReconciliationSchema = z.object({
 }).strict();
 export type AdminCancellationReconciliationInput = z.infer<typeof adminCancellationReconciliationSchema>;
 
-export const adminCancellationOutcomeSchema = z.enum(['CANCELLED', 'RETURN_REVIEW', 'PAYMENT_REVIEW', 'INVENTORY_REVIEW']);
+export const adminCancellationOutcomeSchema = z.enum(['CANCELLED', 'REJECTED', 'RETURN_REVIEW', 'PAYMENT_REVIEW', 'INVENTORY_REVIEW']);
 export type AdminCancellationOutcome = z.infer<typeof adminCancellationOutcomeSchema>;
 
 export const createOrderPayloadSchema = z.object({

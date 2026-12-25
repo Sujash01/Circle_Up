@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { apiClient, ApiClientError } from '../src/services/apiClient';
-import { getCheckoutErrorMessage, getCheckoutPaymentLabel, getOrderAmountLabel, getOrderDeliveryLabel, getOrderTrackingStep, orderService, ORDERS_STORAGE_KEY, type CreateOrderInput } from '../src/services/orderService';
+import { getCheckoutErrorMessage, getCheckoutPaymentLabel, getOrderAmountLabel, orderHistoryLabel, isPurchase, orderService, ORDERS_STORAGE_KEY, type CreateOrderInput } from '../src/services/orderService';
 
 const input: CreateOrderInput = {
   customer: { name: 'Test Shopper', email: 'shopper@example.com', phone: '+919876543210' },
@@ -25,44 +25,43 @@ describe('orderService checkout confirmation', () => {
   it('keeps pending Razorpay and online UPI orders out of paid and confirmed delivery states', () => {
     for (const method of ['RAZORPAY', 'ONLINE_UPI']) {
       expect(getOrderAmountLabel('PENDING', method)).toBe('Total Payable');
-      expect(getOrderDeliveryLabel('PENDING', 'PENDING', method, 'Dec 30')).toBe('Awaiting payment confirmation');
-      expect(getOrderTrackingStep('CONFIRMED', 'PENDING', method)).toBe(0);
+      expect(orderHistoryLabel({ status: 'PENDING', paymentStatus: 'PENDING' })).toBe('Payment pending');
+      expect(isPurchase({ status: 'CONFIRMED', paymentStatus: 'PENDING' })).toBe(false);
     }
   });
 
-  it('preserves COD fulfillment progress and labels payment due on delivery', () => {
+  it('keeps COD separate and labels payment due on delivery', () => {
     expect(getOrderAmountLabel('PENDING', 'CASH_ON_DELIVERY')).toBe('Due on Delivery');
-    expect(getOrderDeliveryLabel('CONFIRMED', 'PENDING', 'CASH_ON_DELIVERY', 'Dec 30'))
-      .toBe('Expected by Dec 30');
-    expect(getOrderTrackingStep('CONFIRMED', 'PENDING', 'CASH_ON_DELIVERY')).toBe(1);
-    expect(getOrderTrackingStep('SHIPPED', 'PENDING', 'CASH_ON_DELIVERY')).toBe(3);
+    expect(orderHistoryLabel({ status: 'CONFIRMED', paymentStatus: 'PENDING' })).toBe('Payment pending');
+    expect(isPurchase({ status: 'CONFIRMED', paymentStatus: 'PENDING' })).toBe(false);
+    expect(isPurchase({ status: 'SHIPPED', paymentStatus: 'PENDING' })).toBe(false);
   });
 
   it('keeps pending WhatsApp UPI in verification messaging and does not advance fulfillment', () => {
     expect(getOrderAmountLabel('PENDING', 'WHATSAPP_UPI')).toBe('Total Payable');
-    expect(getOrderDeliveryLabel('CONFIRMED', 'PENDING', 'WHATSAPP_UPI', 'Dec 30'))
-      .toBe('Awaiting payment verification');
-    expect(getOrderTrackingStep('CONFIRMED', 'PENDING', 'WHATSAPP_UPI')).toBe(0);
+    expect(orderHistoryLabel({ status: 'CONFIRMED', paymentStatus: 'PENDING' })).toBe('Payment pending');
+    expect(isPurchase({ status: 'CONFIRMED', paymentStatus: 'PENDING' })).toBe(false);
     expect(getCheckoutPaymentLabel('WHATSAPP_UPI', 'PENDING')).toContain('pending verification');
   });
 
-  it('preserves paid amount and fulfillment progress', () => {
+  it('preserves verified paid amounts', () => {
     expect(getOrderAmountLabel('PAID', 'RAZORPAY')).toBe('Total Paid');
-    expect(getOrderDeliveryLabel('CONFIRMED', 'PAID', 'RAZORPAY', 'Dec 30')).toBe('Expected by Dec 30');
-    expect(getOrderTrackingStep('CONFIRMED', 'PAID', 'RAZORPAY')).toBe(1);
+    expect(orderHistoryLabel({ status: 'CONFIRMED', paymentStatus: 'PAID' })).toBe('Payment confirmed');
+    expect(isPurchase({ status: 'CONFIRMED', paymentStatus: 'PAID' })).toBe(true);
   });
 
-  it('preserves fulfillment fallbacks for unknown or missing pending payment methods', () => {
+  it('avoids shipping predictions for unknown or missing pending payment methods', () => {
     for (const method of ['CARD', undefined]) {
-      expect(getOrderTrackingStep('SHIPPED', 'PENDING', method)).toBe(3);
-      expect(getOrderDeliveryLabel('CONFIRMED', 'PENDING', method, 'Dec 30')).toBe('Expected by Dec 30');
+      expect(getOrderAmountLabel('PENDING', method)).toBe('Total Payable');
+      expect(isPurchase({ status: 'SHIPPED', paymentStatus: 'PENDING' })).toBe(false);
+      expect(orderHistoryLabel({ status: 'CONFIRMED', paymentStatus: 'PENDING' })).toBe('Payment pending');
     }
   });
 
   it('does not treat a pending Razorpay order as an acquired purchase', () => {
     const pendingOrder = {
       id: 'ORD-PENDING-1', orderNumber: 'ORD-PENDING-1', date: 'Dec 24, 2026',
-      estimatedDelivery: '', courier: '', trackingNumber: '', status: 'PENDING', step: 0,
+      courier: '', trackingNumber: '', status: 'PENDING',
       shippingAddress: '', totalAmount: 34000, subtotal: 25000, discount: 0, shippingFee: 9000,
       items: [{ name: 'Test', size: 'M', color: '', image: '', price: 25000, qty: 1 }],
       customerEmail: '', customerName: '', paymentMethod: 'RAZORPAY', paymentStatus: 'PENDING',
@@ -82,7 +81,7 @@ describe('orderService checkout confirmation', () => {
   it('explains unavailable online payment without implying payment succeeded', () => {
     const error = new ApiClientError('Unavailable', 503, 'PAYMENT_PROVIDER_UNAVAILABLE');
     expect(getCheckoutErrorMessage(error)).toMatch(/temporarily unavailable/i);
-    expect(getCheckoutErrorMessage(error)).toMatch(/No payment was taken/i);
+    expect(getCheckoutErrorMessage(error)).toMatch(/If debited, do not pay again/i);
   });
 
   it('explains that Cash on Delivery is disallowed and requires Razorpay', () => {
@@ -211,6 +210,16 @@ describe('orderService checkout confirmation', () => {
 
     expect(order.courier).toBe('');
     expect(order.trackingNumber).toBe('');
+  });
+
+  it('submits only a reason and keeps a request distinct from cancellation and settlement', async () => {
+    const info = { requestId: '3534b775-cfa9-41f8-9e58-74d87a2e1d2b', eligible: false, shipped: false,
+      status: 'REQUESTED', reason: 'Changed plans', refundStatus: null };
+    const post = vi.spyOn(apiClient, 'post').mockResolvedValue({ data: { data: info } } as never);
+    await expect(orderService.requestCancellation('ORD-TEST-12345678', '   ')).rejects.toThrow();
+    expect(post).not.toHaveBeenCalled();
+    await expect(orderService.requestCancellation('ORD-TEST-12345678', ' Changed plans ')).resolves.toEqual(info);
+    expect(post).toHaveBeenCalledWith('/orders/ORD-TEST-12345678/cancellation', { reason: 'Changed plans' });
   });
 
   it('loads customer orders from the backend and propagates API failures without local fallback', async () => {

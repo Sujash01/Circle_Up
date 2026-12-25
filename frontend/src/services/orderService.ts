@@ -1,5 +1,9 @@
 import { apiClient, ApiClientError } from '@/services/apiClient';
 import {
+  cancellationInfoSchema,
+  customerCancellationSchema,
+  type CancellationInfo,
+  checkoutDeliverySchema,
   razorpayAvailabilitySchema,
   type OrderStatus,
   type RazorpayAvailability,
@@ -7,50 +11,23 @@ import {
 } from '@circleup/shared';
 
 export const ORDERS_STORAGE_KEY = 'circleup_customer_orders_v1';
-const ONLINE_PAYMENT_METHODS = new Set(['RAZORPAY', 'ONLINE_UPI', 'WHATSAPP_UPI']);
+type HistoryOrder = Pick<OrderRecord, 'paymentStatus' | 'status' | 'requiresReview' | 'cancellation'>;
 
-function isOnlinePaymentMethod(paymentMethod?: string): boolean {
-  return paymentMethod !== undefined && ONLINE_PAYMENT_METHODS.has(paymentMethod);
+export function isPurchase(order: HistoryOrder): boolean {
+  return order.paymentStatus === 'PAID' && !order.requiresReview
+    && ['CONFIRMED', 'PACKED', 'SHIPPED', 'IN_TRANSIT', 'OUT_FOR_DELIVERY', 'DELIVERED', 'RETURN_REQUESTED'].includes(order.status);
 }
 
-export function getOrderTrackingStep(
-  status: string,
-  paymentStatus?: 'PENDING' | 'PAID',
-  paymentMethod?: string,
-): number {
-  if (paymentStatus === 'PENDING' && isOnlinePaymentMethod(paymentMethod)) return 0;
-  switch (status) {
-    case 'PENDING':
-    case 'CONFIRMED':
-      return 1;
-    case 'PACKED':
-      return 2;
-    case 'SHIPPED':
-    case 'IN_TRANSIT':
-    case 'OUT_FOR_DELIVERY':
-      return 3;
-    case 'DELIVERED':
-      return 4;
-    default:
-      return 1;
-  }
+export function orderHistoryLabel(order: HistoryOrder): string {
+  if (order.status === 'REFUNDED' && order.cancellation?.refundStatus !== 'SETTLED') return 'Refund under review';
+  if (['CANCELLED', 'REFUNDED', 'RETURNED'].includes(order.status)) return order.status;
+  if (order.requiresReview) return 'Payment under review';
+  return isPurchase(order) ? 'Payment confirmed' : 'Payment pending';
 }
 
 export function getOrderAmountLabel(paymentStatus: 'PENDING' | 'PAID', paymentMethod?: string): string {
   if (paymentStatus === 'PAID') return 'Total Paid';
   return paymentMethod === 'CASH_ON_DELIVERY' ? 'Due on Delivery' : 'Total Payable';
-}
-
-export function getOrderDeliveryLabel(
-  status: string,
-  paymentStatus: 'PENDING' | 'PAID',
-  paymentMethod: string | undefined,
-  estimatedDelivery: string,
-): string {
-  if (paymentStatus === 'PENDING' && isOnlinePaymentMethod(paymentMethod)) {
-    return paymentMethod === 'WHATSAPP_UPI' ? 'Awaiting payment verification' : 'Awaiting payment confirmation';
-  }
-  return status === 'DELIVERED' ? 'Delivered safely' : `Expected by ${estimatedDelivery}`;
 }
 
 export function getCheckoutPaymentLabel(
@@ -83,7 +60,7 @@ export function getCheckoutErrorMessage(error: unknown): string {
       case 'PAYMENT_METHOD_DISALLOWED':
         return 'Cash on Delivery is no longer available. Please complete checkout securely with Razorpay.';
       case 'PAYMENT_PROVIDER_UNAVAILABLE':
-        return 'Razorpay online payment is temporarily unavailable. No payment was taken. Please try again in a few moments.';
+        return 'Razorpay online payment is temporarily unavailable. If debited, do not pay again.';
       case 'PAYMENT_METHOD_UNAVAILABLE':
         return 'The selected payment method is unavailable. Please try again with Razorpay.';
       case 'PAYMENT_SIGNATURE_INVALID':
@@ -123,11 +100,9 @@ export interface OrderRecord {
   id: string;
   orderNumber: string;
   date: string;
-  estimatedDelivery: string;
   courier: string;
   trackingNumber: string;
   status: OrderStatus | 'IN_TRANSIT';
-  step: number;
   shippingAddress: string;
   totalAmount: number; // in paise
   subtotal: number;
@@ -141,6 +116,7 @@ export interface OrderRecord {
   paymentMethod: string;
   paymentStatus: 'PENDING' | 'PAID';
   verificationOutcome?: RazorpayVerificationOutcome;
+  cancellation?: CancellationInfo;
   requiresReview?: boolean;
   guestAccessToken?: string;
   razorpay?: {
@@ -213,6 +189,8 @@ interface BackendOrderResponse {
   paymentStatus?: 'PENDING' | 'PAID';
   trackingNumber?: string;
   courier?: string;
+  cancellation?: CancellationInfo;
+  requiresReview?: boolean;
   razorpay?: {
     orderId?: string;
     keyId?: string;
@@ -230,7 +208,44 @@ function formatDate(date: Date): string {
   });
 }
 
+const storageKey = 'circleup_checkout_idempotency_v1';
+
+// Session data can recover a checkout reference, but never proves a payment.
+export function pendingCheckout(customerId: string | undefined, items: CreateOrderInput['items']) {
+  try {
+    const attempt = JSON.parse(sessionStorage.getItem(storageKey) || 'null');
+    if (!attempt?.orderNumber || typeof attempt.orderNumber !== 'string' || !/^ORD-[A-Z0-9-]+$/.test(attempt.orderNumber)) return;
+    const payload = JSON.parse(attempt.fingerprint);
+    if (payload.customerId !== customerId || payload.paymentMethod !== 'RAZORPAY'
+      || JSON.stringify(payload.items) !== JSON.stringify(items.map(({ serialNumber, variantId, quantity, size }) =>
+        ({ serialNumber, variantId, quantity, size })))) return;
+    const delivery = checkoutDeliverySchema.parse({ customer: payload.customer, shippingAddress: payload.shippingAddress });
+    return {
+      orderNumber: String(attempt.orderNumber),
+      guestAccessToken: typeof attempt.guestAccessToken === 'string' ? attempt.guestAccessToken : undefined,
+      notes: String(payload.notes ?? ''),
+      ...delivery,
+    };
+  } catch {
+    return;
+  }
+}
+
+export function forgetCheckout(orderNumber: string) {
+  if (JSON.parse(sessionStorage.getItem(storageKey) || 'null')?.orderNumber === orderNumber) {
+    sessionStorage.removeItem(storageKey);
+  }
+}
+
 export const orderService = {
+  async requestCancellation(orderNumber: string, reason: string): Promise<CancellationInfo> {
+    const payload = customerCancellationSchema.parse({ reason });
+    const result = await apiClient.post<{ data: unknown }>(
+      '/orders/' + encodeURIComponent(orderNumber) + '/cancellation', payload,
+    );
+    return cancellationInfoSchema.parse(result.data.data);
+  },
+
   async getRazorpayAvailability(signal?: AbortSignal): Promise<RazorpayAvailability> {
     const response = await apiClient.get<{ data: RazorpayAvailability }>('/payments/razorpay/availability', { signal });
     return razorpayAvailabilitySchema.parse(response.data.data);
@@ -258,7 +273,6 @@ export const orderService = {
     };
 
     const fingerprint = JSON.stringify(payload);
-    const storageKey = 'circleup_checkout_idempotency_v1';
     let attempt: { fingerprint: string; key: string } | undefined;
     try { attempt = JSON.parse(sessionStorage.getItem(storageKey) || 'null') as typeof attempt; } catch { attempt = undefined; }
     if (!attempt || attempt.fingerprint !== fingerprint) {
@@ -294,7 +308,7 @@ export const orderService = {
 
     const guestAccessToken = serverOrder?.guestAccessToken;
     if (serverOrder.razorpay) {
-      sessionStorage.setItem(storageKey, JSON.stringify({ ...attempt, orderNumber: serverOrder.orderNumber }));
+      sessionStorage.setItem(storageKey, JSON.stringify({ ...attempt, orderNumber: serverOrder.orderNumber, guestAccessToken }));
     } else {
       sessionStorage.removeItem(storageKey);
     }
@@ -303,11 +317,9 @@ export const orderService = {
       id: serverOrder.orderNumber,
       orderNumber: serverOrder.orderNumber,
       date: formatDate(now),
-      estimatedDelivery: '',
       courier: '',
       trackingNumber: '',
-      status: (serverOrder.status as OrderStatus) || 'CONFIRMED',
-      step: getOrderTrackingStep(serverOrder.status || 'CONFIRMED', serverOrder.paymentStatus === 'PAID' ? 'PAID' : 'PENDING', serverOrder.paymentMethod),
+      status: (serverOrder.status as OrderStatus) || 'PENDING',
       shippingAddress: fullAddress,
       totalAmount: serverOrder.totalAmount,
       subtotal: serverOrder.subtotal,
@@ -387,10 +399,10 @@ export const orderService = {
       || data.outcome === 'CONFLICTING_IDENTITY'
       || data.outcome === 'UNBOUND_CAPTURE_EXCEPTION',
     );
-    const storageKey = 'circleup_checkout_idempotency_v1';
-    if (!requiresReview && JSON.parse(sessionStorage.getItem(storageKey) || 'null')?.orderNumber === input.orderNumber) {
-      sessionStorage.removeItem(storageKey);
+    if (!requiresReview && (data.order.status !== 'CONFIRMED' || (data.order.payment_status ?? data.order.paymentStatus) !== 'PAID')) {
+      throw new Error('Payment confirmation is still pending. If debited, do not pay again.');
     }
+    if (!requiresReview) forgetCheckout(input.orderNumber);
     const rawOrder = data.order;
     const now = new Date();
     const customer = (rawOrder.customer || {}) as { name?: string; email?: string; phone?: string };
@@ -399,11 +411,9 @@ export const orderService = {
       id: String(rawOrder.orderNumber || rawOrder.order_number || input.orderNumber),
       orderNumber: String(rawOrder.orderNumber || rawOrder.order_number || input.orderNumber),
       date: formatDate(rawOrder.createdAt ? new Date(rawOrder.createdAt) : now),
-      estimatedDelivery: '',
       courier: '',
       trackingNumber: '',
-      status: (rawOrder.status as OrderStatus) || 'CONFIRMED',
-      step: getOrderTrackingStep(rawOrder.status || 'CONFIRMED', rawOrder.paymentStatus === 'PAID' ? 'PAID' : 'PENDING', rawOrder.paymentMethod),
+      status: (rawOrder.status as OrderStatus) || 'PENDING',
       shippingAddress: typeof rawOrder.shippingAddress === 'string'
         ? rawOrder.shippingAddress
         : typeof rawOrder.shipping_address === 'object' && rawOrder.shipping_address
@@ -485,11 +495,11 @@ export const orderService = {
         id: row.orderNumber || '',
         orderNumber: row.orderNumber || '',
         date: formatDate(createdAt),
-        estimatedDelivery: formatDate(new Date(createdAt.getTime() + 4 * 24 * 60 * 60 * 1000)),
+        cancellation: row.cancellation,
+        requiresReview: row.requiresReview,
         courier: row.courier || '',
         trackingNumber: row.trackingNumber || '',
-        status: (row.status as OrderStatus) || 'CONFIRMED',
-        step: getOrderTrackingStep(row.status || 'CONFIRMED', row.paymentStatus === 'PAID' ? 'PAID' : 'PENDING', row.paymentMethod),
+        status: (row.status as OrderStatus) || 'PENDING',
         shippingAddress: address,
         totalAmount: Number(row.totalAmount || 0),
         subtotal: Number(row.subtotal || 0),
@@ -521,7 +531,7 @@ export const orderService = {
   getPurchases(orders: OrderRecord[]): PurchaseRecord[] {
     const list: PurchaseRecord[] = [];
     orders.forEach((ord) => {
-      if (ord.paymentStatus !== 'PAID') return;
+      if (!isPurchase(ord)) return;
       ord.items.forEach((item, idx) => {
         list.push({
           id: `pur-${ord.id}-${idx}`,
@@ -551,7 +561,6 @@ export const orderService = {
     const res = await apiClient.get<{ data: BackendOrderResponse }>(`/orders/${orderNumber}`, { headers });
     const row = res.data.data;
     const createdAt = new Date(row.createdAt || Date.now());
-    const estDate = new Date(createdAt.getTime() + 4 * 24 * 60 * 60 * 1000);
     const address = row.shippingAddress
       ? `${row.shippingAddress.addressLine || ''}, ${row.shippingAddress.city || ''}, ${row.shippingAddress.state || ''} ${row.shippingAddress.postalCode || ''}`.trim()
       : 'Delivery Address on File';
@@ -560,11 +569,11 @@ export const orderService = {
       id: row.orderNumber || '',
       orderNumber: row.orderNumber || '',
       date: formatDate(createdAt),
-      estimatedDelivery: formatDate(estDate),
+      cancellation: row.cancellation,
+      requiresReview: row.requiresReview,
       courier: row.courier || '',
       trackingNumber: row.trackingNumber || '',
-      status: (row.status as OrderStatus) || 'CONFIRMED',
-      step: getOrderTrackingStep(row.status || 'CONFIRMED', row.paymentStatus === 'PAID' ? 'PAID' : 'PENDING', row.paymentMethod),
+      status: (row.status as OrderStatus) || 'PENDING',
       shippingAddress: address,
       totalAmount: Number(row.totalAmount || 0),
       subtotal: Number(row.subtotal || 0),

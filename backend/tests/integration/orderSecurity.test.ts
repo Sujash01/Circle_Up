@@ -110,6 +110,27 @@ function createCustomerToken(
 }
 
 describe('Order & Admin Security Remediation Suite', () => {
+  it('only accepts the authenticated identity and a reason for customer cancellation', async () => {
+    const route = '/api/v1/orders/ORD-TEST-12345678/cancellation';
+    const submit = vi.spyOn(orderService, 'requestCancellation').mockResolvedValue({
+      eligible: false, shipped: false, requestId: '3534b775-cfa9-41f8-9e58-74d87a2e1d2b',
+      status: 'REQUESTED', reason: 'Changed plans', refundStatus: null,
+    });
+    try {
+      expect((await request(app).post(route).send({ reason: 'Changed plans' })).status).toBe(401);
+      for (const body of [{ reason: ' ' }, { reason: 'Cancel', customerId: customerB.id }]) {
+        const invalid = await request(app).post(route).set('Authorization', 'Bearer ' + customerA.token).send(body);
+        expect(invalid.status).toBe(400);
+      }
+      expect(submit).not.toHaveBeenCalled();
+      const response = await request(app).post(route).set('Authorization', 'Bearer ' + customerA.token)
+        .send({ reason: ' Changed plans ' });
+      expect(response.status).toBe(200);
+      expect(response.body.data.status).toBe('REQUESTED');
+      expect(submit).toHaveBeenCalledWith('ORD-TEST-12345678', customerA.id, 'Changed plans');
+    } finally { submit.mockRestore(); }
+  });
+
   const customerA = {
     id: 'cust-uuid-1111',
     email: 'alice@example.com',

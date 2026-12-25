@@ -28,6 +28,7 @@ describe('Supabase migrations & backend schema parity', () => {
       .join('\n');
     const dropPatchSql = fs.readFileSync(path.join(rootDir, 'supabase', 'patches', 'production_drop_management.sql'), 'utf8');
     const paymentSql = fs.readFileSync(path.join(rootDir, 'supabase', 'patches', 'razorpay_standard_checkout.sql'), 'utf8');
+    const shippingSql = fs.readFileSync(path.join(rootDir, 'supabase', 'patches', 'verified_orders_and_shipping.sql'), 'utf8');
     const paymentRpcs = new Set(['checkout_flag_razorpay_review', 'process_storefront_checkout', 'checkout_release_denied_creation', 'checkout_bind_razorpay', 'checkout_record_razorpay']);
     const dropPatchRpcs = new Set(['change_drop', 'drop_scheduler_available', 'read_active_drop', 'release_drop_product']);
 
@@ -43,7 +44,7 @@ describe('Supabase migrations & backend schema parity', () => {
     const missingRpcs: string[] = [];
     for (const rpcName of [...rpcNames].sort()) {
       const defPattern = new RegExp(`create\\s+(?:or\\s+replace\\s+)?function\\s+(?:public\\.)?${rpcName}\\b`, 'i');
-      const schemaSql = paymentRpcs.has(rpcName) ? paymentSql : dropPatchRpcs.has(rpcName) ? dropPatchSql : allMigrationSql;
+      const schemaSql = ['admin_save_order_fulfillment', 'customer_request_order_cancellation', 'admin_review_order_cancellation'].includes(rpcName) ? shippingSql : paymentRpcs.has(rpcName) ? paymentSql : dropPatchRpcs.has(rpcName) ? dropPatchSql : allMigrationSql;
       if (!defPattern.test(schemaSql)) {
         missingRpcs.push(rpcName);
       }

@@ -143,7 +143,8 @@ describe('P2 Hardening and Features Unit Suite', () => {
       expect(success).toBe(true);
       const sent = emailService.getSentEmails();
       expect(sent[0].to).toBe('arjun@example.com');
-      expect(sent[0].subject).toContain('Shipped');
+      expect(sent[0].subject).toContain('Shipping details');
+      expect(sent[0].text).toContain('Delhivery');
       expect(sent[0].text).toContain('DELHIVERY-987654321');
     });
 

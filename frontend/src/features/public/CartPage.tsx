@@ -1,5 +1,5 @@
 import { ArrowRight, Check, CheckCircle2, Copy, Minus, Package, Plus, Trash2, X } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 import type { RootState } from '@/app/store';
@@ -9,7 +9,7 @@ import { useStore } from '@/context/StoreContext';
 import { cn } from '@/lib/utils';
 import { cartService, getCartItemSerialNumber } from '@/services/cartService';
 import { useStorefrontSettings } from '@/services/storefrontSettingsService';
-import { getCheckoutErrorMessage, getCheckoutPaymentLabel, orderService } from '@/services/orderService';
+import { pendingCheckout, forgetCheckout, type OrderRecord, getCheckoutErrorMessage, getCheckoutPaymentLabel, orderService } from '@/services/orderService';
 import { storefrontApi } from '@/services/storefrontApi';
 import { launchRazorpayCheckout, type RazorpayCheckoutConstructor } from '@/services/razorpayCheckout';
 
@@ -248,11 +248,102 @@ export function CartPage() {
     }
   };
 
+  const checkoutItems = useMemo(() => cart.items.map((item) => ({
+      serialNumber: getCartItemSerialNumber(item),
+      variantId: item.key.slice(item.productId.length + 2) || undefined,
+      name: item.name,
+      price: item.unitPrice,
+      quantity: item.quantity,
+      size: item.size,
+      image: item.image,
+    })), [cart.items]);
+  const [checkVersion, setCheckVersion] = useState(0);
+  const finishPayment = useCallback((verified: OrderRecord, shippingAddress: PlacedOrderDetails['shippingAddress']) => {
+    if (verified.paymentStatus !== 'PAID' || verified.status !== 'CONFIRMED' || verified.requiresReview) return;
+    forgetCheckout(verified.orderNumber);
+    setPlacedOrder({
+      orderNumber: verified.orderNumber,
+      customer: {
+        name: verified.customerName,
+        email: verified.customerEmail,
+        phone: verified.customerPhone || '',
+      },
+      shippingAddress,
+      items: verified.items.map((it) => ({
+        serialNumber: it.serialNumber || it.name,
+        name: it.name,
+        price: it.price,
+        quantity: it.qty,
+        size: it.size,
+      })),
+      subtotal: verified.subtotal,
+      discount: verified.discount,
+      deliveryFee: verified.shippingFee,
+      totalAmount: verified.totalAmount,
+      paymentMethod: 'RAZORPAY',
+      paymentStatus: 'PAID',
+      requiresReview: verified.requiresReview,
+      verificationOutcome: verified.verificationOutcome,
+      createdAt: verified.createdAt,
+    });
+
+    // Clear only items that were actually purchased; preserve unrelated items added during checkout.
+    const purchasedSerials = new Set(
+      verified.items.map((it) => (it.serialNumber || '').trim().toUpperCase()).filter(Boolean),
+    );
+    const remainingItems = cart.items.filter(
+      (it) => !purchasedSerials.has(getCartItemSerialNumber(it).trim().toUpperCase()),
+    );
+    if (remainingItems.length === 0) {
+      clearCart();
+    } else {
+      for (const it of cart.items) {
+        if (purchasedSerials.has(getCartItemSerialNumber(it).trim().toUpperCase())) {
+          removeFromCart(it.key);
+        }
+      }
+    }
+    setIsCheckoutModalOpen(false);
+  }, [cart.items, clearCart, removeFromCart]);
+
+  // A reload or a lost verification response can outlive the provider modal.
+  // Fetch the authenticated order only. Never create an order from this effect.
+  useEffect(() => {
+    const pending = pendingCheckout(authUser?.id, checkoutItems);
+    if (!pending || placedOrder) return;
+    let stopped = false;
+    let timer: number | undefined;
+    let checks = 0;
+    const check = async () => {
+      try {
+        const current = await orderService.trackOrderByNumber(pending.orderNumber, pending.guestAccessToken);
+        if (stopped || current.orderNumber !== pending.orderNumber || current.paymentMethod !== 'RAZORPAY') return;
+        if (current.paymentStatus === 'PAID' && current.status === 'CONFIRMED' && current.requiresReview === false) {
+          finishPayment(current, pending.shippingAddress);
+          return;
+        }
+        if (current.status === 'CANCELLED') {
+          forgetCheckout(current.orderNumber);
+          return;
+        }
+      } catch {
+        // An unavailable status is inconclusive. Preserve the bag and idempotency key.
+      }
+      if (!stopped && ++checks < 6) timer = window.setTimeout(check, 5000);
+    };
+    void check();
+    return () => { stopped = true; window.clearTimeout(timer); };
+  }, [authUser?.id, checkoutItems, checkVersion, finishPayment, placedOrder]);
+
   const handleOpenCheckout = () => {
     if (!onlinePaymentAvailable || cart.items.length === 0) return;
     setOrderError('');
     setCheckoutStep(1);
-    if (authUser) {
+    const pending = pendingCheckout(authUser?.id, checkoutItems);
+    if (pending) {
+      setFormData({ ...pending.customer, ...pending.shippingAddress });
+      setCustomerNote(pending.notes);
+    } else if (authUser) {
       setFormData((prev) => ({
         ...prev,
         name: prev.name || authUser.fullName || '',
@@ -296,7 +387,7 @@ export function CartPage() {
 
           <div className="border-y border-foreground/15 py-4 space-y-2 text-sm text-foreground/80">
             <p>
-              Your order <strong className="font-mono text-cocoa">{placedOrder.orderNumber}</strong> has been saved directly to the database.
+              Your order <strong className="font-mono text-cocoa">{placedOrder.orderNumber}</strong> is confirmed.
             </p>
             <p className="text-xs text-muted-foreground">
               Payment Method:{' '}
@@ -306,20 +397,7 @@ export function CartPage() {
                 })}
               </strong>
             </p>
-            {placedOrder.paymentStatus === 'PAID' && placedOrder.requiresReview && (
-              <p className="text-xs text-amber-800 font-medium">
-                Your payment was received and your order is awaiting verification. Please do not pay again.
-              </p>
-            )}
-            {placedOrder.paymentStatus === 'PAID' && !placedOrder.requiresReview && (
-              <p className="text-xs text-primary font-medium">Payment received and verified via Razorpay.</p>
-            )}
-            {placedOrder.paymentMethod === 'CASH_ON_DELIVERY' && placedOrder.paymentStatus === 'PENDING' && (
-              <p className="text-xs text-muted-foreground">Payment is due when your order is delivered.</p>
-            )}
-            {placedOrder.paymentMethod === 'WHATSAPP_UPI' && placedOrder.paymentStatus === 'PENDING' && (
-              <p className="text-xs text-muted-foreground">Payment remains pending until CircleUp verifies receipt.</p>
-            )}
+            <p className="text-xs text-primary font-medium">Payment received and verified via Razorpay.</p>
             <p className="text-xs text-muted-foreground">
               A confirmation email will be sent to <strong>{placedOrder.customer.email}</strong>.
             </p>
@@ -415,15 +493,7 @@ export function CartPage() {
 
       const placed = await orderService.createOrder({
         ...delivery,
-        items: cart.items.map((item) => ({
-          serialNumber: getCartItemSerialNumber(item),
-          variantId: item.key.slice(item.productId.length + 2) || undefined,
-          name: item.name,
-          price: item.unitPrice,
-          quantity: item.quantity,
-          size: item.size,
-          image: item.image,
-        })),
+        items: checkoutItems,
         subtotal: totals.subtotal,
         discount: totals.discount,
         shippingFee: checkoutDeliveryFee,
@@ -479,62 +549,24 @@ export function CartPage() {
                 guestAccessToken: placed.guestAccessToken,
               });
 
-              setPlacedOrder({
-                orderNumber: verified.orderNumber,
-                customer: {
-                  name: verified.customerName,
-                  email: verified.customerEmail,
-                  phone: verified.customerPhone || '',
-                },
-                shippingAddress: {
-                  addressLine: formData.addressLine,
-                  city: formData.city,
-                  state: formData.state,
-                  postalCode: formData.postalCode,
-                },
-                items: verified.items.map((it) => ({
-                  serialNumber: it.serialNumber || it.name,
-                  name: it.name,
-                  price: it.price,
-                  quantity: it.qty,
-                  size: it.size,
-                })),
-                subtotal: verified.subtotal,
-                discount: verified.discount,
-                deliveryFee: verified.shippingFee,
-                totalAmount: verified.totalAmount,
-                paymentMethod: 'RAZORPAY',
-                paymentStatus: 'PAID',
-                requiresReview: verified.requiresReview,
-                verificationOutcome: verified.verificationOutcome,
-                createdAt: verified.createdAt,
-              });
-
-              // Clear only items that were actually purchased; preserve unrelated items added during checkout.
-              const purchasedSerials = new Set(
-                verified.items.map((it) => (it.serialNumber || '').trim().toUpperCase()).filter(Boolean),
-              );
-              const remainingItems = cart.items.filter(
-                (it) => !purchasedSerials.has(getCartItemSerialNumber(it).trim().toUpperCase()),
-              );
-              if (remainingItems.length === 0) {
-                clearCart();
-              } else {
-                for (const it of cart.items) {
-                  if (purchasedSerials.has(getCartItemSerialNumber(it).trim().toUpperCase())) {
-                    removeFromCart(it.key);
-                  }
-                }
+              if (verified.requiresReview || verified.paymentStatus !== 'PAID' || verified.status !== 'CONFIRMED') {
+                setOrderError('Payment is under review for ' + placed.orderNumber + '. Please do not pay again.');
+                resume();
+                return;
               }
-              setIsCheckoutModalOpen(false);
+              finishPayment(verified, delivery.shippingAddress);
             } catch (verifyErr) {
-              setOrderError(getCheckoutErrorMessage(verifyErr));
+              setCheckVersion((version) => version + 1);
+              const reason = getCheckoutErrorMessage(verifyErr);
+              setOrderError(reason + ' Order ' + placed.orderNumber + '.'
+                + (/do not pay again/i.test(reason) ? '' : ' If debited, do not pay again.'));
               resume();
             }
           },
           modal: {
             ondismiss() {
               if (verifying) return;
+              setCheckVersion((version) => version + 1);
               setOrderError('Checkout closed. You can resume this order from your bag.');
               resume();
             },

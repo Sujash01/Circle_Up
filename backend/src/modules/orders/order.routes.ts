@@ -29,6 +29,9 @@ orderRouter.post('/', checkoutRateLimiter, noStoreCache, optionalCustomerAuth, (
 // List all store orders (strictly requires valid admin authentication with orders:view)
 orderRouter.get('/', requireAdminAuth('orders:view'), noStoreCache, orderController.list);
 
+orderRouter.post('/:orderNumber/cancellation', customerOrdersRateLimiter, requireCustomerAuth, noStoreCache,
+  orderController.requestCancellation);
+
 // List authenticated customer's own orders
 orderRouter.get(
   '/my-orders',

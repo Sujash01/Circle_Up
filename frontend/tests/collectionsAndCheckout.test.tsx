@@ -14,6 +14,7 @@ import { StorefrontHeader, StorefrontTopBanner } from '../src/components/storefr
 import { ExitIntentModal } from '../src/components/storefront/ExitIntentModal';
 import { productService } from '../src/services/productService';
 import { cartService, type CartState } from '../src/services/cartService';
+import { apiClient } from '../src/services/apiClient';
 import { orderService } from '../src/services/orderService';
 import { storefrontApi } from '../src/services/storefrontApi';
 import { wishlistService } from '../src/services/wishlistService';
@@ -433,6 +434,77 @@ describe('Brand New & Thrifted Collections and Checkout Hardening', () => {
       act(() => root.unmount());
       host.remove();
       window.history.replaceState(null, '', originalLocation);
+    }
+  });
+
+  it('reuses the same attempt after failure and dismissal, then recovers a delayed capture on refresh', async () => {
+    sessionStorage.clear();
+    saveCartWithTestItem(80000);
+    vi.spyOn(orderService, 'getRazorpayAvailability').mockResolvedValue({ available: true });
+    const item = cartService.loadCart().items[0]!;
+    const order = {
+      orderNumber: 'ORD-261225-TEST01', paymentMethod: 'RAZORPAY', paymentStatus: 'PENDING',
+      status: 'PENDING', subtotal: 80000, discount: 0, deliveryFee: 9000, totalAmount: 89000,
+      items: [{ ...item, price: 80000, serialNumber: TEST_PRODUCTS[0]!.serialNumber }],
+      guestAccessToken: 'test-guest', requiresReview: false,
+      razorpay: { orderId: 'order_test', keyId: 'test', amount: 89000, currency: 'INR' },
+    };
+    const post = vi.spyOn(apiClient, 'post').mockResolvedValue({ data: { data: order } } as never);
+    const get = vi.spyOn(apiClient, 'get').mockResolvedValue({ data: { data: order } } as never);
+    let dismiss!: () => void;
+    let fail!: () => void;
+    let verify!: () => Promise<void>;
+    vi.stubGlobal('Razorpay', class {
+      constructor(options: { modal: { ondismiss: () => void }; handler: (body: object) => Promise<void> }) {
+        dismiss = options.modal.ondismiss;
+        verify = () => options.handler({ razorpay_order_id: 'order_test', razorpay_payment_id: 'pay_test', razorpay_signature: 'mock' });
+      }
+      on(_event: string, callback: () => void) { fail = callback; }
+      open() {}
+    });
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    const mount = async (key: string) => act(async () => {
+      root.render(<Provider store={store}><StoreProvider key={key}><MemoryRouter><CartPage /></MemoryRouter></StoreProvider></Provider>);
+    });
+    const submit = async () => act(async () => {
+      host.querySelector('dialog form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    try {
+      await mount('first');
+      act(() => Array.from(host.querySelectorAll('button')).find((button) => button.textContent?.includes('Razorpay Checkout'))!.click());
+      const values = ['Rohan Sen', 'test@example.com', '9876543210', '42 Test Street', 'Mumbai', 'Maharashtra', '400050'];
+      act(() => {
+        host.querySelectorAll<HTMLInputElement>('dialog input[placeholder]').forEach((input, index) => {
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, values[index]);
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+      });
+      await submit();
+      await submit();
+      await act(async () => { fail(); dismiss(); });
+      expect(host.textContent).not.toContain('Order Confirmed');
+      expect(cartService.loadCart().items).toHaveLength(1);
+      await submit();
+      expect(post).toHaveBeenCalledTimes(2);
+      expect(post.mock.calls[1]?.[2]).toEqual(post.mock.calls[0]?.[2]);
+      post.mockRejectedValueOnce(new Error('Verification timed out'));
+      await act(async () => { await verify(); });
+      expect(cartService.loadCart().items).toHaveLength(1);
+      await mount('reload');
+      expect(host.textContent).not.toContain('Order Confirmed');
+      expect(get).toHaveBeenCalledWith('/orders/' + order.orderNumber, { headers: { 'x-guest-order-token': 'test-guest' } });
+      get.mockResolvedValue({ data: { data: { ...order, paymentStatus: 'PAID', status: 'CONFIRMED' } } } as never);
+      await mount('captured');
+      expect(host.textContent).toContain('Order Confirmed');
+      expect(cartService.loadCart().items).toHaveLength(0);
+      expect(post).toHaveBeenCalledTimes(3);
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+      vi.unstubAllGlobals();
+      sessionStorage.clear();
     }
   });
 

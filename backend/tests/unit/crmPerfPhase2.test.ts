@@ -170,9 +170,11 @@ describe('Phase 2 CRM Performance Optimizations (Backend)', () => {
           }
           if (table === 'orders' && opts?.head) {
             return {
-              count: 20,
-              error: null,
-              in: vi.fn().mockResolvedValue({ count: 4, error: null }),
+              eq: vi.fn().mockReturnThis(),
+              in: vi.fn((_field: string, states: string[]) => {
+                expect(states).not.toContain('PENDING');
+                return Promise.resolve({ count: states.includes('DELIVERED') ? 20 : 4, error: null });
+              }),
             };
           }
           return { eq: vi.fn().mockResolvedValue({ data: [], error: null }) };

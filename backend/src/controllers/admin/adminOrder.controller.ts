@@ -8,6 +8,7 @@ import {
   adminCancellationReconciliationSchema,
   adminClearRazorpayFulfillmentSchema,
   adminResolveRazorpayReviewSchema,
+  fulfillmentSchema,
   orderStatusSchema,
 } from '@circleup/shared';
 import { adminAuthService } from '../../services/adminAuth.service.js';
@@ -31,7 +32,10 @@ export const adminOrderController = {
       const actor = req.adminUser;
       if (!actor) throw new BadRequestError('Owner authentication is required.', 'UNAUTHORIZED');
       await adminAuthService.reauthenticateOwner(actor, parsed.data.password);
-      return sendSuccess(res, await adminOrderService.cancelOrder(reference.data, parsed.data.reason, actor, req.ip));
+      const result = parsed.data.review
+        ? await adminOrderService.cancelOrder(reference.data, parsed.data.reason, actor, req.ip, parsed.data.review)
+        : await adminOrderService.cancelOrder(reference.data, parsed.data.reason, actor, req.ip);
+      return sendSuccess(res, result);
     } catch (error) {
       next(error);
     }
@@ -48,6 +52,7 @@ export const adminOrderController = {
       return sendSuccess(res, await adminOrderService.reconcileCancellation(
         reference.data,
         {
+          ...(parsed.data.requestId && { requestId: parsed.data.requestId }),
           inventoryDecision: parsed.data.inventoryDecision,
           reason: parsed.data.reason,
           confirmed: parsed.data.confirmed,
@@ -366,11 +371,6 @@ export const adminOrderController = {
 
   async createFulfillment(req: Request, res: Response, next: NextFunction) {
     try {
-      const fulfillmentSchema = z.object({
-        trackingNumber: z.string().min(1).max(100),
-        carrier: z.string().min(1).max(100),
-        notes: z.string().max(500).optional(),
-      });
       const parsedBody = fulfillmentSchema.safeParse(req.body);
       if (!parsedBody.success) throw new BadRequestError('Fulfillment request is invalid.', 'VALIDATION_ERROR');
       const parsedRef = orderReferenceSchema.safeParse(String(req.params.id || ''));
@@ -389,7 +389,7 @@ export const adminOrderController = {
           userAgent: req.get('user-agent'),
         }
       );
-      return sendSuccess(res, result, { message: 'Fulfillment recorded and order marked as shipped.' });
+      return sendSuccess(res, result, { message: 'Shipping details saved.' });
     } catch (error) {
       next(error);
     }

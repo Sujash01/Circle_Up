@@ -73,6 +73,20 @@ describe('Stage 4B admin routes', () => {
     expect(JSON.stringify(response.body)).not.toContain(input.password);
   });
 
+  it.each(['APPROVE', 'REJECT'] as const)('requires Owner reauthentication to %s a customer request', async (decision) => {
+    const auth = vi.spyOn(adminAuthService, 'reauthenticateOwner').mockResolvedValue();
+    const cancel = vi.spyOn(adminOrderService, 'cancelOrder').mockResolvedValue({
+      outcome: decision === 'APPROVE' ? 'CANCELLED' : 'REJECTED', refundRequired: false, order: {} as never,
+      restoredItemsCount: 0, inventoryReview: null,
+    });
+    const review = { requestId: id, decision };
+    const response = await authorize(request(app).post(cancellation)).send({ ...input, review });
+    expect(response.status).toBe(200);
+    expect(auth).toHaveBeenCalledWith(expect.objectContaining({ role: 'owner' }), input.password);
+    expect(cancel).toHaveBeenCalledWith(order, input.reason, expect.objectContaining({ role: 'owner' }), expect.any(String), review);
+    expect(auth.mock.invocationCallOrder[0]).toBeLessThan(cancel.mock.invocationCallOrder[0]!);
+  });
+
   it('rate-limits repeated password checks for the same owner', async () => {
     const token = session();
     const reauthenticate = vi.spyOn(adminAuthService, 'reauthenticateOwner')

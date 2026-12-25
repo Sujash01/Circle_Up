@@ -1,28 +1,29 @@
+import type { OrderStatus } from '@circleup/shared';
 import { describe, expect, it } from 'vitest';
-import { getOrderTrackingStep } from '../src/services/orderService';
+import { orderHistoryLabel } from '../src/services/orderService';
 
-describe('Order Tracking Step Mapping (P0-3 Hardening)', () => {
-  it('maps PENDING and CONFIRMED to Step 1 (Order Placed / Confirmed)', () => {
-    expect(getOrderTrackingStep('PENDING')).toBe(1);
-    expect(getOrderTrackingStep('CONFIRMED')).toBe(1);
+describe('Order history payment labels', () => {
+  it('never infers payment from PENDING', () => {
+    expect(orderHistoryLabel({ status: 'PENDING' as OrderStatus, paymentStatus: 'PENDING' })).toBe('Payment pending');
+    expect(orderHistoryLabel({ status: 'CONFIRMED' as OrderStatus, paymentStatus: 'PENDING' })).toBe('Payment pending');
   });
 
-  it('maps PACKED to Step 2 (Packaging / Prepared)', () => {
-    expect(getOrderTrackingStep('PACKED')).toBe(2);
+  it('never infers payment from PACKED', () => {
+    expect(orderHistoryLabel({ status: 'PACKED' as OrderStatus, paymentStatus: 'PENDING' })).toBe('Payment pending');
   });
 
-  it('maps SHIPPED, IN_TRANSIT, and OUT_FOR_DELIVERY to Step 3 (Dispatched / On the Way)', () => {
-    expect(getOrderTrackingStep('SHIPPED')).toBe(3);
-    expect(getOrderTrackingStep('IN_TRANSIT')).toBe(3);
-    expect(getOrderTrackingStep('OUT_FOR_DELIVERY')).toBe(3);
+  it('never infers payment from shipping statuses', () => {
+    expect(orderHistoryLabel({ status: 'SHIPPED' as OrderStatus, paymentStatus: 'PENDING' })).toBe('Payment pending');
+    expect(orderHistoryLabel({ status: 'IN_TRANSIT' as OrderStatus, paymentStatus: 'PENDING' })).toBe('Payment pending');
+    expect(orderHistoryLabel({ status: 'OUT_FOR_DELIVERY' as OrderStatus, paymentStatus: 'PENDING' })).toBe('Payment pending');
   });
 
-  it('maps DELIVERED to Step 4 (Delivered)', () => {
-    expect(getOrderTrackingStep('DELIVERED')).toBe(4);
+  it('never infers payment from DELIVERED', () => {
+    expect(orderHistoryLabel({ status: 'DELIVERED' as OrderStatus, paymentStatus: 'PENDING' })).toBe('Payment pending');
   });
 
-  it('falls back safely to Step 1 for unknown or initial statuses', () => {
-    expect(getOrderTrackingStep('')).toBe(1);
-    expect(getOrderTrackingStep('UNKNOWN')).toBe(1);
+  it('never infers payment from unknown or initial statuses', () => {
+    expect(orderHistoryLabel({ status: 'PENDING' as OrderStatus, paymentStatus: 'PENDING' })).toBe('Payment pending');
+    expect(orderHistoryLabel({ status: 'UNKNOWN' as OrderStatus, paymentStatus: 'PENDING' })).toBe('Payment pending');
   });
 });

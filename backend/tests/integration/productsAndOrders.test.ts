@@ -428,6 +428,13 @@ describe('Products & Orders API', () => {
   it('lists admin orders from Supabase and returns unavailable errors without fallback', async () => {
     const created = await checkoutRequest().set('Idempotency-Key', 'admin-list-order-key-0001')
       .send(checkoutPayload([{ serialNumber: 'CU-001', quantity: 1 }]));
+    const unpaid = await request(app).get('/api/admin/orders?page=1&limit=10&status=CONFIRMED')
+      .set('Authorization', 'Bearer ' + staffSession);
+    expect(unpaid.status).toBe(200);
+    expect(unpaid.body.data).toEqual([]);
+    const row = checkoutState.orders.get(created.body.data.orderNumber)!;
+    row.payment_status = 'PAID';
+    row.order_requires_review = false;
     const listed = await request(app).get('/api/admin/orders?page=1&limit=10&status=CONFIRMED')
       .set('Authorization', `Bearer ${staffSession}`);
     expect(listed.status).toBe(200);

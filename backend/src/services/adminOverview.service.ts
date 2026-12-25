@@ -78,8 +78,8 @@ export const adminOverviewService = {
           client.from('products').select('id', { count: 'exact', head: true }).in('status', ['PUBLISHED', 'ACTIVE']),
           client.from('products').select('status, stock, product_type, condition, category, categories')
             .gt('stock', 0).lte('stock', LOW_STOCK_THRESHOLD),
-          client.from('orders').select('id', { count: 'exact', head: true }).in('status', ['PENDING', 'CONFIRMED']),
-          client.from('orders').select('id', { count: 'exact', head: true }),
+          client.from('orders').select('id', { count: 'exact', head: true }).eq('payment_status', 'PAID').eq('order_requires_review', false).in('status', ['CONFIRMED', 'PACKED', 'PROCESSING']),
+          client.from('orders').select('id', { count: 'exact', head: true }).eq('payment_status', 'PAID').eq('order_requires_review', false).in('status', ['CONFIRMED', 'PACKED', 'PROCESSING', 'SHIPPED', 'OUT_FOR_DELIVERY', 'DELIVERED']),
         ]);
 
         if (liveRes.error || lowStockRes.error || activeOrderRes.error || totalOrderRes.error) {
@@ -99,7 +99,7 @@ export const adminOverviewService = {
 
       const [prodRes, orderRes] = await Promise.all([
         client.from('products').select('status, stock, product_type, condition, category, categories'),
-        client.from('orders').select('status'),
+        client.from('orders').select('status, payment_status, order_requires_review'),
       ]);
 
       if (prodRes.error || orderRes.error) {
@@ -107,7 +107,7 @@ export const adminOverviewService = {
       }
 
       const products = Array.isArray(prodRes.data) ? prodRes.data : [];
-      const orders = Array.isArray(orderRes.data) ? orderRes.data : [];
+      const orders = (Array.isArray(orderRes.data) ? orderRes.data : []).filter((row) => row.payment_status === 'PAID' && !row.order_requires_review && !['PENDING', 'CANCELLED', 'REFUNDED', 'RETURNED'].includes(row.status));
 
       const liveProductsCount = products.filter(
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -118,7 +118,7 @@ export const adminOverviewService = {
 
       const activeOrdersCount = orders.filter(
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (o: any) => o.status === 'PENDING' || o.status === 'CONFIRMED',
+        (o: any) => ['CONFIRMED', 'PROCESSING', 'PACKED'].includes(o.status),
       ).length;
 
       return {

@@ -178,25 +178,13 @@ export const emailService = {
     customerEmail?: string;
     customerName?: string;
   }, trackingNumber?: string, carrier?: string): Promise<boolean> {
-    const to = order.customerEmail;
-    if (!to) return false;
-
-    const carrierText = carrier ? `via ${carrier}` : '';
-    const trackingText = trackingNumber ? `Tracking Number: ${trackingNumber}` : '';
-    const htmlCarrierText = carrier ? `via ${escapeHtml(carrier)}` : '';
-    const subject = `Your CircleUp Order ${order.orderNumber} has Shipped!`;
-    const text = `Hello ${order.customerName || 'Friend'},\n\nGreat news! Your pre-loved find from CircleUp is on its way ${carrierText}.\n${trackingText}\n\nWarmly,\nCircleUp Team`;
-    const html = `
-      <div style="font-family: Georgia, serif; max-width: 600px; margin: 0 auto; background: #f8f4e2; padding: 24px; border: 1px solid #ded7c6; border-radius: 8px;">
-        <h2 style="color: #1e3a29; margin-top: 0;">Your Find Is On Its Way!</h2>
-        <p>Hello ${escapeHtml(order.customerName || 'Friend')},</p>
-        <p>Your order <strong>${escapeHtml(order.orderNumber)}</strong> has shipped ${htmlCarrierText}.</p>
-        ${trackingNumber ? `<p style="padding: 12px; background: #ffffff; border-radius: 4px; font-weight: bold;">Tracking Number: ${escapeHtml(trackingNumber)}</p>` : ''}
-        <p>Thank you for supporting sustainable fashion.</p>
-      </div>
-    `;
-
-    return this.sendEmail({ to, subject, html, text });
+    if (!order.customerEmail || !trackingNumber?.trim() || !carrier?.trim()) return false;
+    return this.sendEmail({
+      to: order.customerEmail,
+      subject: 'Shipping details for ' + order.orderNumber,
+      text: 'Courier: ' + carrier + '\nWaybill / AWB: ' + trackingNumber,
+      html: '<p>Courier: ' + escapeHtml(carrier) + '</p><p>Waybill / AWB: ' + escapeHtml(trackingNumber) + '</p>',
+    });
   },
 
   async sendRefundConfirmation(order: {

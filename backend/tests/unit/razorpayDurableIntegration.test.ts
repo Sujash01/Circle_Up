@@ -11,6 +11,7 @@ import {
 import { createApp } from '../../src/app.js';
 import { env } from '../../src/config/env.js';
 import { emailService } from '../../src/services/email.service.js';
+import { adminOrderService } from '../../src/services/adminOrder.service.js';
 import { orderService } from '../../src/modules/orders/order.service.js';
 import * as supabaseService from '../../src/services/supabase.service.js';
 import {
@@ -492,6 +493,33 @@ describe('Batch 2.3B — Durable Razorpay Backend Integration', () => {
       }));
     });
 
+    it.each(['authorized', 'captured', 'failed'] as const)('retries the bound order safely after %s', async (status) => {
+      vi.spyOn(supabaseService, 'executeStorefrontCheckoutRpc').mockResolvedValue({
+        ...checkoutRpcRow, initiateProvider: false, providerOrderId: PROVIDER_ORDER_ID,
+      });
+      const rpc = vi.fn(async () => ({ data: makeFreshOrderObs(), error: null }));
+      vi.spyOn(supabaseService, 'getSupabaseAdminClient').mockReturnValue({ rpc } as never);
+      const gateway = makeGatewayMock({
+        fetchOrder: vi.fn(async () => ({
+          id: PROVIDER_ORDER_ID, amount: 255000, currency: 'INR', receipt: providerReceipt(ORDER_NUMBER),
+          status: status === 'captured' ? 'paid' : 'attempted',
+        })),
+        fetchOrderPayments: vi.fn(async () => [{
+          id: PAYMENT_ID_1, order_id: PROVIDER_ORDER_ID, amount: 255000,
+          currency: 'INR', status, captured: status === 'captured',
+        }]),
+      });
+      setRazorpayGatewayClientForTesting(gateway);
+      const result = orderService.createOrderSupabase(baseCheckoutPayload);
+      if (status === 'failed') {
+        await expect(result).resolves.toMatchObject({ orderNumber: ORDER_NUMBER, razorpay: { orderId: PROVIDER_ORDER_ID } });
+      } else {
+        await expect(result).rejects.toMatchObject({ code: 'CHECKOUT_IN_PROGRESS' });
+        expect(rpc).not.toHaveBeenCalled();
+      }
+      expect(gateway.createOrder).not.toHaveBeenCalled();
+    });
+
     it('does not recreate provider order or expose modal when binding fails', async () => {
       vi.spyOn(supabaseService, 'executeStorefrontCheckoutRpc').mockResolvedValue(checkoutRpcRow);
       const rpc = vi.fn(async (fnName: string) => {
@@ -553,6 +581,64 @@ describe('Batch 2.3B — Durable Razorpay Backend Integration', () => {
       razorpayOrderId: PROVIDER_ORDER_ID,
       totalAmount: 255000,
     };
+
+    it.each(['authorized', 'failed', 'captured'] as const)('only confirms a verified captured payment (%s)', async (status) => {
+      const notify = vi.spyOn(emailService, 'sendOrderConfirmation').mockResolvedValue(true as never);
+      vi.spyOn(emailService, 'sendOwnerOrderAlert').mockResolvedValue(true as never);
+      vi.spyOn(orderService, 'getOrderByNumber').mockResolvedValue(validOrderRecord as never);
+      vi.spyOn(orderService, 'verifyGuestAccessToken').mockReturnValue(true);
+      setRazorpayGatewayClientForTesting(makeGatewayMock({
+        fetchPayment: vi.fn(async () => ({
+          id: PAYMENT_ID_1, order_id: PROVIDER_ORDER_ID, amount: 255000, currency: 'INR',
+          status, captured: status === 'captured', notes: { internalOrderNumber: ORDER_NUMBER },
+        })),
+      }));
+      const rpc = vi.fn(async (name: string) => ({
+        data: name === 'razorpay_record_payment_observation' ? makeFreshPaymentObs({}) : makeCaptureLedgerResponse({}),
+        error: null,
+      }));
+      vi.spyOn(supabaseService, 'getSupabaseAdminClient').mockReturnValue({ rpc } as never);
+      const response = await request(app).post('/api/v1/payments/razorpay/verify')
+        .set('x-guest-order-token', orderService.issueGuestAccessToken(ORDER_NUMBER))
+        .send({
+          orderNumber: ORDER_NUMBER, razorpay_order_id: PROVIDER_ORDER_ID, razorpay_payment_id: PAYMENT_ID_1,
+          razorpay_signature: hmacHex(TEST_KEY_SECRET, PROVIDER_ORDER_ID + '|' + PAYMENT_ID_1),
+        });
+      expect(response.status).toBe(status === 'captured' ? 200 : 400);
+      expect(notify).toHaveBeenCalledTimes(status === 'captured' ? 1 : 0);
+      expect(rpc.mock.calls.some(([name]) => name === 'checkout_record_razorpay')).toBe(status === 'captured');
+    });
+
+    it.each(['authorized', 'failed', 'captured'] as const)('reconciles %s before Owner cancellation', async (status) => {
+      const gateway = makeGatewayMock({
+        fetchOrder: vi.fn(async () => ({
+          id: PROVIDER_ORDER_ID, amount: 255000, currency: 'INR', receipt: providerReceipt(ORDER_NUMBER),
+          status: status === 'captured' ? 'paid' : 'attempted',
+        })),
+        fetchOrderPayments: vi.fn(async () => [{
+          id: PAYMENT_ID_1, order_id: PROVIDER_ORDER_ID, amount: 255000,
+          currency: 'INR', status, captured: status === 'captured',
+        }]),
+      });
+      setRazorpayGatewayClientForTesting(gateway);
+      const row = {
+        order_number: ORDER_NUMBER, payment_method: 'RAZORPAY', payment_status: 'PENDING', status: 'PENDING',
+        razorpay_mode: env.RAZORPAY_MODE, razorpay_order_id: PROVIDER_ORDER_ID, total_amount: 255000,
+      };
+      const chain = { select: () => chain, eq: () => chain, maybeSingle: async () => ({ data: row }) };
+      const rpc = vi.fn(async (name: string) => {
+        if (name === 'razorpay_record_payment_observation') return { data: makeFreshPaymentObs({}) };
+        if (name === 'checkout_record_razorpay') return { data: makeCaptureLedgerResponse({}) };
+        return { data: { outcome: status === 'captured' ? 'CANCELLED' : 'PAYMENT_REVIEW', order: row,
+          refund_required: status === 'captured' } };
+      });
+      vi.spyOn(supabaseService, 'getSupabaseAdminClient').mockReturnValue({ from: () => chain, rpc } as never);
+      const result = await adminOrderService.cancelOrder(ORDER_NUMBER, 'customer request', { userId: ORDER_ID_UUID } as never);
+      expect(gateway.fetchOrderPayments).toHaveBeenCalledWith(PROVIDER_ORDER_ID);
+      expect(rpc.mock.calls.map(([name]) => name)).toEqual(status === 'captured'
+        ? ['razorpay_record_payment_observation', 'checkout_record_razorpay', 'admin_cancel_order'] : ['admin_cancel_order']);
+      expect(result.refundRequired).toBe(status === 'captured');
+    });
 
     it('suppresses confirmation notifications for review-flagged paid captures', async () => {
       const confirmSpy = vi.spyOn(emailService, 'sendOrderConfirmation').mockResolvedValue({ success: true } as never);
@@ -756,6 +842,37 @@ describe('Batch 2.3B — Durable Razorpay Backend Integration', () => {
   });
 
   describe('Phase 8: Reservation reconciliation', () => {
+    it.each([{ currency: 'USD' }, { captured: false }, { amount: 255001 }])(
+      'journals a rejected capture without forwarding it to the capture ledger (%j)', async (override) => {
+        setRazorpayGatewayClientForTesting(makeGatewayMock({
+          fetchOrder: vi.fn(async () => ({
+            id: PROVIDER_ORDER_ID, amount: 255000, currency: 'INR',
+            receipt: providerReceipt(ORDER_NUMBER), status: 'paid',
+          })),
+          fetchOrderPayments: vi.fn(async () => [{
+            id: PAYMENT_ID_1, order_id: PROVIDER_ORDER_ID, amount: 255000,
+            currency: 'INR', status: 'captured', captured: true, ...override,
+          }]),
+        }));
+        const rpc = vi.fn(async (name: string) => ({
+          data: name === 'razorpay_record_order_observation' ? makeFreshOrderObs() : makeFreshPaymentObs({}),
+          error: null,
+        }));
+        const chain = {
+          select: () => chain, eq: () => chain,
+          lt: async () => ({
+            data: [{ order_number: ORDER_NUMBER, razorpay_order_id: PROVIDER_ORDER_ID, total_amount: 255000 }],
+            error: null,
+          }),
+        };
+        vi.spyOn(supabaseService, 'getSupabaseAdminClient').mockReturnValue({ from: () => chain, rpc } as never);
+        const summary = await orderService.expireStaleReservations(24);
+        expect(summary.reconciled).toBe(0);
+        expect(rpc.mock.calls.some(([name]) => name === 'checkout_record_razorpay')).toBe(false);
+        expect(summary.inventoryReviewCount).toBe(1);
+      },
+    );
+
     it('retains and records multiple captures instead of picking only the first', async () => {
       setRazorpayGatewayClientForTesting(makeGatewayMock({
         fetchOrder: vi.fn(async () => ({

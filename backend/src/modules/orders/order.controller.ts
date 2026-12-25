@@ -1,6 +1,6 @@
 import type { Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
-import { hasPermission } from '@circleup/shared';
+import { customerCancellationSchema, razorpayOrderNumberSchema, hasPermission } from '@circleup/shared';
 import { orderService } from './order.service.js';
 import { marketingService } from '../../services/marketing.service.js';
 import { sendCreated, sendSuccess } from '../../utils/apiResponse.js';
@@ -12,6 +12,19 @@ function withoutGuestCredential(order: Record<string, unknown>): Record<string, 
 }
 
 export const orderController = {
+  async requestCancellation(req: Request, res: Response, next: NextFunction) {
+    try {
+      if (!req.customer) throw new UnauthorizedError('Sign in to request cancellation.', 'UNAUTHORIZED');
+      const params = z.object({ orderNumber: razorpayOrderNumberSchema }).strict().safeParse(req.params);
+      const input = customerCancellationSchema.safeParse(req.body);
+      if (!params.success || !input.success || !z.object({}).strict().safeParse(req.query).success) {
+        throw new BadRequestError('Check the order number and cancellation reason.', 'VALIDATION_ERROR');
+      }
+      const info = await orderService.requestCancellation(params.data.orderNumber, req.customer.id, input.data.reason);
+      return sendSuccess(res, info);
+    } catch (error) { next(error); }
+  },
+
   async create(req: Request, res: Response, next: NextFunction) {
     try {
       // Security: derive customer identity EXCLUSIVELY from verified JWT subject;

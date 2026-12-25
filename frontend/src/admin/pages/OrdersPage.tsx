@@ -25,18 +25,34 @@ import { WheelSafeNumberInput } from '../components/WheelSafeNumberInput';
 import type { AdminFinancialOrder } from '../services/adminApi';
 import type { AdminCancellationInventoryReview, Order, OrderStatus } from '@circleup/shared';
 import {
+  fulfillmentSchema,
   adminCancelOrderSchema,
   adminCancellationReconciliationSchema,
   formatPrice,
   ORDER_STATUS_TRANSITIONS,
 } from '@circleup/shared';
 
+function orderLabel(order: Order) {
+  if (order.status === 'REFUNDED' && order.cancellation?.refundStatus !== 'SETTLED') return 'Refund review';
+  if (order.status === 'CANCELLED' || order.status === 'REFUNDED') return STATUS_CONFIG[order.status].label;
+  if (order.cancellation?.status === 'REQUESTED') return 'Cancellation requested';
+  if (order.requiresReview) return 'Payment review';
+  if (order.paymentStatus === 'FAILED') return 'Payment failed';
+  if (order.paymentStatus === 'PENDING' || order.paymentStatus === 'PARTIALLY_PAID') return 'Payment pending';
+  return STATUS_CONFIG[order.status]?.label;
+}
+
+function canFulfill(order: Order) {
+  return order.cancellation?.status !== 'REQUESTED' && order.paymentStatus === 'PAID' && !order.requiresReview && order.status !== 'PENDING'
+    && !['CANCELLED', 'RETURNED', 'REFUNDED'].includes(order.status);
+}
+
 const STATUS_CONFIG: Record<
   OrderStatus,
   { label: string; bg: string; text: string; icon: React.ElementType }
 > = {
   PENDING: {
-    label: 'Pending',
+    label: 'Payment attempts',
     bg: 'bg-amber-100',
     text: 'text-amber-800',
     icon: Clock,
@@ -101,7 +117,7 @@ const ALLOWED_TRANSITIONS = ORDER_STATUS_TRANSITIONS;
 
 export default function OrdersPage() {
   const { showToast } = useAdminToast();
-  const { isOwner } = useAdminAuth();
+  const { isOwner, hasPermission } = useAdminAuth();
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
@@ -123,6 +139,7 @@ export default function OrdersPage() {
   const [verifyingPayment, setVerifyingPayment] = useState(false);
   const [financialHistory, setFinancialHistory] = useState<AdminFinancialOrder | null>(null);
   const [financialHistoryError, setFinancialHistoryError] = useState('');
+  const [decision, setDecision] = useState<'APPROVE' | 'REJECT'>('APPROVE');
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [cancelError, setCancelError] = useState('');
@@ -147,12 +164,15 @@ export default function OrdersPage() {
   const cancellationAvailable = selectedOrder && [
     'PENDING', 'CONFIRMED', 'PACKED', 'SHIPPED', 'OUT_FOR_DELIVERY', 'DELIVERED', 'RETURN_REQUESTED',
   ].includes(selectedOrder.status);
-  const requiresReturnReview = selectedOrder && ['SHIPPED', 'OUT_FOR_DELIVERY', 'DELIVERED', 'RETURN_REQUESTED'].includes(selectedOrder.status);
-  const requiresPaymentReview = selectedOrder && ['RAZORPAY', 'ONLINE_UPI'].includes(selectedOrder.paymentMethod);
+  const requiresReturnReview = selectedOrder?.cancellation?.shipped || selectedOrder && ['SHIPPED', 'OUT_FOR_DELIVERY', 'DELIVERED', 'RETURN_REQUESTED'].includes(selectedOrder.status);
+  const requestId = selectedOrder?.cancellation?.status === 'REQUESTED' ? selectedOrder.cancellation.requestId : null;
+  const rejecting = Boolean(requestId && decision === 'REJECT');
+  const confirmLabel = requiresReturnReview ? 'Confirm return review'
+    : rejecting ? 'Reject cancellation' : requestId ? 'Approve cancellation' : 'Confirm cancellation';
   const hasOutstandingRefund = selectedOrder?.status === 'CANCELLED' &&
     ['PAID', 'PARTIALLY_REFUNDED'].includes(selectedOrder.paymentStatus);
-  const transitions = selectedOrder ? (ALLOWED_TRANSITIONS[selectedOrder.status] || [])
-    .filter((status) => !['CANCELLED', 'RETURNED', 'REFUNDED'].includes(status)) : [];
+  const transitions = selectedOrder && canFulfill(selectedOrder) && hasPermission('orders:manage') ? (ALLOWED_TRANSITIONS[selectedOrder.status] || [])
+    .filter((status) => !['CONFIRMED', 'SHIPPED', 'CANCELLED', 'RETURNED', 'REFUNDED'].includes(status)) : [];
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -174,7 +194,7 @@ export default function OrdersPage() {
         if (active) setFinancialHistoryError(error instanceof Error ? error.message : 'Financial history is unavailable.');
       });
     return () => { active = false; };
-  }, [selectedOrder?.id]);
+  }, [selectedOrder?.id, selectedOrder?.status]);
 
   const fetchOrders = useCallback(async () => {
     const requestId = ++fetchRequestRef.current;
@@ -215,10 +235,9 @@ export default function OrdersPage() {
     try {
       const updated = await adminApi.updateOrderStatus(orderId, nextStatus);
       showToast('success', `Order status updated to ${nextStatus}`);
-      setOrders((prev) => prev.map((o) => (o.id === orderId ? updated : o)));
-      if (selectedOrder && selectedOrder.id === orderId) {
-        setSelectedOrder(updated);
-      }
+      const mergeStatus = (order: Order) => order.id === orderId ? { ...order, status: updated.status } : order;
+      setOrders((prev) => prev.map(mergeStatus));
+      setSelectedOrder((prev) => prev && mergeStatus(prev));
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to update order status';
       showToast('error', msg);
@@ -277,6 +296,7 @@ export default function OrdersPage() {
     const form = event.currentTarget;
     const formData = new FormData(form);
     const input = adminCancelOrderSchema.safeParse({
+      ...(requestId && { review: { requestId, decision } }),
       reason: formData.get('reason'), password: formData.get('password'),
     });
     if (!input.success) {
@@ -305,6 +325,7 @@ export default function OrdersPage() {
         return;
       }
       const message = {
+        REJECTED: 'Cancellation request declined. The order is unchanged.',
         CANCELLED: result.refundRequired ? 'Order cancelled. A durable refund obligation is awaiting review in Payments & Refunds.' : 'Order cancelled.',
         RETURN_REVIEW: 'Return review recorded in Activity Log. Arrange the return before restocking or refunding.',
         PAYMENT_REVIEW: 'Manual payment reconciliation is required. The order and inventory were not changed; review the Activity Log and ledger before retrying.',
@@ -324,6 +345,7 @@ export default function OrdersPage() {
     const form = event.currentTarget;
     const formData = new FormData(form);
     const input = adminCancellationReconciliationSchema.safeParse({
+      ...(requestId && { requestId }),
       inventoryDecision: formData.get('inventoryDecision'),
       reason: formData.get('reason'),
       confirmed: formData.get('confirmed') === 'on',
@@ -357,6 +379,7 @@ export default function OrdersPage() {
         showToast('success', `Order cancelled.${stockMessage}${refundMessage}`);
       } else {
         const reviewMessages = {
+          REJECTED: 'This request was declined.',
           RETURN_REVIEW: 'Shipment evidence now requires the return workflow. No inventory reconciliation was committed.',
           PAYMENT_REVIEW: 'Payment reconciliation is required. No inventory reconciliation was committed.',
           INVENTORY_REVIEW: 'Inventory evidence changed and requires a fresh review. No stock changes were committed.',
@@ -420,7 +443,7 @@ export default function OrdersPage() {
                   : 'bg-background text-cocoa/70 border border-border hover:text-cocoa'
               }`}
             >
-              {st}
+              {st === 'PENDING' ? 'Payment attempts' : st}
             </button>
           ))}
         </div>
@@ -484,7 +507,7 @@ export default function OrdersPage() {
                         className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[0.68rem] font-bold ${conf.bg} ${conf.text}`}
                       >
                         <Icon className="size-3" />
-                        {conf.label}
+                        {orderLabel(order)}
                       </span>
                     </td>
                     <td className="py-3 px-4 text-right space-x-1">
@@ -496,6 +519,7 @@ export default function OrdersPage() {
                         <Eye className="size-4" />
                       </button>
                       <button
+                        disabled={!canFulfill(order)}
                         onClick={() => setPackingSlipOrder(order)}
                         title="Print Packing Slip"
                         className="inline-flex size-8 items-center justify-center rounded-lg border border-border text-cocoa/70 hover:text-primary hover:border-primary transition-colors"
@@ -685,9 +709,43 @@ export default function OrdersPage() {
                     STATUS_CONFIG[selectedOrder.status]?.bg
                   } ${STATUS_CONFIG[selectedOrder.status]?.text}`}
                 >
-                  {STATUS_CONFIG[selectedOrder.status]?.label}
+                  {orderLabel(selectedOrder)}
                 </span>
               </div>
+
+              {canFulfill(selectedOrder) && hasPermission('orders:manage') && ['CONFIRMED', 'PACKED', 'SHIPPED', 'OUT_FOR_DELIVERY', 'DELIVERED'].includes(selectedOrder.status) && (
+                <form key={selectedOrder.id} className="space-y-2 text-xs" onSubmit={async (event) => {
+                  event.preventDefault();
+                  const fields = new FormData(event.currentTarget);
+                  const input = fulfillmentSchema.safeParse({
+                    carrier: fields.get('carrier'), trackingNumber: fields.get('trackingNumber'),
+                  });
+                  if (!input.success) return showToast('error', 'Enter a courier and waybill number.');
+                  setUpdatingStatus(true);
+                  try {
+                    await adminApi.createOrderFulfillment(selectedOrder.orderNumber, input.data);
+                    showToast('success', 'Shipping details saved.');
+                    setSelectedOrder(null);
+                    await fetchOrders();
+                  } catch (error) {
+                    showToast('error', error instanceof Error ? error.message : 'Could not save shipping details.');
+                  } finally {
+                    setUpdatingStatus(false);
+                  }
+                }}>
+                  <label className="block">Courier / delivery service
+                    <input className="block w-full rounded-lg border border-border p-2" required maxLength={100}
+                      name="carrier" defaultValue={selectedOrder.courier} />
+                  </label>
+                  <label className="block">Waybill / AWB
+                    <input className="block w-full rounded-lg border border-border p-2" required maxLength={100}
+                      name="trackingNumber" defaultValue={selectedOrder.trackingNumber} />
+                  </label>
+                  <button disabled={updatingStatus} className="rounded-lg bg-primary px-3 py-2 text-primary-foreground">
+                    {['CONFIRMED', 'PACKED'].includes(selectedOrder.status) ? 'Save and mark shipped' : 'Update shipping details'}
+                  </button>
+                </form>
+              )}
 
               {transitions.length > 0 && (
                 <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -706,15 +764,26 @@ export default function OrdersPage() {
               )}
               {isOwner && cancellationAvailable ? (
                 <div className="space-y-2">
+                  {requestId && <p className="break-words text-sm text-cocoa">
+                    Customer cancellation request · {selectedOrder.cancellation?.reason}
+                  </p>}
+                  {selectedOrder.cancellation?.status === 'REJECTED' && <p>Cancellation request declined.</p>}
                   <p className="text-xs text-cocoa/70">
-                    {requiresReturnReview ? 'This order requires a return review.' : requiresPaymentReview
-                      ? 'This order requires payment reconciliation before stock can be released.'
-                        : 'Verified reservations restore automatically. Historical orders without reservation evidence require an Owner inventory decision.'}
+                    {requiresReturnReview ? 'This order requires a return review.'
+                      : 'Payment and inventory are checked before cancellation. Uncertain payments keep their reservations.'}
                   </p>
-                  <button type="button" disabled={updatingStatus} onClick={() => { setCancelError(''); setCancelOpen(true); }}
-                    className="rounded-lg border border-destructive px-3 py-1.5 text-xs font-bold text-destructive">
-                    {requiresReturnReview ? 'Request Return Review' : requiresPaymentReview ? 'Request Payment Review' : 'Cancel Order'}
-                  </button>
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" disabled={updatingStatus} onClick={() => {
+                      setDecision('APPROVE'); setCancelError(''); setCancelOpen(true);
+                    }} className="rounded-lg border border-primary px-3 py-2 text-xs font-bold text-primary">
+                      {requiresReturnReview ? 'Request Return Review' : requestId ? 'Approve cancellation' : 'Cancel Order'}
+                    </button>
+                    {requestId && !requiresReturnReview && <button type="button" disabled={updatingStatus} onClick={() => {
+                      setDecision('REJECT'); setCancelError(''); setCancelOpen(true);
+                    }} className="rounded-lg border border-border px-3 py-2 text-xs font-bold text-cocoa">
+                      Reject cancellation
+                    </button>}
+                  </div>
                 </div>
               ) : <p className="text-xs text-cocoa/70">{isOwner ? 'Cancellation is unavailable for this status.' : 'Cancellation requires the Owner account.'}</p>}
             </div>
@@ -729,7 +798,8 @@ export default function OrdersPage() {
                       ? 'bg-emerald-100 text-emerald-800'
                       : 'bg-amber-100 text-amber-800'
                   }`}>
-                    {selectedOrder.paymentStatus}
+                    {selectedOrder.paymentStatus === 'REFUNDED' && selectedOrder.cancellation?.refundStatus !== 'SETTLED'
+                      ? 'Refund review' : selectedOrder.paymentStatus}
                   </span>
                   <span className="text-xs text-cocoa/70 font-medium">({selectedOrder.paymentMethod})</span>
                 </div>
@@ -917,6 +987,7 @@ export default function OrdersPage() {
             {/* Modal Actions */}
             <div className="flex justify-between items-center pt-2">
               <button
+                disabled={!canFulfill(selectedOrder)}
                 onClick={() => {
                   setPackingSlipOrder(selectedOrder);
                 }}
@@ -945,17 +1016,17 @@ export default function OrdersPage() {
           }}>
           <form onSubmit={handleCancel} className="space-y-4">
           <h2 id="cancel-order-title" className="font-display text-lg font-bold">
-            {requiresReturnReview ? 'Confirm return review' : requiresPaymentReview ? 'Confirm payment review' : 'Confirm cancellation'}
+            {confirmLabel}
           </h2>
             <p className="text-sm">{selectedOrder.orderNumber} · {selectedOrder.customer.name} · {formatPrice(selectedOrder.totalAmount)}</p>
             <p className="text-xs text-cocoa/70">{selectedOrder.status} · Payment {selectedOrder.paymentStatus}</p>
             <p className="text-xs text-cocoa/70">
               {requiresReturnReview ? 'This records a return review and preserves fulfilment and stock.'
-                : requiresPaymentReview ? 'This records a payment review and preserves stock.'
-            : 'Orders with verified reservations are cancelled and restocked. Historical orders without reservation evidence open an Owner reconciliation step.'}
+                : rejecting ? 'This declines the customer request without changing inventory or payment.'
+            : 'Verified payments create a refund obligation. Uncertain payments keep stock on hold. Historical inventory may need reconciliation.'}
             </p>
             <label className="block space-y-1 text-sm">
-              <span>{requiresReturnReview || requiresPaymentReview ? 'Review reason' : 'Cancellation reason'}</span>
+              <span>{requiresReturnReview || rejecting ? 'Review reason' : 'Cancellation reason'}</span>
               <textarea name="reason" required maxLength={1000} rows={3} disabled={cancelling}
                 className="w-full rounded-lg border border-border bg-background p-2" />
             </label>
@@ -969,7 +1040,7 @@ export default function OrdersPage() {
               <button type="button" disabled={cancelling} className="rounded-lg border border-border px-3 py-2 text-xs font-bold"
                 onClick={() => { cancelDialog.current?.close(); setCancelOpen(false); }}>Back</button>
               <button type="submit" disabled={cancelling} className="rounded-lg border border-destructive px-3 py-2 text-xs font-bold text-destructive">
-                {cancelling ? 'Submitting…' : requiresReturnReview || requiresPaymentReview ? 'Confirm review' : 'Confirm cancellation'}
+                {cancelling ? 'Submitting…' : confirmLabel}
               </button>
             </div>
           </form>

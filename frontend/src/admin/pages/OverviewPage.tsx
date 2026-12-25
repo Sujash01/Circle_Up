@@ -53,9 +53,9 @@ export function OverviewPage() {
         setMetrics({
           liveProductsCount: (prodData.data || []).filter((p) => p.status === 'PUBLISHED' || p.status === 'ACTIVE').length,
           lowStockCount: (prodData.data || []).filter(isBrandNewLowStock).length,
-          activeOrdersCount: (orderData.data || []).filter((o) => o.status === 'PENDING' || o.status === 'CONFIRMED').length,
+          activeOrdersCount: (orderData.data || []).filter((o) => o.paymentStatus === 'PAID' && !o.requiresReview && ['CONFIRMED', 'PACKED'].includes(o.status)).length,
           totalRevenuePaise: 0,
-          totalOrdersCount: orderData.meta?.total || orderData.data?.length || 0,
+          totalOrdersCount: (orderData.data || []).filter((o) => o.paymentStatus === 'PAID' && !o.requiresReview && !['CANCELLED', 'RETURNED', 'PENDING'].includes(o.status)).length,
         });
         setLoadError('Revenue is unavailable because the verified payment and refund ledger could not be loaded.');
       } catch (fallbackErr: unknown) {
@@ -265,7 +265,7 @@ export function OverviewPage() {
                                 : 'bg-amber-100 text-amber-800'
                         }`}
                       >
-                        {order.status}
+                        {order.requiresReview ? 'Payment review' : order.paymentStatus === 'PENDING' && order.status !== 'CANCELLED' ? 'Payment pending' : order.status}
                       </span>
                     </td>
                     <td className="py-3 px-3 text-right text-[#1e2a1c]/60">

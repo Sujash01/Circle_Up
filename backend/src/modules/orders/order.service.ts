@@ -1,13 +1,16 @@
+import { orderEvidence, orderRelations } from '../../services/orderEvidence.js';
 import crypto from 'crypto';
 import { createHash } from 'crypto';
 import {
   BadRequestError,
+  ConflictError,
   NotFoundError,
   ServiceUnavailableError,
 } from '../../errors/AppError.js';
 import { buildPaginationMeta, parsePagination } from '../../utils/pagination.js';
 import {
   razorpayProviderOrderSchema,
+  cancellationInfoSchema,
   type CreateOrderPayload,
   type RazorpayOrderObservationSource,
   type RazorpayProviderOrderStatus,
@@ -72,12 +75,11 @@ function mapSupabaseOrder(row: SupabaseOrderRow): Record<string, unknown> {
     discount: Number(row.discount_amount || 0),
     deliveryFee: Number(row.shipping_amount || 0),
     totalAmount: Number(row.total_amount || 0),
-    status: row.status,
+    status: row.status === 'PROCESSING' ? 'PACKED' : row.status,
     paymentMethod: row.payment_method,
     razorpayOrderId: row.razorpay_order_id,
     paymentStatus: row.payment_status,
-    trackingNumber: row.tracking_number || '',
-    courier: row.courier || '',
+    ...orderEvidence(row),
     promoCode: row.promo_code || '',
     notes: row.notes || '',
     createdAt: row.created_at,
@@ -339,6 +341,9 @@ export const orderService = {
     });
 
     const { initiateProvider, providerOrderId, creationToken, ...order } = rpcResult;
+    if (isOnlinePayment && (order.status !== 'PENDING' || order.paymentStatus !== 'PENDING')) {
+      throw new BadRequestError('Check the existing order before retrying payment.', 'CHECKOUT_IN_PROGRESS');
+    }
     let providerId = providerOrderId;
     if (razorpayCredentials) {
       const expectedReceipt = providerReceipt(order.orderNumber);
@@ -447,11 +452,22 @@ export const orderService = {
           const parsedFound = razorpayProviderOrderSchema.safeParse(found);
           if (parsedFound.success) {
             const obsFound = parsedFound.data;
-            const foundConsistent = recovery.status === 'ORDER_EXISTS'
-              && obsFound.receipt === expectedReceipt
+            const identityMatches = obsFound.receipt === expectedReceipt
               && (!providerOrderId || obsFound.id === providerOrderId)
               && obsFound.amount === order.totalAmount
-              && obsFound.currency === 'INR'
+              && obsFound.currency === 'INR';
+            // A retry can race the capture webhook. A single matching in-flight payment
+            // must not reopen Checkout or put an otherwise clean order on a manual hold.
+            const inFlight = recovery.payments.filter((payment) => payment.status !== 'failed');
+            const payment = inFlight[0];
+            if (identityMatches && providerOrderId && inFlight.length === 1 && payment
+              && !recovery.mismatchedPayments.length && payment.order_id === providerOrderId
+              && payment.amount === order.totalAmount && payment.currency === 'INR'
+              && (!payment.notes?.internalOrderNumber || payment.notes.internalOrderNumber === order.orderNumber)
+              && (payment.status === 'authorized' || (payment.status === 'captured' && payment.captured !== false))) {
+              throwCheckoutReview('awaiting_capture_confirmation');
+            }
+            const foundConsistent = identityMatches && recovery.status === 'ORDER_EXISTS'
               && ['created', 'attempted'].includes(obsFound.status);
 
             const recObs = await recordOrderObservation({
@@ -514,13 +530,26 @@ export const orderService = {
     return finalResponse;
   },
 
+  async requestCancellation(orderNumber: string, customerId: string, reason: string) {
+    const { data, error } = await getSupabaseAdminClient().rpc('customer_request_order_cancellation', {
+      p_order_number: orderNumber, p_customer_id: customerId, p_reason: reason,
+    });
+    if (error?.code === 'P0002') throw new NotFoundError('Order not found.', 'ORDER_NOT_FOUND');
+    if (error?.code === '23514' || error?.code === '23505') {
+      throw new ConflictError('Cancellation is no longer available. Refresh your orders.', 'ORDER_CONFLICT');
+    }
+    const info = cancellationInfoSchema.safeParse(data);
+    if (error || !info.success) throw new ServiceUnavailableError('Cannot confirm the cancellation request.', 'DATABASE_UNAVAILABLE');
+    return info.data;
+  },
+
   async listCustomerOrders(customerId: string, query: { page?: unknown; limit?: unknown }) {
     const { page, limit, skip } = parsePagination(query);
     let result;
     try {
       result = await getSupabaseAdminClient()
         .from('orders')
-        .select('*, order_items(*)', { count: 'exact' })
+        .select(orderRelations, { count: 'exact' })
         .eq('customer_id', customerId)
         .order('created_at', { ascending: false })
         .range(skip, skip + limit - 1);
@@ -541,7 +570,7 @@ export const orderService = {
   async listOrders(query: { page?: unknown; limit?: unknown; status?: string; phone?: string }) {
     const { page, limit, skip } = parsePagination(query);
     let request = getSupabaseAdminClient().from('orders')
-      .select('*, order_items(*)', { count: 'exact' })
+      .select(orderRelations, { count: 'exact' })
       .order('created_at', { ascending: false });
     if (query.status && query.status.toLowerCase() !== 'all') request = request.eq('status', query.status.toUpperCase());
     if (query.phone?.trim()) request = request.eq('customer_phone', query.phone.trim());
@@ -567,7 +596,7 @@ export const orderService = {
     try {
       result = await getSupabaseAdminClient()
         .from('orders')
-        .select('*, order_items(*)')
+        .select(orderRelations)
         .eq('order_number', cleanNum)
         .maybeSingle();
     } catch {
@@ -711,20 +740,8 @@ export const orderService = {
             if (orderHasConflict || hasPaymentConflict || hasMismatchedPayment) {
               conflicts++;
             }
-            if (singleCapture && !captureValid) {
-              // Ensure independently verified capture evidence is not silently lost even when order cannot bind.
-              await recordGatewayEvidence({
-                orderNumber: ord.order_number,
-                providerOrderId: singleCapture.order_id,
-                paymentId: singleCapture.id,
-                amount: singleCapture.amount,
-                eventType: 'payment.captured',
-              }).then((ledgerRes) => {
-                if ('reason' in ledgerRes && ledgerRes.reason === 'CAPTURE_IDENTITY_UNRESOLVED') {
-                  unbound++;
-                }
-              }).catch(() => undefined);
-            }
+            // The journal above retains conflicting observations. The ledger RPC assumes
+            // validated INR capture evidence and must never receive a rejected capture.
             const reason = !singleCapture && !hasAuthorized && !orderHasConflict && !hasPaymentConflict && !hasMismatchedPayment && recon.status === 'ORDER_EXISTS'
               ? 'ABANDONED'
               : 'UNCERTAIN';

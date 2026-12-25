@@ -1,3 +1,8 @@
+import { env } from '../config/env.js';
+import {
+  isCapturedPaymentForOrder, providerReceipt, reconcileRazorpayOrder, recordGatewayEvidence, recordPaymentObservation,
+} from './razorpay.service.js';
+import { orderEvidence, orderRelations } from './orderEvidence.js';
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError, ServiceUnavailableError } from '../errors/AppError.js';
 import { createHash } from 'node:crypto';
 import { parsePagination, buildPaginationMeta } from '../utils/pagination.js';
@@ -9,6 +14,7 @@ import {
   adminCancellationOutcomeSchema,
   ORDER_STATUS_TRANSITIONS,
   razorpayReviewSnapshotSchema,
+  type CancellationDecision,
   type AdminCancellationInventoryReview,
   type AdminCancellationReconciliationInput,
   type AdminClearRazorpayFulfillmentInput,
@@ -64,8 +70,7 @@ function mapOrder(row: OrderRow) {
     paymentMethod: row.payment_method || 'CASH_ON_DELIVERY',
     paymentStatus: row.payment_status || 'PENDING',
     status: row.status === 'PROCESSING' ? 'PACKED' : row.status || 'PENDING',
-    trackingNumber: row.tracking_number || '',
-    courier: row.courier || '',
+    ...orderEvidence(row),
     promoCode: row.promo_code || undefined,
     notes: row.notes || undefined,
     utrNumber: row.utr_number || undefined,
@@ -176,6 +181,9 @@ async function callAdminRpc(name: string, params: Record<string, unknown>): Prom
     if (name === 'admin_verify_order_payment' && ['PGRST202', '42883'].includes(result.error.code)) {
       throw new ServiceUnavailableError('Payment verification requires the reconciled payment ledger.', 'PAYMENT_LEDGER_REQUIRED');
     }
+    if (result.error.code === '23514' && ['admin_update_order_status', 'admin_save_order_fulfillment'].includes(name)) {
+      throw new ConflictError('Check verified payment and fulfillment eligibility before continuing.', 'FULFILLMENT_BLOCKED');
+    }
     raiseRpcError(result.error);
   }
   const data: unknown = result.data;
@@ -252,14 +260,48 @@ export function computeReturnFingerprint(params: {
   return createHash('sha256').update(payload).digest('hex');
 }
 
+// Checking the provider cannot prove a still-payable order is closed. Only persist a
+// matching capture here. The locked cancellation RPC independently rechecks the ledger.
+async function reconcilePendingCancellation(reference: string) {
+  const { data: order, error } = await getSupabaseAdminClient().from('orders')
+    .select('order_number,status,payment_method,payment_status,razorpay_mode,razorpay_order_id,total_amount')
+    .eq(reference.startsWith('ORD-') ? 'order_number' : 'id', reference).maybeSingle();
+  if (error) throw unavailable();
+  if (!order) throw new NotFoundError('Order not found.', 'ORDER_NOT_FOUND');
+  if (order.payment_method !== 'RAZORPAY' || order.status !== 'PENDING' || order.payment_status !== 'PENDING') return;
+  if (order.razorpay_mode !== env.RAZORPAY_MODE || !order.razorpay_order_id) return;
+  const providerId = order.razorpay_order_id;
+  const evidence = await reconcileRazorpayOrder(order.order_number, providerId);
+  const payment = evidence.capturedPayment;
+  if (evidence.status !== 'CAPTURED_PAYMENT_EXISTS' || !payment || evidence.authorizedPayments.length
+    || !evidence.order || evidence.order.id !== providerId || evidence.order.receipt !== providerReceipt(order.order_number)
+    || evidence.order.amount !== order.total_amount || evidence.order.currency !== 'INR'
+    || !isCapturedPaymentForOrder(payment, {
+      providerOrderId: providerId, internalOrderNumber: order.order_number, amountPaise: order.total_amount,
+    })) return;
+  const observation = await recordPaymentObservation({
+    mode: env.RAZORPAY_MODE, orderNumber: order.order_number, providerOrderId: providerId,
+    paymentOrderId: payment.order_id, paymentId: payment.id, amountPaise: payment.amount,
+    currency: payment.currency, providerStatus: 'captured', captured: true, source: 'CAPTURE_RECONCILIATION',
+  });
+  if (!observation.ok || observation.result.reviewRequired
+    || ['CONFLICT', 'UNRESOLVED'].includes(observation.result.associationState)) {
+    throw new ConflictError('Payment needs reconciliation before cancellation.', 'PAYMENT_REVIEW');
+  }
+  await recordGatewayEvidence({
+    orderNumber: order.order_number, providerOrderId: providerId,
+    paymentId: payment.id, amount: payment.amount, eventType: 'payment.captured',
+  });
+}
+
 export const adminOrderService = {
-  async cancelOrder(orderRef: string, reason: string, actor: AdminSessionData, ipAddress?: string) {
-    const result = await callOrderRpc('admin_cancel_order', {
-      p_order_ref: normalizeOrderRef(orderRef),
-      p_reason: reason,
-      p_actor_id: actor.userId,
-      p_ip_address: ipAddress || null,
-    });
+  async cancelOrder(orderRef: string, reason: string, actor: AdminSessionData, ipAddress?: string, review?: CancellationDecision) {
+    const reference = normalizeOrderRef(orderRef);
+    if (review?.decision !== 'REJECT') await reconcilePendingCancellation(reference);
+    const args = { p_order_ref: reference, p_reason: reason, p_actor_id: actor.userId, p_ip_address: ipAddress || null };
+    const result = review
+      ? await callOrderRpc('admin_review_order_cancellation', { ...args, p_request_id: review.requestId, p_decision: review.decision })
+      : await callOrderRpc('admin_cancel_order', args);
     const outcome = adminCancellationOutcomeSchema.safeParse(result.outcome);
     const order = result.order as OrderRow | undefined;
     if (!order || !outcome.success) throw unavailable('Supabase did not confirm the cancellation request.');
@@ -285,18 +327,22 @@ export const adminOrderService = {
   },
   async reconcileCancellation(
     orderRef: string,
-    input: Pick<AdminCancellationReconciliationInput, 'inventoryDecision' | 'reason' | 'confirmed'>,
+    input: Pick<AdminCancellationReconciliationInput, 'requestId' | 'inventoryDecision' | 'reason' | 'confirmed'>,
     actor: AdminSessionData,
     ipAddress?: string,
   ) {
-    const result = await callOrderRpc('admin_reconcile_cancellation_inventory', {
+    await reconcilePendingCancellation(normalizeOrderRef(orderRef));
+    const args = {
       p_order_ref: normalizeOrderRef(orderRef),
       p_inventory_decision: input.inventoryDecision,
       p_reason: input.reason,
       p_confirmed: input.confirmed,
       p_actor_id: actor.userId,
       p_ip_address: ipAddress || null,
-    });
+    };
+    const result = input.requestId
+      ? await callOrderRpc('admin_review_order_cancellation', { ...args, p_request_id: input.requestId, p_decision: 'APPROVE' })
+      : await callOrderRpc('admin_reconcile_cancellation_inventory', args);
     const outcome = adminCancellationOutcomeSchema.safeParse(result.outcome);
     const order = result.order as OrderRow | undefined;
     if (!order || !outcome.success) throw unavailable('Supabase did not confirm the cancellation reconciliation.');
@@ -316,10 +362,12 @@ export const adminOrderService = {
     if (!isSupabaseConfigured()) throw unavailable('Supabase order storage is not configured.');
     const client = getSupabaseAdminClient();
     let request = client.from('orders')
-      .select('*, order_items(*)', { count: 'exact' })
+      .select(orderRelations, { count: 'exact' })
       .order('created_at', { ascending: false });
 
-    if (query.status === 'PACKED') request = request.in('status', ['PACKED', 'PROCESSING']);
+    if (query.status === 'CONFIRMED') {
+      request = request.eq('status', 'CONFIRMED').eq('payment_status', 'PAID').eq('order_requires_review', false);
+    } else if (query.status === 'PACKED') request = request.in('status', ['PACKED', 'PROCESSING']);
     else if (query.status && query.status !== 'ALL') request = request.eq('status', query.status.toUpperCase());
     const search = query.search?.trim().replace(/[\\%_.,()]/g, ' ');
     if (search) request = request.or(`order_number.ilike.%${search}%,customer_name.ilike.%${search}%,customer_email.ilike.%${search}%,customer_phone.ilike.%${search}%`);
@@ -348,6 +396,9 @@ export const adminOrderService = {
     if (!ORDER_STATUS_TRANSITIONS[newStatus] && newStatus !== 'PENDING') {
       throw new BadRequestError('Order status is invalid.', 'VALIDATION_ERROR');
     }
+    if (newStatus === 'CONFIRMED') {
+      throw new BadRequestError('Confirmation requires verified payment.', 'PAYMENT_VERIFICATION_REQUIRED');
+    }
     const result = await callOrderRpc('admin_update_order_status', {
       p_order_ref: normalizeOrderRef(orderRef),
       p_new_status: newStatus,
@@ -356,14 +407,6 @@ export const adminOrderService = {
     const order = result.order as OrderRow | undefined;
     if (!order) throw unavailable('Supabase did not return the updated order.');
     const mapped = mapOrder({ ...order, order_items: result.order_items });
-    if (newStatus === 'SHIPPED') {
-      const cust = mapped.customer as unknown as { email?: string; name?: string };
-      void emailService.sendShippingUpdate({
-        orderNumber: mapped.orderNumber,
-        customerEmail: cust?.email,
-        customerName: cust?.name,
-      }).catch(() => { });
-    }
     return mapped;
   },
 
@@ -791,7 +834,7 @@ export const adminOrderService = {
     actor: AdminSessionData,
     auditContext: { ipAddress?: string; userAgent?: string },
   ) {
-    const result = await callOrderRpc('admin_create_order_fulfillment', {
+    const result = await callOrderRpc('admin_save_order_fulfillment', {
       p_order_ref: normalizeOrderRef(orderRef),
       p_tracking_number: trackingNumber,
       p_carrier: carrier,
@@ -802,18 +845,7 @@ export const adminOrderService = {
     if (!order) throw unavailable('Supabase did not return the fulfillment result.');
     const mapped = mapOrder({ ...order, order_items: result.order_items });
 
-    const cust = mapped.customer as unknown as { email?: string; name?: string };
-    void emailService.sendShippingUpdate(
-      {
-        orderNumber: mapped.orderNumber,
-        customerEmail: cust?.email,
-        customerName: cust?.name,
-      },
-      trackingNumber,
-      carrier
-    ).catch(() => { });
-
-    return { order: mapped, fulfillment: result.fulfillment };
+    return { order: { ...mapped, courier: carrier, trackingNumber }, fulfillment: result.fulfillment };
   },
 
   async getDailyReconciliation(days = 30) {

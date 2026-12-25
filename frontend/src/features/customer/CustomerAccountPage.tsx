@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 import {
@@ -13,7 +13,6 @@ import {
   Plus,
   Trash2,
   Check,
-  Truck,
   ExternalLink,
   Download,
   FileText,
@@ -22,8 +21,70 @@ import {
 } from 'lucide-react';
 import type { RootState } from '@/app/store';
 import { authService } from '@/services/authService';
-import { getOrderAmountLabel, getOrderDeliveryLabel, orderService, type OrderRecord, type PurchaseRecord } from '@/services/orderService';
+import { getOrderAmountLabel, isPurchase, orderHistoryLabel, orderService, type OrderRecord, type PurchaseRecord } from '@/services/orderService';
 import { formatPrice } from '@circleup/shared';
+
+const cancellationLabels = {
+  REQUESTED: 'Cancellation requested. Awaiting Owner review.',
+  APPROVED: 'Cancellation approved.',
+  REJECTED: 'Cancellation request declined.',
+};
+const refundLabels = {
+  PENDING: 'Refund pending', REVIEW: 'Refund under review', PARTIAL: 'Partial refund settled', SETTLED: 'Refund settled',
+};
+
+function OrderCancellation({ order, onChange }: { order: OrderRecord; onChange: (order: OrderRecord) => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const info = order.cancellation;
+  if (!info) return null;
+  const eligible = info.eligible && !info.shipped && !info.status && ['PENDING', 'CONFIRMED', 'PACKED'].includes(order.status);
+  if (!eligible && !info.status && !info.refundStatus) return null;
+  return (
+    <div className="space-y-2 text-sm text-cocoa">
+      {info.status && <p role="status">{cancellationLabels[info.status]}</p>}
+      {info.refundStatus && <p>{refundLabels[info.refundStatus]}</p>}
+      {eligible && <>
+        <button className="rounded-full border border-primary px-4 py-2 text-xs font-semibold text-primary" type="button"
+          onClick={() => { setError(''); dialog.current?.showModal(); }}>Cancel Order</button>
+        <dialog ref={dialog} className="m-auto w-full max-w-md rounded-2xl bg-card p-6 text-cocoa backdrop:bg-foreground/40"
+          aria-label="Request cancellation" onCancel={(event) => { if (busy) event.preventDefault(); }}>
+          <form className="space-y-4" onSubmit={async (event) => {
+            event.preventDefault();
+            if (busy) return;
+            const reason = String(new FormData(event.currentTarget).get('reason') ?? '').trim();
+            if (!reason) return setError('Enter a cancellation reason.');
+            setError('');
+            setBusy(true);
+            try {
+              const cancellation = await orderService.requestCancellation(order.orderNumber, reason);
+              dialog.current?.close();
+              onChange({ ...order, cancellation });
+            } catch (err) {
+              setError(err instanceof Error ? err.message : 'Could not submit your request.');
+            } finally {
+              setBusy(false);
+            }
+          }}>
+            <h3 className="font-serif text-xl">Cancel order {order.orderNumber}?</h3>
+            <p>The Owner will review your request. Any refund will be tracked separately.</p>
+            <label className="block">Cancellation reason
+              <textarea required maxLength={1000} name="reason" rows={3} className="block w-full rounded-lg border border-border bg-background p-2" />
+            </label>
+            {error && <p role="alert">{error}</p>}
+            <div className="flex justify-end gap-3">
+              <button type="button" disabled={busy} onClick={() => dialog.current?.close()}>Keep order</button>
+              <button type="submit" disabled={busy} className="rounded-full bg-primary px-4 py-2 text-primary-foreground">
+                {busy ? 'Submitting…' : 'Confirm request'}
+              </button>
+            </div>
+          </form>
+        </dialog>
+      </>}
+    </div>
+  );
+}
 
 type TabType = 'orders' | 'purchases' | 'addresses' | 'payments';
 
@@ -80,8 +141,7 @@ export function CustomerAccountPage() {
   const currentUser = useSelector((state: RootState) => state.auth.user);
 
   const [activeTab, setActiveTab] = useState<TabType>('orders');
-  const [orderFilter, setOrderFilter] = useState<'all' | 'in_transit' | 'delivered'>('all');
-  const [selectedOrderTracking, setSelectedOrderTracking] = useState<string | null>(null);
+  const [orderFilter, setOrderFilter] = useState<'paid' | 'attempts' | 'cancelled'>('paid');
   const [showInvoiceModal, setShowInvoiceModal] = useState<string | null>(null);
 
   // Edit Profile State
@@ -213,10 +273,9 @@ export function CustomerAccountPage() {
     }
   };
 
-  const filteredOrders = orders.filter((ord) => {
-    if (orderFilter === 'in_transit') return ord.status === 'SHIPPED' || ord.status === 'OUT_FOR_DELIVERY' || ord.status === 'IN_TRANSIT' || ord.status === 'PACKED' || ord.status === 'CONFIRMED';
-    if (orderFilter === 'delivered') return ord.status === 'DELIVERED';
-    return true;
+  const filteredOrders = orders.filter((order) => {
+    if (['CANCELLED', 'REFUNDED'].includes(order.status)) return orderFilter === 'cancelled';
+    return orderFilter === (isPurchase(order) ? 'paid' : 'attempts');
   });
 
   // Not signed in preview gate
@@ -449,7 +508,7 @@ export function CustomerAccountPage() {
             <span className="text-[0.68rem] font-bold uppercase tracking-wider text-terracotta block">
               Orders
             </span>
-            <p className="font-serif text-xl sm:text-2xl font-bold text-cocoa">{orders.length}</p>
+            <p className="font-serif text-xl sm:text-2xl font-bold text-cocoa">{orders.filter(isPurchase).length}</p>
           </button>
           <button
             type="button"
@@ -518,44 +577,39 @@ export function CustomerAccountPage() {
             <div>
               <h2 className="font-serif text-xl font-bold text-cocoa">Orders</h2>
               <p className="text-xs text-foreground/70 mt-1">
-                Track your active consignments, delivery timelines, and tax invoices.
+                View purchases, payment attempts and invoices.
               </p>
             </div>
 
             {/* Filter pills */}
-            <div className="flex items-center gap-1.5 bg-secondary/50 p-1 rounded-full border border-foreground/10 text-xs">
+            <div className="flex flex-wrap items-center gap-1.5 bg-secondary/50 p-1 rounded-full border border-foreground/10 text-xs">
               <button
                 type="button"
-                onClick={() => setOrderFilter('all')}
+                onClick={() => setOrderFilter('paid')}
                 className={`px-3 py-1 rounded-full font-semibold transition-all ${
-                  orderFilter === 'all'
+                  orderFilter === 'paid'
                     ? 'bg-primary text-primary-foreground shadow-xs'
                     : 'text-cocoa/70 hover:text-cocoa'
                 }`}
               >
-                All
+                Purchases
               </button>
               <button
                 type="button"
-                onClick={() => setOrderFilter('in_transit')}
+                onClick={() => setOrderFilter('attempts')}
                 className={`px-3 py-1 rounded-full font-semibold transition-all ${
-                  orderFilter === 'in_transit'
+                  orderFilter === 'attempts'
                     ? 'bg-primary text-primary-foreground shadow-xs'
                     : 'text-cocoa/70 hover:text-cocoa'
                 }`}
               >
-                In Transit
+                Payment attempts
               </button>
-              <button
-                type="button"
-                onClick={() => setOrderFilter('delivered')}
-                className={`px-3 py-1 rounded-full font-semibold transition-all ${
-                  orderFilter === 'delivered'
-                    ? 'bg-primary text-primary-foreground shadow-xs'
-                    : 'text-cocoa/70 hover:text-cocoa'
-                }`}
-              >
-                Delivered
+              <button type="button" onClick={() => setOrderFilter('cancelled')}
+                className={orderFilter === 'cancelled'
+                  ? 'rounded-full bg-primary px-3 py-1 font-semibold text-primary-foreground'
+                  : 'rounded-full px-3 py-1 font-semibold text-cocoa'}>
+                Cancelled
               </button>
             </div>
           </div>
@@ -573,9 +627,7 @@ export function CustomerAccountPage() {
               <div className="space-y-1.5 max-w-sm mx-auto">
                 <h3 className="font-serif text-lg font-bold text-cocoa">No Orders Found</h3>
                 <p className="text-xs text-foreground/70 leading-relaxed">
-                  {orderFilter === 'all'
-                    ? "You haven't placed any orders yet. Browse our curated collections to find your first statement piece."
-                    : `No ${orderFilter === 'in_transit' ? 'in-transit' : 'delivered'} orders found.`}
+                  {orderFilter === 'cancelled' ? 'No cancelled orders.' : orderFilter === 'paid' ? 'No confirmed purchases yet.' : 'No payment attempts.'}
                 </p>
               </div>
               <Link
@@ -597,34 +649,18 @@ export function CustomerAccountPage() {
                   <div className="space-y-0.5">
                     <div className="flex items-center gap-2">
                       <span className="font-bold text-cocoa text-base">{ord.id}</span>
-                      <span
-                        className={`px-2.5 py-0.5 rounded-full text-[0.65rem] font-bold uppercase tracking-wider ${
-                          ord.status === 'DELIVERED'
-                            ? 'bg-emerald-100 text-emerald-900 border border-emerald-200'
-                            : ord.status === 'SHIPPED' || ord.status === 'OUT_FOR_DELIVERY' || ord.status === 'IN_TRANSIT'
-                              ? 'bg-purple-100 text-purple-900 border border-purple-200'
-                              : ord.status === 'PACKED'
-                                ? 'bg-indigo-100 text-indigo-900 border border-indigo-200'
-                                : ord.status === 'CANCELLED' || ord.status === 'REFUNDED'
-                                  ? 'bg-red-100 text-red-900 border border-red-200'
-                                  : 'bg-amber-100 text-amber-900 border border-amber-200'
-                        }`}
-                      >
-                        {ord.status === 'SHIPPED' || ord.status === 'OUT_FOR_DELIVERY' || ord.status === 'IN_TRANSIT'
-                          ? 'In Transit / Dispatched'
-                          : ord.status === 'PACKED'
-                            ? 'Packaging / Prepared'
-                            : ord.status}
+                      <span className="text-xs font-semibold text-primary">
+                        {orderHistoryLabel(ord)}
                       </span>
                     </div>
                     <p className="text-xs text-foreground/60">
-                      Ordered on {ord.date} • Delivered via {ord.courier}
+                      {ord.date}
                     </p>
                   </div>
 
                   <div className="text-left sm:text-right">
                     <p className="text-[0.68rem] uppercase font-bold tracking-wider text-terracotta">
-                      {getOrderAmountLabel(ord.paymentStatus, ord.paymentMethod)}
+                      {ord.requiresReview || orderFilter === 'cancelled' ? 'Order total' : getOrderAmountLabel(ord.paymentStatus, ord.paymentMethod)}
                     </p>
                     <p className="font-bold text-crimson text-lg tabular-nums">
                       {formatPrice(ord.totalAmount)}
@@ -632,53 +668,18 @@ export function CustomerAccountPage() {
                   </div>
                 </div>
 
-                {/* Progress Stepper */}
-                <div className="bg-background/80 rounded-2xl p-4 border border-foreground/10 space-y-3">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-semibold text-cocoa flex items-center gap-1.5">
-                      <Truck className="size-4 text-primary" />
-                      <span>{ord.paymentStatus === 'PENDING' && ord.paymentMethod !== 'CASH_ON_DELIVERY' ? '' : 'Delivery Status: '}{getOrderDeliveryLabel(ord.status, ord.paymentStatus, ord.paymentMethod, ord.estimatedDelivery)}</span>
-                    </span>
-                    <span className="text-muted-foreground text-[0.7rem] font-mono">
-                      AWB: {ord.trackingNumber}
-                    </span>
-                  </div>
-
-                  {/* 4-step progress line */}
-                  <div className="grid grid-cols-4 gap-2 pt-1 text-center">
-                    {[
-                      { label: 'Confirmed', step: 1 },
-                      { label: 'Packaging', step: 2 },
-                      { label: 'Dispatched', step: 3 },
-                      { label: 'Delivered', step: 4 },
-                    ].map((s) => {
-                      const isComplete = ord.step >= s.step;
-                      const isCurrent = ord.step === s.step;
-                      return (
-                        <div key={s.label} className="space-y-1.5">
-                          <div
-                            className={`h-2 rounded-full transition-all ${
-                              isComplete
-                                ? 'bg-primary'
-                                : 'bg-foreground/10'
-                            }`}
-                          />
-                          <p
-                            className={`text-[0.68rem] font-bold uppercase tracking-wider ${
-                              isCurrent
-                                ? 'text-primary'
-                                : isComplete
-                                  ? 'text-cocoa'
-                                  : 'text-foreground/40'
-                            }`}
-                          >
-                            {s.label}
-                          </p>
-                        </div>
-                      );
-                    })}
-                  </div>
+                <div className="bg-background/80 rounded-2xl p-4 border border-foreground/10 text-xs">
+                  {ord.courier.trim() && ord.trackingNumber.trim() ? (
+                    <>
+                      <p>Courier / delivery service: {ord.courier}</p>
+                      <p>Waybill / AWB: {ord.trackingNumber}</p>
+                    </>
+                  ) : 'Shipping details not yet available.'}
                 </div>
+
+                <OrderCancellation order={ord} onChange={(updated) => {
+                  setOrders((current) => current.map((entry) => entry.id === updated.id ? updated : entry));
+                }} />
 
                 {/* Items in this order */}
                 <div className="space-y-3 divide-y divide-foreground/10">
@@ -723,7 +724,7 @@ export function CustomerAccountPage() {
                     Shipping to: {ord.shippingAddress}
                   </p>
 
-                  <div className="flex items-center gap-2">
+                  {isPurchase(ord) && <div className="flex items-center gap-2">
                     <button
                       type="button"
                       onClick={() => setShowInvoiceModal(ord.id)}
@@ -732,52 +733,8 @@ export function CustomerAccountPage() {
                       <Download className="size-3" />
                       <span>Invoice</span>
                     </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedOrderTracking(selectedOrderTracking === ord.id ? null : ord.id);
-                      }}
-                      className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full bg-primary/10 hover:bg-primary/20 text-primary transition-colors text-xs font-bold"
-                    >
-                      <Truck className="size-3" />
-                      <span>{selectedOrderTracking === ord.id ? 'Hide Tracking' : 'Live Tracking'}</span>
-                    </button>
-                  </div>
+                  </div>}
                 </div>
-
-                {/* Live Tracking Details Accordion */}
-                {selectedOrderTracking === ord.id && (
-                  <div className="rounded-2xl bg-secondary/40 border border-foreground/15 p-4 space-y-3 text-xs animate-fadeIn">
-                    <div className="flex items-center justify-between border-b border-foreground/10 pb-2">
-                      <span className="font-bold text-cocoa">Courier Partner: {ord.courier}</span>
-                      <span className="font-mono text-primary font-bold">Waybill: {ord.trackingNumber}</span>
-                    </div>
-                    <div className="space-y-2 text-foreground/80">
-                      <div className="flex items-start gap-2">
-                        <span className="size-2 rounded-full bg-primary mt-1.5 shrink-0" />
-                        <div>
-                          <p className="font-semibold text-cocoa">Dispatched from Sorting Hub</p>
-                          <p className="text-[0.68rem] text-muted-foreground">Nov 13, 2026 • 09:45 AM — Package in transit with Bluedart courier</p>
-                        </div>
-                      </div>
-                      <div className="flex items-start gap-2">
-                        <span className="size-2 rounded-full bg-primary/50 mt-1.5 shrink-0" />
-                        <div>
-                          <p className="font-semibold text-cocoa">Quality Inspected & Packed</p>
-                          <p className="text-[0.68rem] text-muted-foreground">Nov 12, 2026 • 04:30 PM — CircleUp Quality Care Center</p>
-                        </div>
-                      </div>
-                      <div className="flex items-start gap-2">
-                        <span className="size-2 rounded-full bg-primary/50 mt-1.5 shrink-0" />
-                        <div>
-                          <p className="font-semibold text-cocoa">Order Placed & Payment Confirmed</p>
-                          <p className="text-[0.68rem] text-muted-foreground">Nov 12, 2026 • 02:15 PM — Electronic Transfer</p>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                )}
               </div>
             ))}
           </div>

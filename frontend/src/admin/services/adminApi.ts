@@ -1,3 +1,4 @@
+import type { FulfillmentInput } from '@circleup/shared';
 import axios, { type AxiosInstance } from 'axios';
 import { normalizeApiError } from '@/services/apiClient';
 import { clearStorefrontCache } from '@/services/storefrontApi';
@@ -643,7 +644,7 @@ export const adminApi = {
     }
   },
 
-  async createOrderFulfillment(id: string, payload: { trackingNumber: string; carrier: string; notes?: string }) {
+  async createOrderFulfillment(id: string, payload: FulfillmentInput) {
     try {
       const res = await adminClient.post<{ data: { order: Order; fulfillment: unknown } }>(`/orders/${id}/fulfillments`, payload);
       return res.data.data;
