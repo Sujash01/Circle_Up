@@ -389,9 +389,11 @@ begin
   if cardinality(v_hold_ids) > 0 then
     foreach v_hold_id in array v_hold_ids loop
       insert into public.razorpay_order_hold_events(
-        hold_id, event_type, evidence_revision, actor_id, clearance_key, clearance_fingerprint, clearance_evidence
+        hold_id, event_type, source_operation, evidence_revision, reason,
+        actor_id, clearance_key, clearance_fingerprint, clearance_evidence
       ) values (
-        v_hold_id, 'CLEARED_FOR_RELEASE', v_hold_rev, p_actor_id,
+        v_hold_id, 'CLEARED_FOR_RELEASE', 'OWNER_CANCEL_UNBOUND_UNCERTAIN',
+        greatest(v_hold_rev, 1), btrim(p_reason), p_actor_id,
         btrim(p_clearance_key), p_clearance_fingerprint,
         jsonb_build_object(
           'classification', 'OWNER_AUTHORIZED_RISK_ACCEPTANCE',
